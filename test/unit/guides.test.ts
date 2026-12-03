@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { DISPUTE_REASONS } from "../../app/lib/disputes/types";
-import { guideBySlug, guideForReason, guideJsonLd, GUIDES } from "../../app/lib/guides";
+import {
+  cardTitle,
+  FIELD_NAMES,
+  GUIDE_GROUPS,
+  guideBySlug,
+  guideForReason,
+  guideJsonLd,
+  GUIDES,
+  relatedGuides,
+} from "../../app/lib/guides";
 import { sitemapXml } from "../../app/routes/sitemap[.]xml";
 
 describe("chargeback guides", () => {
@@ -43,4 +52,35 @@ it("maps dispute reasons to their guide, and leaves rare bank-side reasons witho
   expect(guideForReason("UNRECOGNIZED")?.slug).toBe("fraudulent");
   expect(guideForReason("CUSTOMER_INITIATED")?.slug).toBe("general-dispute");
   expect(guideForReason("INSUFFICIENT_FUNDS")).toBeUndefined();
+});
+
+describe("guide structure", () => {
+  it("puts every guide in a group the index page shows", () => {
+    const groups = GUIDE_GROUPS.map((g) => g.id);
+    for (const g of GUIDES) expect(groups, g.slug).toContain(g.group);
+    for (const id of groups) expect(GUIDES.some((g) => g.group === id), id).toBe(true);
+  });
+
+  it("says where the evidence goes for every reason guide, using real Shopify evidence fields", () => {
+    for (const g of GUIDES.filter((x) => x.reasons.length)) {
+      expect(g.fields?.length, g.slug).toBeGreaterThan(0);
+      expect(g.fields!.some((f) => f.fields.includes("uncategorizedText")), g.slug).toBe(true);
+    }
+    for (const g of GUIDES) {
+      for (const f of g.fields ?? []) {
+        expect(f.fields.length, g.slug).toBeGreaterThan(0);
+        for (const k of f.fields) expect(FIELD_NAMES[k], `${g.slug}: ${k}`).toBeTruthy();
+      }
+    }
+  });
+
+  it("shortens titles for cards", () => {
+    expect(cardTitle(guideBySlug("product-not-received")!)).toBe("“product not received”");
+    expect(cardTitle(guideBySlug("inquiry")!)).toBe(guideBySlug("inquiry")!.short);
+  });
+
+  it("drops related slugs that don't exist or point at the guide itself", () => {
+    const g = { ...GUIDES[0], related: ["nope", GUIDES[0].slug, "inquiry"] };
+    expect(relatedGuides(g).map((x) => x.slug)).toEqual(["inquiry"]);
+  });
 });

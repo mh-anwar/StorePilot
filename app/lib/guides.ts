@@ -4,22 +4,53 @@
 // (app/lib/disputes/evidence.ts), so the advice and the product agree.
 // Client-safe: plain data.
 
-import type { DisputeReason } from "./disputes/types";
+import { FIELD_LABELS } from "./disputes/evidence-input";
+import type { DisputeReason, EvidenceFields } from "./disputes/types";
+
+export type EvidenceField = keyof EvidenceFields;
+
+/** What each evidence field is called on the page, with Shopify's API name next to it. */
+export const FIELD_NAMES: Record<EvidenceField, string> = {
+  ...FIELD_LABELS,
+  shippingAddress: "Shipping address",
+};
 
 export interface Guide {
   slug: string;
+  /** "reason": one chargeback reason code (or a few). "process": inquiries, deadlines, prevention. */
+  group: "reason" | "process";
   reasons: DisputeReason[];
   title: string; // <title> and <h1>
+  short?: string; // card title on /guides when the title doesn't start with "How to answer"
   description: string; // meta description, at most ~160 characters
-  claim: string; // what the customer's bank is saying
+  claim: string; // what the customer's bank is saying (or, for process guides, the intro)
   evidence: Array<{ item: string; why: string }>; // in order of weight
+  /** Which fields of Shopify's dispute evidence carry it, and what to put in each. */
+  fields?: Array<{ fields: EvidenceField[]; what: string }>;
   accept: string; // when it isn't worth fighting
   mistakes: string[];
+  related?: string[]; // slugs worth reading next
+  /** Section headings for guides that aren't about one reason code. */
+  headings?: { evidence?: string; accept?: string; mistakes?: string };
 }
+
+export const GUIDE_GROUPS: Array<{ id: Guide["group"]; title: string; intro: string }> = [
+  {
+    id: "reason",
+    title: "Chargebacks by reason",
+    intro: "Your dispute email and the dispute page in Shopify name a reason. Each one needs different evidence.",
+  },
+  {
+    id: "process",
+    title: "Inquiries, deadlines and prevention",
+    intro: "What to do before a chargeback, how long you have, what happens after you submit, and how to get fewer of them.",
+  },
+];
 
 export const GUIDES: Guide[] = [
   {
     slug: "product-not-received",
+    group: "reason",
     reasons: ["PRODUCT_NOT_RECEIVED"],
     title: "How to answer a “product not received” chargeback on Shopify",
     description:
@@ -33,6 +64,11 @@ export const GUIDES: Guide[] = [
       { item: "The customer's order history", why: "Earlier orders that arrived without complaint make a sudden “never arrived” less believable." },
       { item: "Your shipping policy", why: "Especially the part about who is responsible once the carrier marks a parcel delivered." },
     ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. Ship date, carrier, tracking number and delivery date first, then the line in your shipping policy about parcels marked delivered." },
+      { fields: ["shippingAddress"], what: "The address the order went to, so the bank can compare it with the delivery scan and the billing address." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order, as it appears on the order." },
+    ],
     accept:
       "If the parcel was shipped without tracking, or tracking stops before delivery, you have little to show. For small orders, accepting and reshipping or refunding is usually cheaper than a long dispute.",
     mistakes: [
@@ -40,9 +76,11 @@ export const GUIDES: Guide[] = [
       "Writing a long story instead of pointing at the delivery scan.",
       "Missing the deadline: Shopify closes the dispute as lost if nothing is submitted.",
     ],
+    related: ["product-unacceptable", "deadlines", "prevent-chargebacks"],
   },
   {
     slug: "fraudulent",
+    group: "reason",
     reasons: ["FRAUDULENT", "UNRECOGNIZED", "DEBIT_NOT_AUTHORIZED"],
     title: "How to answer a “fraudulent” or “unrecognized” chargeback on Shopify",
     description:
@@ -57,6 +95,12 @@ export const GUIDES: Guide[] = [
       { item: "IP address and device", why: "An IP in the cardholder's region supports that they placed the order." },
       { item: "Shipping address matches billing", why: "Fraudsters usually ship elsewhere. A match is a good sign for you." },
     ],
+    fields: [
+      { fields: ["accessActivityLog"], what: "The purchase IP address, the AVS and CVV results, the card brand and last four digits, and how many orders the customer account has placed. StorePilot writes this from the order's payment details." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order. A name and email that match the cardholder help." },
+      { fields: ["shippingAddress"], what: "Where the order went, so the bank can compare it with the billing address." },
+      { fields: ["uncategorizedText"], what: "The letter. The checks that passed, then earlier undisputed orders, then delivery." },
+    ],
     accept:
       "If AVS and CVV failed or were unavailable, the order shipped to a different address, and the customer is new, the order was probably fraud. Accept it, and look at your fraud settings so the next one is caught earlier.",
     mistakes: [
@@ -64,9 +108,11 @@ export const GUIDES: Guide[] = [
       "Leaving out the customer's past orders when they exist.",
       "For “unrecognized” claims: not mentioning the store name the customer would see on their statement.",
     ],
+    related: ["unrecognized-charge", "debit-not-authorized", "prevent-chargebacks"],
   },
   {
     slug: "product-unacceptable",
+    group: "reason",
     reasons: ["PRODUCT_UNACCEPTABLE"],
     title: "How to answer a “not as described” chargeback on Shopify",
     description:
@@ -80,15 +126,23 @@ export const GUIDES: Guide[] = [
       { item: "Customer history and messages", why: "Any conversation where you offered a return, exchange or partial refund helps a lot." },
       { item: "Tracking", why: "Supports the delivery date for your return-window argument." },
     ],
+    fields: [
+      { fields: ["refundPolicyDisclosure"], what: "Your refund policy as it was shown at checkout. Quote the part about returns and defects." },
+      { fields: ["refundRefusalExplanation"], what: "Why no refund was given: the customer never asked for a return, or asked after the window closed, or didn't send the item back." },
+      { fields: ["uncategorizedText"], what: "The letter. What the listing said, what was delivered and when, and any return or exchange you offered." },
+      { fields: ["shippingAddress"], what: "Where the order was delivered." },
+    ],
     accept:
       "If the customer contacted you first and you didn't respond, or the product really was not as described, accept and refund. Banks side with customers who tried to resolve it with you.",
     mistakes: [
       "Not explaining why a refund was refused (for example, the return window had passed).",
       "Quoting a refund policy that wasn't visible at checkout.",
     ],
+    related: ["credit-not-processed", "product-not-received"],
   },
   {
     slug: "credit-not-processed",
+    group: "reason",
     reasons: ["CREDIT_NOT_PROCESSED"],
     title: "How to answer a “credit not processed” chargeback on Shopify",
     description:
@@ -100,15 +154,22 @@ export const GUIDES: Guide[] = [
       { item: "Your refund policy", why: "If no refund was due, the policy explains why (return window, condition, final sale)." },
       { item: "Proof of delivery", why: "Supports when the return window started." },
     ],
+    fields: [
+      { fields: ["refundRefusalExplanation"], what: "Either the refund you already issued, with amount and date, or the reason none was due." },
+      { fields: ["refundPolicyDisclosure"], what: "Your refund policy as shown at checkout, trimmed to the clause that applies." },
+      { fields: ["uncategorizedText"], what: "The letter. The refund record first if there is one; otherwise the policy clause and the dates that put the order outside it." },
+    ],
     accept:
       "If the customer returned the item and you haven't refunded yet, accept the dispute rather than refunding as well: refunding and losing the dispute means paying twice.",
     mistakes: [
       "Issuing a refund after the dispute opened and not saying so in the response.",
       "Not stating which part of the policy made the order non-refundable.",
     ],
+    related: ["product-unacceptable", "duplicate-charge", "deadlines"],
   },
   {
     slug: "subscription-cancelled",
+    group: "reason",
     reasons: ["SUBSCRIPTION_CANCELLED"],
     title: "How to answer a “subscription cancelled” chargeback on Shopify",
     description:
@@ -121,15 +182,23 @@ export const GUIDES: Guide[] = [
       { item: "Customer history", why: "Shows the earlier charges the customer did not dispute." },
       { item: "Proof of delivery for this period", why: "Shows the customer received what this charge paid for." },
     ],
+    fields: [
+      { fields: ["cancellationPolicyDisclosure"], what: "Your cancellation terms as the customer agreed to them. StorePilot uses the terms of service from your Shopify policies." },
+      { fields: ["cancellationRebuttal"], what: "Why the charge stands: no cancellation request before the renewal date, or the request came after this billing date." },
+      { fields: ["refundPolicyDisclosure"], what: "Whether charges that already went through can be refunded." },
+      { fields: ["uncategorizedText"], what: "The letter. The renewal date, the cancellation terms, and the delivery for this period." },
+    ],
     accept:
       "If the customer cancelled before the renewal date and you have no record showing otherwise, accept it and check your cancellation flow.",
     mistakes: [
       "Not explaining when the cancellation would have taken effect.",
       "Leaving out that the shipment for the disputed period was delivered.",
     ],
+    related: ["credit-not-processed", "unrecognized-charge"],
   },
   {
     slug: "duplicate-charge",
+    group: "reason",
     reasons: ["DUPLICATE"],
     title: "How to answer a “duplicate charge” chargeback on Shopify",
     description:
@@ -141,11 +210,18 @@ export const GUIDES: Guide[] = [
       { item: "Any refund of the duplicate", why: "If one charge was already refunded, the dispute should be closed in your favour." },
       { item: "Customer history", why: "Shows a pattern of separate purchases." },
     ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. Each charge, the order it belongs to, its date, amount and items, and the delivery for each." },
+      { fields: ["refundRefusalExplanation"], what: "If you already refunded one of the charges, the amount and date. StorePilot doesn't fill this one for duplicate disputes; add it under “Show every evidence field”." },
+      { fields: ["shippingAddress"], what: "Where the disputed order was delivered." },
+    ],
     accept: "If it really was charged twice and you haven't refunded, accept the dispute rather than refunding as well.",
     mistakes: ["Not explaining which order each charge belongs to."],
+    related: ["credit-not-processed", "bank-cannot-process"],
   },
   {
     slug: "general-dispute",
+    group: "reason",
     reasons: ["GENERAL", "CUSTOMER_INITIATED"],
     title: "How to answer a “general” chargeback on Shopify",
     description:
@@ -159,15 +235,24 @@ export const GUIDES: Guide[] = [
       { item: "Your refund policy", why: "Shows the customer had a way to resolve a problem with you directly." },
       { item: "The product description", why: "Lets the bank see what was sold, in case the real complaint is about the product." },
     ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. A short account of the whole order: what was bought, that the payment checks passed, that it was delivered, and how the customer could have asked for a refund." },
+      { fields: ["accessActivityLog"], what: "The purchase IP address and the AVS and CVV results, which show the cardholder placed the order." },
+      { fields: ["refundPolicyDisclosure"], what: "Your refund policy as shown at checkout." },
+      { fields: ["shippingAddress"], what: "Where the order was delivered." },
+    ],
     accept:
       "If you can't find any message from the customer and the order has no tracking, a vague dispute is hard to win. On small amounts, accepting is often the better use of your time.",
     mistakes: [
       "Guessing at the customer's complaint and arguing only that point.",
       "Not checking your inbox: the customer may have written to you first, and that message often explains the dispute.",
     ],
+    related: ["customer-initiated", "fraudulent", "product-unacceptable"],
   },
   {
     slug: "inquiry",
+    group: "process",
+    short: "Inquiries: before it becomes a chargeback",
     reasons: [],
     title: "How to answer a Shopify Payments inquiry before it becomes a chargeback",
     description:
@@ -181,12 +266,17 @@ export const GUIDES: Guide[] = [
       { item: "AVS and CVV results", why: "If fraud is suspected, shows the real cardholder's details were used." },
       { item: "How to reach you", why: "A support email and your refund policy show the customer can sort it out with you directly." },
     ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "A short letter: what was bought, when, the store name on the statement, and that it was delivered." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order, so the bank can match it to the cardholder." },
+    ],
     accept:
       "If the order really was a mistake or never shipped, refund it now. That usually closes the inquiry without a chargeback fee.",
     mistakes: [
       "Ignoring it because no money has moved yet. An unanswered inquiry often becomes a chargeback.",
       "Answering after the deadline: inquiries have one too.",
     ],
+    related: ["unrecognized-charge", "deadlines", "prevent-chargebacks"],
   },
 ];
 
@@ -196,6 +286,16 @@ export function guideForReason(reason: string): Guide | undefined {
 
 export function guideBySlug(slug: string | undefined): Guide | undefined {
   return GUIDES.find((g) => g.slug === slug);
+}
+
+/** Short title for cards and link lists: "How to answer a “x” chargeback on Shopify" becomes "“x”". */
+export function cardTitle(guide: Guide): string {
+  return guide.short ?? guide.title.replace(/^How to answer an? /, "").replace(/ chargeback on Shopify$/, "");
+}
+
+/** The guide's related guides, in the order given, skipping slugs that don't exist. */
+export function relatedGuides(guide: Guide): Guide[] {
+  return (guide.related ?? []).map((slug) => guideBySlug(slug)).filter((g): g is Guide => !!g && g.slug !== guide.slug);
 }
 
 /** schema.org Article for a guide. "<" is escaped so the JSON can't close its script tag. */
