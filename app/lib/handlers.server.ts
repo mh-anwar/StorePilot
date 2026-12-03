@@ -18,6 +18,7 @@ import { emailConfigured, sendEmail } from "./alerts/email.server";
 import { privacyRequests } from "./gdpr.server";
 import { shouldAskForReview } from "./onboarding";
 import { refreshShopDetails } from "./shop.server";
+import { acquireLease, type Lease } from "./job-lock.server";
 
 import type { ActionResult } from "./action-result";
 export type { ActionResult };
@@ -137,14 +138,25 @@ const DETAIL_INTENTS: Record<string, { refusedWhenLocked: boolean }> = {
 };
 
 /**
- * Disputes with a write to Shopify in progress. A double-clicked Submit or two
- * tabs would otherwise both pass the "not submitted yet" check and send
- * evidence twice. The app runs as one process on SQLite, so an in-memory set is
- * enough. Pack builds don't need it: buildPack claims the first build in the
- * database (snapshotAt), so racing builds count one pack whichever path they
- * come from, including a Pro auto-draft.
+ * Intents that write to Shopify. A double-clicked Submit or two tabs would
+ * otherwise both pass the "not submitted yet" check and send evidence twice,
+ * so these take a database claim on the dispute first: a JobLock lease named
+ * `submit:<disputeId>`. It lives in the database rather than in memory because
+ * a deploy can briefly run two instances (see job-lock.server.ts), and a
+ * double Submit can land on both. The claim is taken before the dispute is
+ * read, so a request that waited out a successful submit sees evidenceSentOn
+ * and is refused as locked.
+ *
+ * The lease is short and renewed while the Shopify call runs; a crashed holder
+ * stops renewing and the claim expires on its own. Pack builds don't need it:
+ * buildPack claims the first build in the database (snapshotAt), so racing
+ * builds count one pack whichever path they come from, including a Pro
+ * auto-draft.
  */
-const busyDisputes = new Set<string>();
+export const SUBMIT_CLAIM_TTL_MS = 2 * 60 * 1000;
+const SUBMIT_CLAIM_RENEW_MS = 30 * 1000;
+export const submitClaimName = (disputeId: string) => `submit:${disputeId}`;
+const BUSY_MESSAGE = "StorePilot is still sending this dispute to Shopify. Wait a moment and reload the page.";
 const SERIALIZED_INTENTS = new Set(["submit", "save_shopify"]);
 
 /**
@@ -159,12 +171,18 @@ export async function detailAction(ctx: StoreContext, id: string, request: Reque
   const intent = String(form.get("intent") ?? "");
   const rule = Object.hasOwn(DETAIL_INTENTS, intent) ? DETAIL_INTENTS[intent] : null;
   if (!rule) return { ok: false, error: "Unknown action." };
-  const serialized = SERIALIZED_INTENTS.has(intent);
-  if (serialized && busyDisputes.has(id)) {
-    return { ok: false, error: "StorePilot is still sending this dispute to Shopify. Wait a moment and reload the page." };
-  }
-  if (serialized) busyDisputes.add(id);
+  let claim: Lease | null = null;
+  let renew: ReturnType<typeof setInterval> | null = null;
   try {
+    if (SERIALIZED_INTENTS.has(intent)) {
+      claim = await acquireLease(submitClaimName(id), { ttlMs: SUBMIT_CLAIM_TTL_MS });
+      if (!claim) return { ok: false, error: BUSY_MESSAGE };
+      const held = claim;
+      renew = setInterval(() => {
+        held.extend().catch((error) => console.error(`[submit] renewing the claim on ${id} failed`, error));
+      }, SUBMIT_CLAIM_RENEW_MS);
+      renew.unref?.();
+    }
     const row = await prisma.dispute.findFirst({
       where: { id, shopId: ctx.shop.id },
       select: { status: true, evidenceSentOn: true, redactedAt: true, evidenceDueBy: true },
@@ -178,7 +196,8 @@ export async function detailAction(ctx: StoreContext, id: string, request: Reque
   } catch (error) {
     return { ok: false, error: messageOf(error) };
   } finally {
-    if (serialized) busyDisputes.delete(id);
+    if (renew) clearInterval(renew);
+    if (claim) await claim.release().catch((error) => console.error(`[submit] releasing the claim on ${id} failed`, error));
   }
 }
 
