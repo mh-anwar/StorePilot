@@ -6,6 +6,7 @@ import { useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import { FIELD_LABELS, TEXT_FIELDS } from "../lib/disputes/evidence-input";
 import { evidenceProgress, fixHint } from "../lib/disputes/fix-hints";
+import { disputeTimeline } from "../lib/disputes/timeline";
 import type { DraftView } from "../lib/disputes/records.server";
 import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disputes/types";
 import { guideBySlug, guideForReason } from "../lib/guides";
@@ -126,6 +127,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
 
   const due = deadlineLabel(d.hoursLeft);
   const progress = assessment ? evidenceProgress(assessment.checklist) : null;
+  const timeline = useMemo(() => disputeTimeline(d, data.activity), [d, data.activity]);
   const heading = `${d.orderName ?? "Dispute"} · ${capitalize(d.reasonLabel)}`;
 
   return (
@@ -424,18 +426,23 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
 
             {snapshot ? <OrderFacts s={snapshot} /> : null}
 
-            {data.activity.length ? (
-              <s-section heading="History">
-                <s-stack gap="small-200">
-                  {data.activity.map((a) => (
-                    <s-stack key={a.id} gap="none">
-                      <s-text>{a.message}</s-text>
-                      <s-text color="subdued">{`${timeAgo(a.createdAt)}${a.actor && a.actor !== "system" ? ` · ${a.actor}` : ""}`}</s-text>
+            <s-section heading="Timeline">
+              <s-stack gap="small-200">
+                {timeline.map((e) => (
+                  <s-stack key={e.id} direction="inline" gap="small-200" alignItems="start">
+                    <s-icon type={e.icon} tone={e.tone === "neutral" ? undefined : e.tone} />
+                    <s-stack gap="none">
+                      <s-text type={e.milestone ? "strong" : undefined}>{e.text}</s-text>
+                      <s-text color="subdued">
+                        {e.milestone
+                          ? `${formatDate(e.at)}${e.upcoming ? ` · ${due.text}` : ""}`
+                          : `${timeAgo(e.at)}${e.actor ? ` · ${e.actor}` : ""}`}
+                      </s-text>
                     </s-stack>
-                  ))}
-                </s-stack>
-              </s-section>
-            ) : null}
+                  </s-stack>
+                ))}
+              </s-stack>
+            </s-section>
           </s-stack>
         </s-grid>
         </s-query-container>
