@@ -1,11 +1,18 @@
-import type { ActionFunctionArgs } from "react-router";
-import { useLoaderData } from "react-router";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { data, useLoaderData } from "react-router";
 import { SettingsView } from "../components/SettingsView";
-import { demoContext } from "../lib/demo/demo.server";
+import { demoContext, demoHeaders } from "../lib/demo/demo.server";
+import { DEMO_SHOP_DOMAIN } from "../lib/demo/fixtures";
 import { settingsAction, settingsLoader } from "../lib/handlers.server";
 
-export const loader = async () => settingsLoader(await demoContext());
-export const action = async ({ request }: ActionFunctionArgs) => settingsAction(await demoContext(), request);
+export const loader = async ({ request }: LoaderFunctionArgs) => {
+  const settings = await settingsLoader(await demoContext(request));
+  // Each visitor's store has its own internal domain (demo-<id>.storepilot.local);
+  // show the friendly one instead of the visitor's id.
+  return data({ ...settings, shop: { ...settings.shop, domain: DEMO_SHOP_DOMAIN } }, { headers: demoHeaders(request) });
+};
+export const action = async ({ request }: ActionFunctionArgs) =>
+  data(await settingsAction(await demoContext(request), request), { headers: demoHeaders(request) });
 
 export default function DemoSettings() {
   const data = useLoaderData<typeof loader>();
