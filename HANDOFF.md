@@ -230,12 +230,19 @@ No merge breakage found (schema/migrations match, resetDb clears JobLock, mock a
 - Listing screenshots from the embedded app in a dev store (demo-based set is the fallback).
 - Submit `/sitemap.xml` to Google Search Console.
 
-## Development left
-- Polish agent running (branch `t3/ultra-dec3-polish`): mixed-currency totals, shop time zone for dates, calculator label.
-- Submit double-send guard in the database (see review section).
-- After all merges: `pnpm prisma generate` once on the merged schema (worktrees shared one client), and
+## Development left (stopped by the owner; NOT merged into `t3/ultra-dec3`)
+- Branch `t3/ultra-dec3-polish` (worktree `~/sp-wt-polish`): 2da708b calculator label shows the clamped fee;
+  05d2eca stats never add up amounts in different currencies (both done, single tests not confirmed); last commit
+  is WIP for shop time zone in letters/emails (template.ts, ai.server.ts, fixtures, DisputeView/SettingsView):
+  unfinished, untested. Review, finish or drop before merging.
+- Branch `t3/ultra-dec3-submit-claim` (worktree `~/sp-wt-submit-claim`): b292062 Submit / Save to Shopify claimed in
+  the database instead of an in-memory Set (done, not confirmed by tests); last commit is WIP for the notes-vs-rebuild
+  race (pack.server.ts + `test/integration/notes-rebuild-race.test.ts`): unfinished.
+- After merging: `pnpm prisma generate` once on the merged schema (worktrees shared one client), and
   `pnpm prisma migrate deploy` before integration tests.
-- Owner decisions listed above: `read_returns` scope; `shop/redact` after reinstall guard; late `app/uninstalled`.
+- Owner decisions listed above: `read_returns` scope; `shop/redact` after reinstall guard; late `app/uninstalled`;
+  per-IP limit on demo store creation (trusted proxy header).
+- Still known: letter/email dates in UTC; results/summary mix currencies (fixed only on the polish branch).
 
 ---
 
