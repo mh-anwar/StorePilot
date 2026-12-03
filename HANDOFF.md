@@ -82,6 +82,40 @@ Unit test files: `days-left`, `evidence`, `template`, `ai-draft`, `normalize`, `
   check alert stage selection and email text together on disputes due in 1h, 23h, 25h, 3d, 7d.
 - Unverified: Resend idempotency/409 is mocked only; two real instances never tried.
 
+### Merchant experience (branch `t3/ultra-dec3-merchant-ux`, merged 15a97e6)
+Unit tests (each passed singly): `inbox-query`, `deadline`, `csv`, `fix-hints`, `timeline`, `stats`, `web-component-booleans`.
+New integration test `test/integration/merchant-ux.test.ts` not run yet (shop scoping of export, filters, name search).
+- 93c32d6 inbox filters Needs response / Submitted / Won / Lost / All + search (order #, customer name/email, dispute id),
+  in the URL (`?tab=won&q=1046`); old `?tab=closed` still works. Demo: `/demo`, click Won, search `1046`, reload, clear.
+- ea671e4 "Due today · 5 h left", banners for due within 24h and past deadline (`app/lib/disputes/deadline.ts`,
+  `hoursLeft`). Demo #1046. Risk: overlaps dd1ed49 (days-left rounding) and the alerts "within 24 hours" wording;
+  test all three together. `dueLabel` in format.ts is now unused.
+- f2de7be CSV export (`app/routes/app.disputes[.]csv.tsx`, `demo.disputes[.]csv.tsx`, `app/lib/disputes/csv.ts`):
+  shop-scoped, no customer PII, formula injection neutralised, BOM. Demo: "Export CSV" → 10 rows; `/demo/disputes.csv?tab=won` → 1.
+  **Owner/dev store:** download through App Bridge fetch inside the admin iframe.
+- 1fdde40 settings helper text. Check `/demo/settings`.
+- b905cbc evidence completeness bar + "How to fix" hints + inline "Refresh evidence" (no pack charged).
+- 6994ca9 "Copy letter" with fallback. **Owner/dev store:** clipboard inside the admin iframe.
+- 899eada Timeline (Shopify dates + activity). Demo: open dispute ends with deadline; `/demo?tab=won` #1022; `?tab=lost` #1019.
+- 7a748fa Results by month and by reason under the inbox (`app/lib/disputes/stats.ts`). Note: sums mix currencies.
+- 7a748fa/7a7bb2d walkthrough counts only dispute rows now. Run `pnpm walkthrough`.
+
+### Sync, webhooks, billing bug fixes (branch `t3/ultra-dec3-bugs-sync`)
+Tests: `test/unit/normalize.test.ts`, `test/unit/admin-client.test.ts`, `test/integration/sync-edge-cases.test.ts` (6, passed in its worktree).
+- fe81032 REST webhook reasons `subscription_canceled`, `bank_not_process` map correctly (were GENERAL).
+- 0c66687 `toCents` rounds 3-decimal currencies (KWD 1.235 → 124), bad amount → 0 not NaN.
+- 2225459 late `disputes/update` can't reopen WON/LOST or blank dates; `initiatedAt` never changes.
+- 13417ef uninstall resets plan to free.
+- 66d9a3f subscription webhook downgrades only on CANCELLED/DECLINED/EXPIRED/FROZEN.
+- 57fed5f throttled Admin API calls retried (1s, 2s).
+- 14f37b7 racing first pack builds charge one pack.
+- 756696e duplicate `disputes/create` no longer 500s.
+- Owner decisions (not changed): `shop/redact` retry arriving after a reinstall wipes the active shop (guard on
+  `uninstalledAt`?); late `app/uninstalled` after a quick reinstall; partial GraphQL results with protected
+  customer data denied fail the whole pack. `evidenceNotes` must be covered by customers/redact (see evidence track).
+- Integration tests: the config's relative SQLite path resolved to the shared node_modules' worktree; run them
+  from `~/storepilot-ultra` only.
+
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
   (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
