@@ -162,7 +162,10 @@ export default function Privacy() {
       <h2>What we don&apos;t do</h2>
       <p>
         We do not sell your data or your customers&apos; data, and we do not set
-        tracking cookies beyond the session Shopify itself manages.
+        tracking cookies beyond the session Shopify itself manages. The public
+        demo sets one cookie, <code>sp_demo</code>, holding a random id so each
+        visitor gets their own demo store. The demo store is deleted after a
+        day without use.
       </p>
 
       <h2>Security</h2>

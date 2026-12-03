@@ -44,7 +44,10 @@ usually take 20-25% of what they recover. StorePilot is a flat monthly price ins
 
 There's a demo at `/demo` with a seeded store and ten disputes. It runs the same code
 against an in-memory version of the Admin API, so you can draft, edit, submit, trigger
-a new dispute and have the bank decide it.
+a new dispute and have the bank decide it. Each visitor gets their own copy of the store
+(an `sp_demo` cookie holds a random id), so nobody sees another visitor's changes. Stores
+idle for a day are deleted; at most 500 are kept, and the least recently used one makes
+room past that.
 
 ```bash
 pnpm install

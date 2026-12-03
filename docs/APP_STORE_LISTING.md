@@ -106,8 +106,9 @@ BASE_URL=http://127.0.0.1:3457 pnpm screenshots:listing
 ```
 
 The two email variables only make Settings show alerts as switched on (without
-them it shows an "Emails aren't switched on" warning); no email is sent. The
-script resets the demo first and never submits anything. `ONLY=settings`
+them it shows an "Emails aren't switched on" warning); no email is sent. Each
+browser context gets its own freshly seeded demo store, and the script never
+submits anything. `ONLY=settings`
 captures one shot; `MOBILE=1` also writes phone-width shots (900 x 1600) to
 `docs/screenshots/listing/mobile/` for the listing's optional mobile
 screenshots (check the size the form asks for before uploading).

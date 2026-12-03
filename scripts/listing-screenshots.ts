@@ -17,8 +17,8 @@
 //   ONLY=inbox   capture one shot by slug (comma-separated for several)
 //   CHROME_PATH  browser (default /usr/bin/google-chrome)
 //
-// It resets the demo first (like `pnpm walkthrough`), so every run starts from
-// the same seeded store, and it never submits anything.
+// Each browser context gets its own demo store (the sp_demo cookie), seeded
+// fresh, so every run starts from the same rows. It never submits anything.
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -168,11 +168,12 @@ async function main() {
     headless: true,
   });
   try {
-    // Start from the seeded store: same rows, scores and drafts every run.
-    const reset = await browser.newContext();
-    const res = await reset.request.post(`${BASE}/demo/simulate`, { form: { intent: "reset" } });
-    if (!res.ok()) throw new Error(`demo reset failed: ${res.status()} (is DEMO_MODE off on this server?)`);
-    await reset.close();
+    // Each capture() context is a new visitor with a freshly seeded store, so
+    // there is nothing to reset; just check the demo is up.
+    const probe = await browser.newContext();
+    const res = await probe.request.get(`${BASE}/demo`);
+    if (!res.ok()) throw new Error(`demo unavailable: ${res.status()} (is DEMO_MODE off on this server?)`);
+    await probe.close();
 
     for (const variant of VARIANTS) {
       console.log(`${variant}:`);
