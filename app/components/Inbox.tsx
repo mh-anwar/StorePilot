@@ -4,13 +4,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useFetcher, useNavigate } from "react-router";
 import type { ActionResult } from "../lib/action-result";
+import { deadlineLabel } from "../lib/disputes/deadline";
 import { INBOX_TAB_LABEL, inboxHref, type InboxTab } from "../lib/disputes/inbox-query";
 import type { DashboardStats, InboxRow } from "../lib/disputes/views.server";
 import { setupGuide, type SetupInput } from "../lib/onboarding";
 import { Flash } from "./Flash";
 import { SetupGuide } from "./SetupGuide";
 import {
-  dueLabel,
   formatMoney,
   RECOMMENDATION_LABEL,
   RECOMMENDATION_TONE,
@@ -94,7 +94,23 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
             The open ones below each show their deadline and how strong your evidence is, so they don't have to go the same way.
           </s-banner>
         ) : null}
-        {stats.dueSoon > 0 ? (
+        {stats.overdue > 0 ? (
+          <s-banner
+            tone="critical"
+            heading={`${stats.overdue} dispute${stats.overdue === 1 ? " is" : "s are"} past the evidence deadline`}
+          >
+            Shopify no longer accepts a response for {stats.overdue === 1 ? "it" : "them"} and will close{" "}
+            {stats.overdue === 1 ? "it" : "them"} as lost. Sync from Shopify to update the status here.
+          </s-banner>
+        ) : null}
+        {stats.dueToday > 0 ? (
+          <s-banner
+            tone="critical"
+            heading={`${stats.dueToday} dispute${stats.dueToday === 1 ? "" : "s"} due in the next 24 hours`}
+          >
+            {`Submit a response or accept ${stats.dueToday === 1 ? "it" : "them"} today. Shopify closes a dispute as lost if no evidence arrives by the deadline.`}
+          </s-banner>
+        ) : stats.dueSoon > 0 ? (
           <s-banner tone="warning" heading={`${stats.dueSoon} dispute${stats.dueSoon === 1 ? "" : "s"} due in the next 3 days`}>
             Shopify closes a dispute as lost if no evidence arrives by the deadline.
           </s-banner>
@@ -203,7 +219,8 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
               </s-table-header-row>
               <s-table-body>
                 {rows.map((r) => {
-                  const due = dueLabel(r.daysLeft);
+                  const due = deadlineLabel(r.hoursLeft);
+                  const urgent = r.decision !== "ACCEPT" && (due.state === "today" || due.state === "overdue");
                   return (
                     <s-table-row key={r.id} clickDelegate={`dispute-${r.id}`}>
                       <s-table-cell>
@@ -215,7 +232,15 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                       <s-table-cell>{capitalize(r.reasonLabel)}</s-table-cell>
                       <s-table-cell>{formatMoney(r.amountCents, r.currencyCode)}</s-table-cell>
                       <s-table-cell>
-                        {r.status === "NEEDS_RESPONSE" ? <s-badge tone={due.tone}>{due.text}</s-badge> : <s-text color="subdued">–</s-text>}
+                        {r.status !== "NEEDS_RESPONSE" ? (
+                          <s-text color="subdued">–</s-text>
+                        ) : r.decision === "ACCEPT" ? (
+                          <s-badge tone="neutral">{due.text}</s-badge>
+                        ) : (
+                          <s-badge tone={due.tone} icon={urgent ? "alert-triangle" : undefined}>
+                            {due.text}
+                          </s-badge>
+                        )}
                       </s-table-cell>
                       <s-table-cell>
                         {r.score === null ? (

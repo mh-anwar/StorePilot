@@ -10,8 +10,8 @@ import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disput
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { Flash } from "./Flash";
 import { capitalize } from "./Inbox";
+import { deadlineLabel } from "../lib/disputes/deadline";
 import {
-  dueLabel,
   formatDate,
   formatMoney,
   RECOMMENDATION_LABEL,
@@ -40,6 +40,7 @@ export interface DetailData {
     evidenceSentOn: string | null;
     finalizedOn: string | null;
     daysLeft: number | null;
+    hoursLeft: number | null;
     decision: string | null;
     redactedAt: string | null;
     snapshotAt: string | null;
@@ -121,7 +122,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   const run = (intent: string, withFields = false) =>
     fetcher.submit({ intent, ...(withFields ? normalizeForSubmit(fields) : {}) }, { method: "post" });
 
-  const due = dueLabel(d.daysLeft);
+  const due = deadlineLabel(d.hoursLeft);
   const heading = `${d.orderName ?? "Dispute"} · ${capitalize(d.reasonLabel)}`;
 
   return (
@@ -399,7 +400,7 @@ function StatusBanner({ data }: { data: DetailData }) {
         {`Sent ${formatDate(d.evidenceSentOn)}. Banks usually decide within 60-75 days; StorePilot updates this page when Shopify does.`}
       </s-banner>
     );
-  if (d.status === "NEEDS_RESPONSE" && d.daysLeft !== null && d.daysLeft < 0)
+  if (d.status === "NEEDS_RESPONSE" && d.hoursLeft !== null && d.hoursLeft < 0)
     return <s-banner tone="critical" heading="The evidence deadline has passed">Shopify no longer accepts a response for this dispute.</s-banner>;
   if (d.decision === "ACCEPT")
     return <s-banner tone="info" heading="You chose not to fight this one">It will close when the deadline passes. You can change your mind until then.</s-banner>;

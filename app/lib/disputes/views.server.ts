@@ -5,6 +5,7 @@ import prisma from "../../db.server";
 import { planFor, packsRemaining } from "../billing/plans";
 import type { StoreContext } from "../context.server";
 import { UserFacingError } from "../errors";
+import { countUrgent, hoursLeft } from "./deadline";
 import { reasonLabel } from "./evidence";
 import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
 import { assessmentOf, draftView, packsUsed, snapshotOf } from "./records.server";
@@ -24,6 +25,8 @@ export interface InboxRow {
   initiatedAt: string;
   evidenceDueBy: string | null;
   daysLeft: number | null;
+  /** Whole hours to the deadline (negative once passed); null unless the dispute needs a response. */
+  hoursLeft: number | null;
   score: number | null;
   recommendation: string | null;
   decision: string | null;
@@ -74,6 +77,7 @@ export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q 
     initiatedAt: r.initiatedAt.toISOString(),
     evidenceDueBy: r.evidenceDueBy?.toISOString() ?? null,
     daysLeft: r.status === "NEEDS_RESPONSE" ? daysLeft(r.evidenceDueBy, now) : null,
+    hoursLeft: r.status === "NEEDS_RESPONSE" ? hoursLeft(r.evidenceDueBy, now) : null,
     score: r.score,
     recommendation: r.recommendation,
     decision: r.decision,
@@ -85,6 +89,10 @@ export interface DashboardStats {
   total: number; // every dispute on record, any status
   open: number;
   dueSoon: number; // open, due within 3 days
+  /** Open, not accepted or answered, due within the next 24 hours. */
+  dueToday: number;
+  /** Open, not accepted or answered, deadline already passed (Shopify hasn't closed it yet). */
+  overdue: number;
   atStakeCents: number; // open amount
   recoveredCents: number; // won amount
   lostCents: number;
@@ -125,6 +133,7 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
       }
     }
   }
+  const urgent = countUrgent(rows, now);
   const plan = planFor(ctx.shop.plan);
   const used = await packsUsed(ctx.shop.id);
   const unlimited = !Number.isFinite(plan.packsPerMonth);
@@ -132,6 +141,8 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
     total: rows.length,
     open,
     dueSoon,
+    dueToday: urgent.dueToday,
+    overdue: urgent.overdue,
     atStakeCents: atStake,
     recoveredCents: recovered,
     lostCents,
@@ -198,6 +209,7 @@ export async function disputeDetail(ctx: StoreContext, disputeId: string) {
       evidenceSentOn: row.evidenceSentOn?.toISOString() ?? null,
       finalizedOn: row.finalizedOn?.toISOString() ?? null,
       daysLeft: row.status === "NEEDS_RESPONSE" ? daysLeft(row.evidenceDueBy) : null,
+      hoursLeft: row.status === "NEEDS_RESPONSE" ? hoursLeft(row.evidenceDueBy) : null,
       decision: row.decision,
       redactedAt: row.redactedAt?.toISOString() ?? null,
       snapshotAt: row.snapshotAt?.toISOString() ?? null,
