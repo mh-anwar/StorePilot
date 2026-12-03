@@ -81,12 +81,12 @@ export const GUIDES: Guide[] = [
   {
     slug: "fraudulent",
     group: "reason",
-    reasons: ["FRAUDULENT", "UNRECOGNIZED", "DEBIT_NOT_AUTHORIZED"],
-    title: "How to answer a “fraudulent” or “unrecognized” chargeback on Shopify",
+    reasons: ["FRAUDULENT", "DEBIT_NOT_AUTHORIZED"],
+    title: "How to answer a “fraudulent” chargeback on Shopify",
     description:
       "The cardholder says they didn't make the purchase. Which payment checks and order details win a Shopify Payments fraud dispute.",
     claim:
-      "The cardholder says they didn't authorize the payment, or don't recognize it. The bank wants signs that the real cardholder placed the order.",
+      "The cardholder says they didn't authorize the payment. The bank wants signs that the real cardholder placed the order.",
     evidence: [
       { item: "Address verification (AVS) result", why: "A full match means whoever paid knew the cardholder's billing street and postal code." },
       { item: "Security code (CVV) result", why: "A match shows the person had the physical card or its full details." },
@@ -106,9 +106,42 @@ export const GUIDES: Guide[] = [
     mistakes: [
       "Arguing that Shopify's fraud analysis said “low risk”. Banks want the underlying checks, not a score.",
       "Leaving out the customer's past orders when they exist.",
-      "For “unrecognized” claims: not mentioning the store name the customer would see on their statement.",
+      "Refunding after the chargeback opened. The money has already been taken back, so a refund pays it twice.",
     ],
     related: ["unrecognized-charge", "debit-not-authorized", "prevent-chargebacks"],
+  },
+  {
+    slug: "unrecognized-charge",
+    group: "reason",
+    reasons: ["UNRECOGNIZED"],
+    title: "How to answer an “unrecognized charge” chargeback on Shopify",
+    description:
+      "The cardholder doesn't recognize the charge on their statement. How to show what they bought and that their card was used, and when it's really fraud.",
+    claim:
+      "The cardholder told their bank they don't recognize the charge. Often they do know the purchase but not the name on their statement, or someone in their household placed the order. The bank wants to see what was bought, by whom, and that the cardholder's own details were used.",
+    evidence: [
+      { item: "What was bought, and the name on their statement", why: "Order number, date, items and amount, plus the name the charge appears under. If that name differs from your store's, explain the link. Once the cardholder connects the name to the order, there is little left to dispute." },
+      { item: "Address verification (AVS) result", why: "A full match means whoever paid knew the cardholder's billing street and postal code." },
+      { item: "Security code (CVV) result", why: "A match shows the person had the card or its full details." },
+      { item: "Proof of delivery", why: "Delivered to the cardholder's billing address is strong evidence the purchase was theirs." },
+      { item: "Customer history", why: "Earlier orders on the same customer account that weren't disputed point to a forgotten purchase, not a stranger." },
+      { item: "Customer name and email", why: "An email address that belongs to the cardholder links the order to them." },
+      { item: "IP address", why: "An IP in the cardholder's region supports that they placed the order." },
+    ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. Start with the order in plain terms and the name on the statement, then the payment checks that passed, earlier orders and the delivery." },
+      { fields: ["accessActivityLog"], what: "The purchase IP address, the AVS and CVV results, the card brand and last four digits, and the customer account's order count. StorePilot writes this from the order's payment details." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order, so the bank can match it to the cardholder." },
+      { fields: ["shippingAddress"], what: "Where the order went, so the bank can compare it with the billing address." },
+    ],
+    accept:
+      "If AVS and CVV failed or weren't checked, the order went to an address that has nothing to do with the cardholder, and the customer is new, it was probably fraud rather than a forgotten purchase. Accept it, and look at your fraud settings.",
+    mistakes: [
+      "Arguing only that the payment was authorized. Say plainly what was bought and under what name it appears on the statement first.",
+      "Relying on the customer to withdraw the dispute after you contact them. Even if they say they will, submit your evidence before the deadline.",
+      "Refunding after the chargeback opened. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["fraudulent", "inquiry", "prevent-chargebacks"],
   },
   {
     slug: "product-unacceptable",

@@ -30,7 +30,8 @@ describe("chargeback guides", () => {
   });
 
   it("are found by slug", () => {
-    expect(guideBySlug("fraudulent")?.reasons).toContain("UNRECOGNIZED");
+    expect(guideBySlug("fraudulent")?.reasons).toContain("FRAUDULENT");
+    expect(guideBySlug("unrecognized-charge")?.reasons).toEqual(["UNRECOGNIZED"]);
     expect(guideBySlug("nope")).toBeUndefined();
   });
 
@@ -49,7 +50,7 @@ it("guide structured data is an Article that can't break out of its script tag",
 });
 
 it("maps dispute reasons to their guide, and leaves rare bank-side reasons without one", () => {
-  expect(guideForReason("UNRECOGNIZED")?.slug).toBe("fraudulent");
+  expect(guideForReason("UNRECOGNIZED")?.slug).toBe("unrecognized-charge");
   expect(guideForReason("CUSTOMER_INITIATED")?.slug).toBe("general-dispute");
   expect(guideForReason("INSUFFICIENT_FUNDS")).toBeUndefined();
 });
