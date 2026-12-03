@@ -10,7 +10,7 @@ import { canBuildPack, draftView, latestDraft } from "./disputes/records.server"
 import { syncDisputes } from "./disputes/sync.server";
 import { dashboardStats, disputeDetail, listDisputes, lockedReason, recentActivity, type InboxTab } from "./disputes/views.server";
 import { aiAvailable } from "./disputes/draft/ai.server";
-import { messageOf, PlanLimitError } from "./errors";
+import { messageOf, PlanLimitError, UserFacingError } from "./errors";
 import { emailConfigured, sendEmail } from "./alerts/email.server";
 import { privacyRequests } from "./gdpr.server";
 import { shouldAskForReview } from "./onboarding";
@@ -83,7 +83,11 @@ export async function inboxAction(ctx: StoreContext, request: Request): Promise<
 }
 
 export async function detailLoader(ctx: StoreContext, id: string) {
-  const detail = await disputeDetail(ctx, id);
+  const detail = await disputeDetail(ctx, id).catch((error) => {
+    // Unknown id, or another store's: a 404, not a 500 and a logged error.
+    if (error instanceof UserFacingError) throw new Response("Dispute not found", { status: 404 });
+    throw error;
+  });
   const plan = planFor(ctx.shop.plan);
   const allowance = await canBuildPack(ctx.shop);
   return {

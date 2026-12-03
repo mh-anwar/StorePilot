@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { setEmailTransport } from "../../app/lib/alerts/email.server";
 import { draftEvidence } from "../../app/lib/disputes/pack.server";
 import { syncDisputes } from "../../app/lib/disputes/sync.server";
-import { detailAction, settingsAction } from "../../app/lib/handlers.server";
+import { detailAction, detailLoader, settingsAction } from "../../app/lib/handlers.server";
 import { prisma, resetDb } from "../helpers/db";
 import { makeStore } from "../helpers/store";
 
@@ -78,6 +78,16 @@ describe("dispute actions", () => {
     });
     await prisma.dispute.update({ where: { id: d.id }, data: { status: "LOST", evidenceDueBy: null } });
     expect(await detailAction(ctx, d.id, post({ intent: "accept" }))).toMatchObject({ ok: false });
+  });
+
+  it("answers 404 for a dispute that isn't in this store", async () => {
+    const { d } = await openDispute();
+    const other = await makeStore({ domain: "other.myshopify.com" });
+    const thrown = await detailLoader(other, d.id).catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(Response);
+    expect((thrown as Response).status).toBe(404);
+    const missing = await detailLoader(other, "nope").catch((e: unknown) => e);
+    expect((missing as Response).status).toBe(404);
   });
 
   it("rejects an unknown intent", async () => {
