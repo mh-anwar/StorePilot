@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import { FIELD_LABELS, TEXT_FIELDS } from "../lib/disputes/evidence-input";
+import { evidenceProgress, fixHint } from "../lib/disputes/fix-hints";
 import type { DraftView } from "../lib/disputes/records.server";
 import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disputes/types";
 import { guideBySlug, guideForReason } from "../lib/guides";
@@ -123,6 +124,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
     fetcher.submit({ intent, ...(withFields ? normalizeForSubmit(fields) : {}) }, { method: "post" });
 
   const due = deadlineLabel(d.hoursLeft);
+  const progress = assessment ? evidenceProgress(assessment.checklist) : null;
   const heading = `${d.orderName ?? "Dispute"} · ${capitalize(d.reasonLabel)}`;
 
   return (
@@ -186,17 +188,55 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                       </s-link>
                     ) : null}
                   </s-stack>
+                  {progress ? (
+                    <s-stack gap="small-200">
+                      <s-progress
+                        value={progress.strong}
+                        max={progress.total}
+                        tone={progress.strong === progress.total ? "success" : progress.missing > progress.strong ? "critical" : "caution"}
+                        accessibilityLabel="Evidence completeness"
+                      />
+                      <s-text color="subdued">
+                        {`${progress.strong} of ${progress.total} strong` +
+                          (progress.weak ? ` · ${progress.weak} weak` : "") +
+                          (progress.missing ? ` · ${progress.missing} missing` : "")}
+                      </s-text>
+                    </s-stack>
+                  ) : null}
                   <s-stack gap="small-200">
-                    {assessment.checklist.map((item) => (
-                      <s-stack key={item.key} direction="inline" gap="small-200" alignItems="start">
-                        <s-icon type={STATUS_ICON[item.status]} tone={STATUS_TONE_ITEM[item.status]} />
-                        <s-stack gap="none">
-                          <s-text type="strong">{item.label}</s-text>
-                          <s-text color="subdued">{item.detail}</s-text>
+                    {assessment.checklist.map((item) => {
+                      const hint = editable ? fixHint(item) : null;
+                      return (
+                        <s-stack key={item.key} direction="inline" gap="small-200" alignItems="start">
+                          <s-icon type={STATUS_ICON[item.status]} tone={STATUS_TONE_ITEM[item.status]} />
+                          <s-stack gap="none">
+                            <s-text type="strong">{item.label}</s-text>
+                            <s-text color="subdued">{item.detail}</s-text>
+                            {hint ? (
+                              <s-text>
+                                {`How to fix: ${hint.text} `}
+                                {hint.kind === "settings" ? <s-link href={`${base}/settings`}>Open settings</s-link> : null}
+                              </s-text>
+                            ) : null}
+                          </s-stack>
                         </s-stack>
-                      </s-stack>
-                    ))}
+                      );
+                    })}
                   </s-stack>
+                  {editable && progress && progress.fixable > 0 ? (
+                    <s-box padding="base" background="subdued" borderRadius="base">
+                      <s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between">
+                        <s-text>
+                          {`Fixed something in Shopify? Refresh to read the order again. It's free and doesn't use a pack.${
+                            d.snapshotAt ? ` Last read ${timeAgo(d.snapshotAt)}.` : ""
+                          }`}
+                        </s-text>
+                        <s-button icon="refresh" loading={(busy && pending === "build") || undefined} onClick={() => run("build")}>
+                          Refresh evidence
+                        </s-button>
+                      </s-stack>
+                    </s-box>
+                  ) : null}
                 </s-stack>
               ) : (
                 <s-paragraph color="subdued">
