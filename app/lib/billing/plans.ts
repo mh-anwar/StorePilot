@@ -56,8 +56,13 @@ export const PLANS: Record<PlanKey, Plan> = {
   },
 };
 
+/** True for "free", "growth" and "pro" only (not "toString", "constructor" and the like). */
+export function isPlanKey(key: unknown): key is PlanKey {
+  return typeof key === "string" && Object.hasOwn(PLANS, key);
+}
+
 export function planFor(key: string | null | undefined): Plan {
-  return PLANS[(key as PlanKey) ?? "free"] ?? PLANS.free;
+  return isPlanKey(key) ? PLANS[key] : PLANS.free;
 }
 
 export function planKeyFromName(name: string | null | undefined): PlanKey {
