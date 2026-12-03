@@ -53,7 +53,9 @@ export function sameAddress(a: Address | null, b: Address | null): boolean {
 
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "unknown date";
-  return new Date(iso).toLocaleDateString("en-US", {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "unknown date";
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -89,18 +91,29 @@ const missing = (key: string, label: string, detail: string, weight: number): Ev
 
 // --- individual checks -------------------------------------------------------
 
+export function isDelivered(f: OrderSnapshot["fulfillments"][number]): boolean {
+  return f.displayStatus === "DELIVERED" || Boolean(f.deliveredAt);
+}
+
 function deliveryCheck(s: OrderSnapshot, weight: number): EvidenceItem {
   const label = "Delivery confirmation";
   const shipped = s.fulfillments.filter((f) => f.status !== "CANCELLED");
-  const delivered = shipped.find((f) => f.displayStatus === "DELIVERED" || f.deliveredAt);
-  if (delivered) {
-    const carrier = delivered.trackingCompany ?? "The carrier";
-    return strong(
-      "delivery",
-      label,
-      `${carrier} shows the order delivered on ${formatDate(delivered.deliveredAt ?? delivered.createdAt)}.`,
-      weight,
-    );
+  const delivered = shipped.filter(isDelivered);
+  if (delivered.length) {
+    const first = delivered[0];
+    const carrier = first.trackingCompany ?? "The carrier";
+    // Never use the fulfillment date as a delivery date: that would put a
+    // date in front of the bank that the carrier never reported.
+    const when = first.deliveredAt ? ` on ${formatDate(first.deliveredAt)}` : "";
+    if (delivered.length < shipped.length) {
+      return weak(
+        "delivery",
+        label,
+        `${delivered.length} of ${shipped.length} shipments confirmed delivered; the rest have no delivery scan.`,
+        weight,
+      );
+    }
+    return strong("delivery", label, `${carrier} shows the order delivered${when}.`, weight);
   }
   if (shipped.some((f) => f.trackingNumber)) {
     return weak("delivery", label, "Shipped with tracking, but the carrier has not confirmed delivery.", weight);
@@ -113,7 +126,8 @@ function deliveryCheck(s: OrderSnapshot, weight: number): EvidenceItem {
 
 function trackingCheck(s: OrderSnapshot, weight: number): EvidenceItem {
   const label = "Tracking number";
-  const tracked = s.fulfillments.find((f) => f.trackingNumber);
+  // A cancelled fulfillment's tracking number proves nothing was shipped on it.
+  const tracked = s.fulfillments.find((f) => f.status !== "CANCELLED" && f.trackingNumber);
   if (tracked) {
     return strong(
       "tracking",
@@ -138,7 +152,7 @@ function shippingMatchesBilling(s: OrderSnapshot, weight: number): EvidenceItem 
 
 function avsCheck(s: OrderSnapshot, weight: number): EvidenceItem {
   const label = "Address verification (AVS)";
-  const code = s.payment.avsResultCode;
+  const code = s.payment.avsResultCode?.trim().toUpperCase() || null;
   switch (avsMatch(code)) {
     case "full":
       return strong("avs", label, `The card issuer matched the billing street and postal code (AVS ${code}).`, weight);
@@ -147,7 +161,13 @@ function avsCheck(s: OrderSnapshot, weight: number): EvidenceItem {
     case "none":
       return missing("avs", label, `The billing address did not match the card (AVS ${code}).`, weight);
     default:
-      return missing("avs", label, "No AVS result on the payment.", weight);
+      // U, R, S, G…: the issuer couldn't or didn't check the address.
+      return missing(
+        "avs",
+        label,
+        code ? `The card issuer did not verify the address (AVS ${code}).` : "No AVS result on the payment.",
+        weight,
+      );
   }
 }
 
@@ -206,10 +226,20 @@ function policyCheck(
   return missing(key, labels[key], "Not published in Shopify settings.", weight);
 }
 
+export function refundedCents(s: OrderSnapshot): number {
+  return s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
+}
+
+/** Refunds are in the order's currency; only compare them with the dispute when the currencies agree. */
+export function fullyRefunded(s: OrderSnapshot, d: RemoteDispute): boolean {
+  const refunded = refundedCents(s);
+  return refunded > 0 && refunded >= d.amountCents && s.currencyCode === d.currencyCode;
+}
+
 function refundCheck(s: OrderSnapshot, d: RemoteDispute, weight: number): EvidenceItem {
   const label = "Refund issued";
-  const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
-  if (refunded >= d.amountCents && refunded > 0) {
+  const refunded = refundedCents(s);
+  if (fullyRefunded(s, d)) {
     return strong(
       "refund",
       label,
@@ -311,6 +341,8 @@ export const ACCEPT_THRESHOLD = 35;
 export interface AssessOptions {
   /** Below this amount, only clearly winnable disputes are worth the merchant's time. */
   minFightAmountCents?: number;
+  /** Currency the minimum is set in (the shop's). A dispute in another currency is not compared with it. */
+  shopCurrencyCode?: string;
   now?: Date;
 }
 
@@ -348,19 +380,25 @@ export function assess(
   const missingItems = checklist.filter((i) => i.status === "missing");
   const now = opts.now ?? new Date();
   const pastDue = d.evidenceDueBy ? new Date(d.evidenceDueBy) < now : false;
-  const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
+  // A clear win is not downgraded by the merchant's minimum amount.
+  let clearWin = false;
 
   const neverShipped =
     s.lineItems.some((li) => li.requiresShipping) && !s.fulfillments.some((f) => f.status !== "CANCELLED");
 
-  if (d.reason === "PRODUCT_NOT_RECEIVED" && neverShipped) {
+  if (fullyRefunded(s, d)) {
+    recommendation = "FIGHT";
+    clearWin = true;
+    reasons.push(
+      d.reason === "CREDIT_NOT_PROCESSED"
+        ? "You already refunded this order, which is exactly what the cardholder says didn't happen."
+        : `You already refunded ${formatMoney(refundedCents(s), s.currencyCode)}; if the chargeback stands, the cardholder is paid twice.`,
+    );
+  } else if (d.reason === "PRODUCT_NOT_RECEIVED" && neverShipped) {
     recommendation = "ACCEPT";
     reasons.push(
       "The order was never fulfilled, so there is no delivery to prove. Banks side with the cardholder here; ship it or refund instead.",
     );
-  } else if (d.reason === "CREDIT_NOT_PROCESSED" && refunded >= d.amountCents && refunded > 0) {
-    recommendation = "FIGHT";
-    reasons.push("You already refunded this order, which is exactly what the cardholder says didn't happen.");
   } else if (score >= FIGHT_THRESHOLD) {
     recommendation = "FIGHT";
     reasons.push(`Evidence is strong for a "${reasonLabel(d.reason)}" dispute (${score}/100).`);
@@ -374,7 +412,9 @@ export function assess(
 
   if (
     recommendation !== "ACCEPT" &&
+    !clearWin &&
     opts.minFightAmountCents &&
+    (!opts.shopCurrencyCode || opts.shopCurrencyCode === d.currencyCode) &&
     d.amountCents < opts.minFightAmountCents &&
     score < FIGHT_THRESHOLD + 15
   ) {

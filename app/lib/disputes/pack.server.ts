@@ -79,6 +79,7 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
   const snapshot = normalizeOrder(rawOrder, policiesFor(ctx, storePolicies));
   const assessment = assess(rowToRemote(row), snapshot, {
     minFightAmountCents: ctx.shop.minFightAmountCents,
+    shopCurrencyCode: ctx.shop.currencyCode,
   });
 
   const updated = await prisma.dispute.update({
