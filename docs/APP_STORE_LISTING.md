@@ -32,7 +32,7 @@ Evidence packs and drafted responses for every dispute. You review and submit. N
 ## App details
 
 <!-- listing:details max=500 -->
-Most small stores lose chargebacks because nobody answers in time. The evidence sits on five admin pages and the deadline is short. StorePilot gathers it for you the moment a dispute opens: payment checks, tracking and delivery, refunds, the customer's past orders and your policies. It tells you whether the dispute is worth fighting and drafts a response written for that reason code. You edit anything and press submit. Flat monthly price, so you keep what you win.
+Most small stores lose chargebacks because nobody answers in time. The evidence sits on five admin pages and the deadline is short. StorePilot gathers it for you the moment a dispute opens: payment checks, tracking and delivery scans, refunds, the customer's past orders and your policies. It tells you whether the dispute is worth fighting and drafts a response written for that reason code. You add your own notes, edit anything and press submit. Flat monthly price, so you keep what you win.
 <!-- /listing -->
 
 ## Feature list

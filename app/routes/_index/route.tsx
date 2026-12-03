@@ -36,11 +36,11 @@ const STEPS = [
   },
   {
     title: "The evidence is gathered for you",
-    body: "Order, AVS and CVV checks, tracking and delivery, refunds, the customer's past orders and your policies, in one pack.",
+    body: "Order, AVS and CVV checks, tracking and delivery scans, refunds, the customer's past orders and your policies, in one pack. Add your own notes for the bank if you have them.",
   },
   {
     title: "You get a straight answer",
-    body: "Fight, accept, or your call, with the reasons listed. A $12 fraud claim with no delivery proof isn't worth your afternoon.",
+    body: "Fight, accept, or your call, with the reasons listed and what's missing. A $12 fraud claim with no delivery proof isn't worth your afternoon.",
   },
   {
     title: "You review and submit",

@@ -54,15 +54,16 @@ Merchants google "shopify chargeback what to do" before they ever open the App
 Store. The landing page (`/`) now has real copy, a meta description and Open
 Graph tags. Next:
 
-- Done in this pass: six guides at `/guides` (one per reason group) plus `/sitemap.xml`
-  and `/robots.txt`. Next, submit the sitemap in Google Search Console. Original idea:
+- Done: 16 guides at `/guides` (every reason code, plus inquiries, deadlines and
+  prevention), `/sitemap.xml` and `/robots.txt`. Next, submit the sitemap in Google
+  Search Console. Original idea:
   one page per reason code: "How to respond to a 'product not received'
   chargeback on Shopify", "...'fraudulent'...", and so on (10 reason codes). The
   checklist logic in `app/lib/disputes/evidence.ts` is the content; each page ends
   with "StorePilot builds this pack for you" and a link to the demo.
-- A free tool: "Chargeback deadline calculator" or "What evidence do I need?"
-  (pick reason code, get the checklist). Cheap to build from the existing code,
-  linkable, and a natural lead-in to the install.
+- Done: a free tool at `/tools/response-letter` (pick a reason, get an editable
+  letter and the evidence checklist), linked from the landing page, guides and
+  calculator. Next: watch which reasons people pick and write more for those.
 - A comparison page: StorePilot vs percentage-fee services, with a simple
   calculator ("you win $3,000 a year in disputes: they keep $750, we cost $348").
 
@@ -170,3 +171,42 @@ on a paid plan, 10+ reviews averaging 4.5 or higher.
 - **"Send a test email"** in Settings, so merchants can confirm alerts reach them.
 - **Social previews** on the guides and calculator: absolute `og:image` and a
   large Twitter card (`app/lib/seo.ts`), so shared links show an image.
+
+## 9. Changelog of the product pass (2026-12-03, branch `t3/ultra-dec3`)
+
+Mostly making the app better at its one job, which is what keeps it installed and
+earns reviews. Not yet tested end to end; see HANDOFF.md.
+
+- **Guides for every reason code**: 16 in all, including inquiries, deadlines and
+  preventing chargebacks. Each says which Shopify evidence field each item goes in.
+- **Free letter generator** at `/tools/response-letter`: pick a reason, fill in the
+  order, get an editable letter and checklist. Runs in the browser; in the sitemap.
+- **Inbox filters and search** (Needs response, Submitted, Won, Lost, All; order
+  number, customer name or email), kept in the URL.
+- **CSV export** of disputes for bookkeeping, without customer details.
+- **Deadline states**: "Due today, 5 h left", banners for due within 24 hours and
+  past deadline, and one module behind the labels, alerts and locking.
+- **Evidence completeness bar** with a "How to fix" hint per weak item and a
+  free "Refresh evidence".
+- **Richer evidence**: carrier scan events, earlier orders and account age, the
+  order timeline, digital orders, and Shopify's risk rating (scoring only, never
+  sent to the bank). Returns are ready but need the `read_returns` scope.
+- **Notes for the bank**: the merchant's own records of contact with the customer,
+  rescored for free and added to the letter.
+- **New letter structure**: summary, numbered facts from the pack, request. Claims
+  the pack can't back up go to a "Before you submit" list instead.
+- **AI drafts hardened**: a prompt per reason, the pack passed as escaped data,
+  drafts with amounts not in the pack or placeholders fall back to the template.
+- **Copy letter** button and a **timeline** of Shopify dates and app activity.
+- **Results by month and by reason** under the inbox.
+- **Email run lock**: a database lease (`JobLock`) so only one run sends at a time;
+  `/cron/deadlines` answers `{"skipped":"locked"}` when one is going. Every email
+  has a Resend idempotency key.
+- **Demo protections**: no test emails from the demo, simulated disputes capped at
+  25, unknown dispute ids go back to the inbox.
+- **Fixes**: locked disputes refuse changes server side and a double-clicked
+  Submit sends once; unknown settings actions no longer wipe settings; tracking
+  links only for http(s) URLs; late webhooks can't reopen decided disputes;
+  throttled Admin API calls are retried; uninstall resets the plan to Free.
+- **Listing screenshots** from the demo with `pnpm screenshots:listing`
+  (`/demo?listing=1` hides the demo bar).
