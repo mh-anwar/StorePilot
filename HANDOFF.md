@@ -52,6 +52,19 @@ Unit test files: `days-left`, `evidence`, `template`, `ai-draft`, `normalize`, `
   letter dates in UTC.
 - Owner/dev store: confirm Shopify accepts clipped text and empty fields in `disputeEvidenceUpdate`.
 
+### Guides, one per reason code (branch `t3/ultra-dec3-guides`)
+16 guides now. All in `app/lib/guides.ts` + `app/routes/guides.*.tsx`; sitemap is derived from the list.
+- 590f58f every guide gets "Where it goes in Shopify's dispute evidence" (field + API name), "Read next",
+  "All chargeback guides"; `/guides` index grouped ("by reason" / "inquiries, deadlines and prevention").
+- 2263c9f `/guides/unrecognized-charge`, 6ded961 `/guides/debit-not-authorized` (both off the fraud guide),
+  87a7767 `/guides/customer-initiated` (off general), 35a8d38 `/guides/bank-cannot-process`,
+  08cdeea `/guides/incorrect-account-details`, 6a5687c `/guides/insufficient-funds` (test: every reason has a guide),
+  cfe438f `/guides/deadlines`, 52c326c `/guides/prevent-chargebacks`.
+- Test: `pnpm exec vitest run test/unit/guides.test.ts`; open `/guides` and each new page; `/sitemap.xml` lists 16;
+  demo dispute 907 (inquiry, unrecognized) still links `/guides/inquiry`.
+- Owner proofread (written from memory): deadline set by issuer/network, decisions "a couple of months",
+  statement descriptor set in Shopify Payments settings, draft order invoices.
+
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
   (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
