@@ -287,10 +287,10 @@ export const GUIDES: Guide[] = [
   {
     slug: "general-dispute",
     group: "reason",
-    reasons: ["GENERAL", "CUSTOMER_INITIATED"],
+    reasons: ["GENERAL"],
     title: "How to answer a “general” chargeback on Shopify",
     description:
-      "The dispute reason is “general” or “customer initiated”, so the claim is vague. What to send so the bank sees a complete, legitimate order.",
+      "The dispute reason is “general”, so the claim is vague. What to send so the bank sees a complete, legitimate order.",
     claim:
       "The bank didn't say exactly what the cardholder is unhappy about. Without a specific claim to rebut, the job is to show the whole order was legitimate, delivered and handled fairly.",
     evidence: [
@@ -313,6 +313,39 @@ export const GUIDES: Guide[] = [
       "Not checking your inbox: the customer may have written to you first, and that message often explains the dispute.",
     ],
     related: ["customer-initiated", "fraudulent", "product-unacceptable"],
+  },
+  {
+    slug: "customer-initiated",
+    group: "reason",
+    reasons: ["CUSTOMER_INITIATED"],
+    title: "How to answer a “customer initiated” chargeback on Shopify",
+    description:
+      "The customer disputed the charge without a specific reason. How to find out what went wrong, and what evidence covers a vague Shopify Payments dispute.",
+    claim:
+      "The cardholder disputed the charge with their bank, and the bank didn't file it under a specific reason. Shopify's advice for this reason is to contact the customer and ask why. Until you know, the job is to show the whole order was legitimate, delivered and handled fairly.",
+    evidence: [
+      { item: "What the customer told you", why: "Check your inbox and the order's timeline in Shopify. If they complained about delivery, quality or a refund, answer that complaint directly, using the guide for that reason. StorePilot can't see your email, so add this yourself." },
+      { item: "Proof of delivery", why: "The most general proof that the customer got what they paid for." },
+      { item: "AVS and CVV results", why: "Shows the real cardholder placed the order." },
+      { item: "Customer history", why: "Earlier undisputed orders support a legitimate customer relationship." },
+      { item: "Your refund policy", why: "Shows the customer had a way to sort out a problem with you before going to their bank." },
+      { item: "What was sold", why: "Items, variants and SKUs, in case the real complaint is about the product." },
+    ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. If you know the complaint, answer it first. Otherwise a short account of the whole order: what was bought, that the payment checks passed, the delivery, and how the customer could have asked for a refund." },
+      { fields: ["accessActivityLog"], what: "The purchase IP address and the AVS and CVV results. StorePilot's template draft only fills this for fraud-type reasons; if it's empty, add it under “Show every evidence field”." },
+      { fields: ["refundPolicyDisclosure"], what: "Your refund policy as shown at checkout. Same as above: add it under “Show every evidence field” if the draft left it empty." },
+      { fields: ["shippingAddress"], what: "Where the order was delivered." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order." },
+    ],
+    accept:
+      "If the customer wrote to you before disputing and the complaint is fair, for example an order that never shipped or a refund you agreed to and didn't send, accept it. The same goes for an order with no tracking where you can't find out what went wrong: on small amounts, accepting is often the better use of your time.",
+    mistakes: [
+      "Not contacting the customer. A short, polite email asking what went wrong often explains the dispute, and they may ask their bank to withdraw it. Submit your evidence anyway.",
+      "Guessing at the complaint and arguing only that point. Without a message from the customer, cover the whole order.",
+      "Refunding after the chargeback opened. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["general-dispute", "product-not-received", "product-unacceptable"],
   },
   {
     slug: "inquiry",
