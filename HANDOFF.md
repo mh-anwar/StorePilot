@@ -1,4 +1,35 @@
-# Handoff: growth pass (branch `growth/2026-11-26`, draft PR #5)
+# Handoff: ultra pass (branch `t3/ultra-dec3`, 2026-12-03)
+
+This session was development only. Per the owner, heavy testing (full suites, e2e,
+browser walkthrough, screenshot capture, builds) was deferred to the next session.
+This file is now mostly the **testing plan** for that session. Not pushed.
+
+Baseline before any change (14:56): typecheck clean, unit 107, integration 57, e2e 12 pass.
+
+## How to run the full check (next session)
+```
+cd ~/storepilot-ultra   # worktree of t3/ultra-dec3
+pnpm prisma generate && pnpm prisma migrate deploy
+pnpm typecheck && pnpm test && pnpm test:integration && pnpm test:e2e
+pnpm build && PORT=3457 pnpm start   # then, in another shell:
+BASE_URL=http://127.0.0.1:3457 pnpm walkthrough
+```
+
+## Changes to test (merged into `t3/ultra-dec3`)
+_(filled in as each track is merged)_
+
+## Waiting on the owner
+- Real dev store: review modal, boolean-prop fix inside the admin, alert email links
+  (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
+- Listing screenshots from the embedded app in a dev store (demo-based set is the fallback).
+- Submit `/sitemap.xml` to Google Search Console.
+
+## Development left
+_(none yet)_
+
+---
+
+# Previous handoff: growth pass (branch `growth/2026-11-26`, draft PR #5)
 
 Live work queue. Update after every step so the next agent can pick up.
 Stopped 2026-11-26 ~19:54 EST at the hard stop. Everything below is committed and pushed.
