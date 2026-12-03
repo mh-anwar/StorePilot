@@ -99,6 +99,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   const [showAll, setShowAll] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmRedraft, setConfirmRedraft] = useState(false);
+  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   const busy = fetcher.state !== "idle";
   const pending = fetcher.formData?.get("intent");
 
@@ -273,6 +274,26 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     <s-text color="subdued">{`Version ${latest.version} · ${timeAgo(latest.createdAt)}`}</s-text>
                     {latest.submittedAt ? <s-badge tone="success">Submitted</s-badge> : latest.savedToShopifyAt ? <s-badge>Saved in Shopify</s-badge> : null}
                   </s-stack>
+                  {fields.uncategorizedText?.trim() ? (
+                    <s-stack direction="inline" gap="small-200" alignItems="center">
+                      <s-button
+                        variant="tertiary"
+                        icon="clipboard"
+                        onClick={() => {
+                          void copyText(fields.uncategorizedText ?? "").then((ok) => {
+                            setCopied(ok ? "ok" : "failed");
+                            if (ok && typeof shopify !== "undefined") shopify.toast?.show("Letter copied");
+                          });
+                        }}
+                      >
+                        Copy letter
+                      </s-button>
+                      {copied === "ok" ? <s-text color="subdued">Copied to the clipboard.</s-text> : null}
+                      {copied === "failed" ? (
+                        <s-text tone="critical">Your browser blocked copying. Select the text below and copy it instead.</s-text>
+                      ) : null}
+                    </s-stack>
+                  ) : null}
 
                   {latest.notes.length ? (
                     <s-banner tone="info" heading="Before you submit">
@@ -421,6 +442,29 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
       </s-stack>
     </s-page>
   );
+}
+
+/** Clipboard API first; the hidden-textarea fallback covers iframes without clipboard permission. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
 }
 
 /** Empty fields must be sent too, so clearing a field actually clears it. */
