@@ -397,7 +397,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
               ) : null}
             </s-section>
 
-            {snapshot ? <OrderFacts s={snapshot} /> : null}
+            {snapshot ? <OrderFacts s={snapshot} reason={d.reason} /> : null}
 
             {data.activity.length ? (
               <s-section heading="History">
@@ -467,7 +467,7 @@ const AVS_TEXT: Record<string, string> = {
   N: "no match", C: "no match",
 };
 
-function OrderFacts({ s }: { s: OrderSnapshot }) {
+function OrderFacts({ s, reason }: { s: OrderSnapshot; reason: string }) {
   const name = [s.customer?.firstName, s.customer?.lastName].filter(Boolean).join(" ");
   const fulfilment = s.fulfillments.find((f) => f.status !== "CANCELLED");
   const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
@@ -502,7 +502,7 @@ function OrderFacts({ s }: { s: OrderSnapshot }) {
           </s-link>
         ) : null}
         {refunded ? <Row label="Refunded" value={formatMoney(refunded, s.currencyCode)} /> : null}
-        <ExtraFacts s={s} />
+        <ExtraFacts s={s} reason={reason} />
         <s-divider />
         <s-text color="subdued">Items</s-text>
         {s.lineItems.map((li, i) => (
@@ -516,8 +516,11 @@ function OrderFacts({ s }: { s: OrderSnapshot }) {
 const RISK_TEXT: Record<string, string> = { LOW: "Low", MEDIUM: "Medium", HIGH: "High", NONE: "No result", PENDING: "Pending" };
 
 /** The optional parts of the pack. Each row shows only when the pack has that data. */
-function ExtraFacts({ s }: { s: OrderSnapshot }) {
+function ExtraFacts({ s, reason }: { s: OrderSnapshot; reason: string }) {
   const h = s.customerHistory;
+  // Returns only matter to these reasons; elsewhere their absence is noise.
+  const returnsMatter = reason === "PRODUCT_UNACCEPTABLE" || reason === "CREDIT_NOT_PROCESSED";
+  const unavailable = (s.unavailable ?? []).filter((part) => returnsMatter || part !== "returns");
   const comments = (s.timeline ?? []).filter((e) => e.kind === "comment");
   const openReturn = s.returns?.find((r) => r.status === "REQUESTED" || r.status === "OPEN");
   return (
@@ -538,8 +541,8 @@ function ExtraFacts({ s }: { s: OrderSnapshot }) {
       ) : null}
       {comments.length ? <Row label="Timeline comments" value={String(comments.length)} /> : null}
       {s.note ? <s-text color="subdued">{`Order note: ${s.note}`}</s-text> : null}
-      {s.unavailable?.length ? (
-        <s-text color="subdued">{`Not available from Shopify: ${s.unavailable.join(", ")}.`}</s-text>
+      {unavailable.length ? (
+        <s-text color="subdued">{`Not available from Shopify: ${unavailable.join(", ")}.`}</s-text>
       ) : null}
     </>
   );

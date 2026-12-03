@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { draftWithClaude, modelForPlan, MODEL_GROWTH, MODEL_PRO, setAnthropicClient, type MessagesClient, type ModelDraft } from "../../app/lib/disputes/draft/ai.server";
+import { draftWithClaude, evidencePackPrompt, modelForPlan, SYSTEM_PROMPT, MODEL_GROWTH, MODEL_PRO, setAnthropicClient, type MessagesClient, type ModelDraft } from "../../app/lib/disputes/draft/ai.server";
 import { assess } from "../../app/lib/disputes/evidence";
 import { FIELD_LIMIT, LETTER_LIMIT } from "../../app/lib/disputes/draft/template";
 import { makeDispute, makeSnapshot } from "../fixtures/disputes";
@@ -66,4 +66,12 @@ it("selects plan models and respects the environment override", () => {
   expect(modelForPlan("pro")).toBe(MODEL_PRO); expect(modelForPlan("growth")).toBe(MODEL_GROWTH);
   vi.stubEnv("STOREPILOT_MODEL", "custom-model");
   for (const plan of ["free", "growth", "pro"]) expect(modelForPlan(plan)).toBe("custom-model");
+});
+
+it("hands the merchant's evidence notes to the model, and tells it not to quote staff comments", () => {
+  const pack = JSON.parse(evidencePackPrompt({ ...ctx, merchantNotes: "  Customer emailed on Jul 6.  " }));
+  expect(pack.merchantEvidenceNotes).toBe("Customer emailed on Jul 6.");
+  expect(JSON.parse(evidencePackPrompt(ctx)).merchantEvidenceNotes).toBeNull();
+  expect(SYSTEM_PROMPT).toMatch(/merchantEvidenceNotes/);
+  expect(SYSTEM_PROMPT).toMatch(/never quote staff comments/);
 });
