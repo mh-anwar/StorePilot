@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handleDisputeWebhook } from "../../app/lib/disputes/sync.server";
 import { incomingDemoDispute } from "../../app/lib/demo/fixtures";
 import { webhookPayloadFor } from "../../app/lib/demo/mock-admin";
+import { markUninstalled, onInstalled } from "../../app/lib/shop.server";
 import { prisma, resetDb } from "../helpers/db";
 import { makeStore, NOW } from "../helpers/store";
 
@@ -40,5 +41,16 @@ describe("out-of-order dispute webhooks", () => {
     const r = await handleDisputeWebhook(ctx, { ...base, status: "lost", finalized_on: NOW.toISOString() });
     expect(r.row.status).toBe("LOST");
     expect(r.statusChanged).toBe(true);
+  });
+});
+
+describe("uninstall and reinstall", () => {
+  it("drops a paid plan on uninstall, so a reinstall starts on Free", async () => {
+    const ctx = await makeStore({ plan: "pro" });
+    await markUninstalled(ctx.shop.domain);
+    expect((await prisma.shop.findUniqueOrThrow({ where: { id: ctx.shop.id } })).plan).toBe("free");
+    const again = await onInstalled(ctx.shop.domain, ctx.admin);
+    expect(again.plan).toBe("free");
+    expect(again.uninstalledAt).toBeNull();
   });
 });

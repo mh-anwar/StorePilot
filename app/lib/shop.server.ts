@@ -2,6 +2,7 @@
 
 import type { Shop } from "@prisma/client";
 import prisma from "../db.server";
+import { setPlan } from "./billing/billing.server";
 import { DEMO_SHOP_DOMAIN } from "./demo/fixtures";
 import { logActivity, type StoreContext } from "./context.server";
 import { syncDisputes } from "./disputes/sync.server";
@@ -74,4 +75,9 @@ export async function markUninstalled(domain: string) {
     where: { domain, uninstalledAt: null },
     data: { uninstalledAt: new Date() },
   });
+  // Shopify cancels every app subscription on uninstall. Without this a
+  // reinstalled shop keeps its old paid plan (auto-drafts, alerts) until
+  // someone opens the app and billing.check corrects it.
+  const shop = await prisma.shop.findUnique({ where: { domain } });
+  if (shop && shop.plan !== "free") await setPlan(shop, "free");
 }
