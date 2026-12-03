@@ -55,6 +55,7 @@ export async function handleDataRequest(shopDomain: string, payload: CustomerPay
     reason: d.reason,
     status: d.status,
     evidencePack: snapshotOf(d),
+    merchantNotes: d.evidenceNotes,
     responses: drafts.filter((x) => x.disputeId === d.id).map((x) => draftView(x).fields),
   }));
   const request = await prisma.gdprRequest.create({
@@ -90,8 +91,22 @@ export function scrubSnapshot(s: OrderSnapshot): OrderSnapshot {
     shippingAddress: null,
     payment: { ...s.payment, browserIp: null },
     // Tracking numbers lead back to an address; refund notes are free text.
-    fulfillments: s.fulfillments.map((f) => ({ ...f, trackingNumber: null, trackingUrl: null })),
+    fulfillments: s.fulfillments.map((f) => ({
+      ...f,
+      trackingNumber: null,
+      trackingUrl: null,
+      // Scan locations trace the delivery address.
+      events: f.events?.map((e) => ({ ...e, location: null, message: null })),
+    })),
     refunds: s.refunds.map((r) => ({ ...r, note: null })),
+    // Free text and visit URLs can quote the customer.
+    email: s.email === undefined ? undefined : null,
+    note: s.note === undefined ? undefined : null,
+    customAttributes: s.customAttributes?.map((a) => ({ ...a, value: "" })),
+    timeline: s.timeline?.map((e) => ({ ...e, message: "Erased." })),
+    journey: s.journey
+      ? { ...s.journey, firstVisit: null, lastVisit: null }
+      : s.journey,
   };
 }
 
@@ -113,6 +128,7 @@ export async function handleCustomerRedact(shopDomain: string, payload: Customer
       data: {
         snapshot: snapshot ? JSON.stringify(scrubSnapshot(snapshot)) : null,
         assessment: assessment ? JSON.stringify(scrubAssessment(assessment)) : null,
+        evidenceNotes: null,
         redactedAt: now,
       },
     });

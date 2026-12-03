@@ -82,8 +82,8 @@ export async function resetDemo() {
 export async function simulateNewDispute(ctx: StoreContext) {
   const s = state();
   s.seq += 1;
-  const { dispute, order } = incomingDemoDispute(new Date(), s.seq);
-  s.admin.addDispute(dispute, order);
+  const { dispute, order, extras } = incomingDemoDispute(new Date(), s.seq);
+  s.admin.addDispute(dispute, order, extras);
   const result = await handleDisputeWebhook(ctx, webhookPayloadFor(dispute));
   return result.row.id;
 }

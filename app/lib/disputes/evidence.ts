@@ -8,6 +8,8 @@ import type {
   Assessment,
   DisputeReason,
   EvidenceItem,
+  OrderReturn,
+  OrderRisk,
   OrderSnapshot,
   Recommendation,
   RemoteDispute,
@@ -89,26 +91,83 @@ const missing = (key: string, label: string, detail: string, weight: number): Ev
 
 // --- individual checks -------------------------------------------------------
 
-function deliveryCheck(s: OrderSnapshot, weight: number): EvidenceItem {
+/** True when nothing on the order needs shipping: digital goods, gift cards, services. */
+export function isDigitalOrder(s: OrderSnapshot): boolean {
+  return s.lineItems.length > 0 && !s.lineItems.some((li) => li.requiresShipping);
+}
+
+/** The carrier's delivered scan, if the pack has scan events. */
+export function deliveredEvent(s: OrderSnapshot) {
+  for (const f of s.fulfillments) {
+    if (f.status === "CANCELLED") continue;
+    const e = [...(f.events ?? [])].reverse().find((x) => x.status === "DELIVERED");
+    if (e) return { fulfillment: f, event: e };
+  }
+  return null;
+}
+
+function deliveryCheck(s: OrderSnapshot, weight: number, now = new Date()): EvidenceItem {
   const label = "Delivery confirmation";
   const shipped = s.fulfillments.filter((f) => f.status !== "CANCELLED");
-  const delivered = shipped.find((f) => f.displayStatus === "DELIVERED" || f.deliveredAt);
+  const scan = deliveredEvent(s);
+  const delivered = scan?.fulfillment ?? shipped.find((f) => f.displayStatus === "DELIVERED" || f.deliveredAt);
   if (delivered) {
     const carrier = delivered.trackingCompany ?? "The carrier";
-    return strong(
+    const when = scan?.event.happenedAt ?? delivered.deliveredAt ?? delivered.createdAt;
+    const where = scan?.event.location ? ` in ${scan.event.location}` : "";
+    return strong("delivery", label, `${carrier} shows the order delivered on ${formatDate(when)}${where}.`, weight);
+  }
+  const events = shipped.flatMap((f) => f.events ?? []);
+  const attempted = events.filter((e) => e.status === "ATTEMPTED_DELIVERY").pop();
+  if (attempted) {
+    return weak(
       "delivery",
       label,
-      `${carrier} shows the order delivered on ${formatDate(delivered.deliveredAt ?? delivered.createdAt)}.`,
+      `The carrier attempted delivery on ${formatDate(attempted.happenedAt)}${attempted.location ? ` in ${attempted.location}` : ""} but hasn't confirmed it.`,
       weight,
     );
   }
+  const outForDelivery = events.filter((e) => e.status === "OUT_FOR_DELIVERY").pop();
+  if (outForDelivery) {
+    return weak("delivery", label, `Out for delivery on ${formatDate(outForDelivery.happenedAt)}; no delivered scan yet.`, weight);
+  }
   if (shipped.some((f) => f.trackingNumber)) {
+    const eta = shipped.map((f) => f.estimatedDeliveryAt).find(Boolean);
+    if (eta && new Date(eta) < now) {
+      return weak(
+        "delivery",
+        label,
+        `Shipped with tracking and expected by ${formatDate(eta)}, but the carrier has not confirmed delivery.`,
+        weight,
+      );
+    }
     return weak("delivery", label, "Shipped with tracking, but the carrier has not confirmed delivery.", weight);
   }
   if (shipped.length) {
     return weak("delivery", label, "Marked fulfilled without a tracking number.", weight);
   }
   return missing("delivery", label, "The order was never fulfilled.", weight);
+}
+
+/** For orders with nothing to ship, "delivered" means the order was fulfilled (download, code, access). */
+function digitalDeliveryCheck(s: OrderSnapshot, weight: number): EvidenceItem {
+  const label = "Digital delivery";
+  const done = s.fulfillments.find((f) => f.status === "SUCCESS");
+  const giftCards = s.lineItems.some((li) => li.isGiftCard);
+  if (done) {
+    return strong(
+      "digital_delivery",
+      label,
+      `Nothing on the order needed shipping; it was fulfilled on ${formatDate(done.createdAt)}${giftCards ? " (gift card issued)" : ""}.`,
+      weight,
+    );
+  }
+  return weak(
+    "digital_delivery",
+    label,
+    "Nothing on the order needed shipping, but it isn't marked fulfilled. Add proof of download or account access.",
+    weight,
+  );
 }
 
 function trackingCheck(s: OrderSnapshot, weight: number): EvidenceItem {
@@ -130,10 +189,33 @@ function shippingMatchesBilling(s: OrderSnapshot, weight: number): EvidenceItem 
   if (!s.lineItems.some((li) => li.requiresShipping)) {
     return weak("address_match", label, "Digital or non-shipping order; no address to compare.", weight);
   }
-  if (sameAddress(s.shippingAddress, s.billingAddress)) {
+  const ship = s.shippingAddress;
+  const bill = s.billingAddress;
+  if (sameAddress(ship, bill)) {
     return strong("address_match", label, "Shipping and billing addresses are the same.", weight);
   }
-  return weak("address_match", label, "Shipping address differs from the billing address.", weight);
+  if (!ship || !bill) {
+    return weak("address_match", label, "The order is missing a shipping or billing address to compare.", weight);
+  }
+  const sameName = norm(ship.name) !== "" && norm(ship.name) === norm(bill.name);
+  const sameArea =
+    norm(ship.zip) !== "" &&
+    norm(ship.zip) === norm(bill.zip) &&
+    norm(ship.countryCode ?? ship.country) === norm(bill.countryCode ?? bill.country);
+  if (sameArea) {
+    return weak(
+      "address_match",
+      label,
+      `Shipped to a different street in the billing postal code${sameName ? ", to the cardholder's name" : ""}.`,
+      weight,
+    );
+  }
+  return weak(
+    "address_match",
+    label,
+    `Shipping address differs from the billing address${sameName ? " (same name on both)" : ""}.`,
+    weight,
+  );
 }
 
 function avsCheck(s: OrderSnapshot, weight: number): EvidenceItem {
@@ -164,29 +246,210 @@ function cvvCheck(s: OrderSnapshot, weight: number): EvidenceItem {
   }
 }
 
+/** Whole days between the customer account's creation and the order. */
+export function accountAgeDays(s: OrderSnapshot): number | null {
+  const created = s.customer?.createdAt ? Date.parse(s.customer.createdAt) : NaN;
+  const placed = Date.parse(s.createdAt);
+  if (Number.isNaN(created) || Number.isNaN(placed)) return null;
+  return Math.max(0, Math.floor((placed - created) / 86_400_000));
+}
+
+function ageText(days: number): string {
+  if (days >= 730) return `${Math.floor(days / 365)} years`;
+  if (days >= 60) return `${Math.floor(days / 30)} months`;
+  return `${days} day${days === 1 ? "" : "s"}`;
+}
+
 function customerHistoryCheck(s: OrderSnapshot, weight: number): EvidenceItem {
   const label = "Customer history";
   const c = s.customer;
   if (!c) return missing("history", label, "Guest checkout with no customer record.", weight);
+  const age = accountAgeDays(s);
+  const since = age !== null && age >= 30 ? `, account ${ageText(age)} old` : "";
+  const h = s.customerHistory;
+  if (h) {
+    if (h.priorDisputed > 0) {
+      return weak(
+        "history",
+        label,
+        `${h.priorOrders} earlier order${h.priorOrders === 1 ? "" : "s"}, but ${h.priorDisputed} of them ${h.priorDisputed === 1 ? "was" : "were"} disputed too.`,
+        weight,
+      );
+    }
+    if (h.priorGoodOrders >= 2) {
+      return strong(
+        "history",
+        label,
+        `${h.priorGoodOrders} earlier paid and fulfilled orders with no disputes, the first on ${formatDate(h.firstOrderAt)}${since}.`,
+        weight,
+      );
+    }
+    if (h.priorGoodOrders === 1) {
+      return weak("history", label, `One earlier paid and fulfilled order with no dispute${since}.`, weight);
+    }
+    if (h.priorOrders > 0) {
+      return weak(
+        "history",
+        label,
+        `${h.priorOrders} earlier order${h.priorOrders === 1 ? "" : "s"}, none both paid and fulfilled.`,
+        weight,
+      );
+    }
+    if (age !== null && age >= 180) {
+      return weak("history", label, `First order, from an account opened ${ageText(age)} earlier.`, weight);
+    }
+    return missing("history", label, "First order from this customer.", weight);
+  }
   const prior = Math.max(0, c.ordersCount - 1);
   if (prior >= 2) {
     return strong(
       "history",
       label,
-      `Returning customer with ${prior} earlier orders (${formatMoney(c.totalSpentCents, s.currencyCode)} lifetime).`,
+      `Returning customer with ${prior} earlier orders (${formatMoney(c.totalSpentCents, s.currencyCode)} lifetime${since}).`,
       weight,
     );
   }
-  if (prior === 1) return weak("history", label, "One earlier order from this customer.", weight);
+  if (prior === 1) return weak("history", label, `One earlier order from this customer${since}.`, weight);
   return missing("history", label, "First order from this customer.", weight);
+}
+
+function visitSource(v: { source: string | null; referrerUrl: string | null } | null | undefined): string | null {
+  if (!v) return null;
+  const src = v.source?.trim();
+  if (src && !/^(direct|unknown)$/i.test(src)) return src;
+  if (v.referrerUrl) {
+    try {
+      return new URL(v.referrerUrl).hostname.replace(/^www\./, "");
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** "The customer first visited 3 days before buying, from google." or null. */
+export function journeySentence(s: OrderSnapshot): string | null {
+  const j = s.journey;
+  if (!j) return null;
+  const parts: string[] = [];
+  if (j.daysToConversion !== null && j.daysToConversion > 0) {
+    const from = visitSource(j.firstVisit);
+    parts.push(
+      `The customer first visited the store ${j.daysToConversion} day${j.daysToConversion === 1 ? "" : "s"} before buying${from ? `, from ${from}` : ""}.`,
+    );
+  }
+  if (j.customerOrderIndex !== null && j.customerOrderIndex > 1) {
+    parts.push(`This was their order number ${j.customerOrderIndex} with the store.`);
+  }
+  return parts.length ? parts.join(" ") : null;
 }
 
 function ipCheck(s: OrderSnapshot, weight: number): EvidenceItem {
   const label = "Purchase IP address";
+  const journey = journeySentence(s);
   if (s.payment.browserIp) {
-    return weak("ip", label, `Order placed from IP ${s.payment.browserIp}.`, weight);
+    return weak("ip", label, `Order placed from IP ${s.payment.browserIp}.${journey ? ` ${journey}` : ""}`, weight);
   }
   return missing("ip", label, "No browser IP recorded (POS or draft order).", weight);
+}
+
+/** Shopify returned an actual rating (not "no result" or still pending). */
+export function riskKnown(risk: OrderRisk | null | undefined): boolean {
+  if (!risk) return false;
+  const level = risk.level ?? "NONE";
+  const rec = risk.recommendation ?? "NONE";
+  return !["NONE", "PENDING"].includes(level) || rec !== "NONE";
+}
+
+function riskCheck(risk: OrderRisk, weight: number): EvidenceItem {
+  const label = "Shopify fraud analysis";
+  const level = risk.level ?? "NONE";
+  const rec = risk.recommendation ?? "NONE";
+  const negatives = risk.facts.filter((f) => f.sentiment === "NEGATIVE").map((f) => f.description);
+  if (level === "HIGH" || rec === "CANCEL") {
+    return missing(
+      "risk",
+      label,
+      `Shopify rated the order high risk before it shipped${negatives.length ? `: ${negatives.slice(0, 2).join("; ")}` : ""}.`,
+      weight,
+    );
+  }
+  if (level === "MEDIUM" || rec === "INVESTIGATE") {
+    return weak(
+      "risk",
+      label,
+      `Shopify rated the order medium risk${negatives.length ? `: ${negatives.slice(0, 2).join("; ")}` : ""}.`,
+      weight,
+    );
+  }
+  if (level === "LOW" || rec === "ACCEPT") {
+    return strong("risk", label, "Shopify's fraud analysis rated the order low risk.", weight);
+  }
+  return weak("risk", label, "Shopify's fraud analysis gave no clear rating for this order.", weight);
+}
+
+/** Staff comments on the order timeline. */
+export function staffComments(s: OrderSnapshot) {
+  return (s.timeline ?? []).filter((e) => e.kind === "comment");
+}
+
+function communicationCheck(s: OrderSnapshot, merchantNotes: string | null | undefined, weight: number): EvidenceItem | null {
+  const label = "Customer communication";
+  const notes = merchantNotes?.trim();
+  const comments = staffComments(s);
+  if (notes) {
+    return strong(
+      "communication",
+      label,
+      `Your notes for this dispute are included in the response${comments.length ? `, with ${comments.length} comment${comments.length === 1 ? "" : "s"} from the order timeline` : ""}.`,
+      weight,
+    );
+  }
+  if (comments.length) {
+    return weak(
+      "communication",
+      label,
+      `${comments.length} staff comment${comments.length === 1 ? "" : "s"} on the order timeline. Add the customer's emails or messages as notes on this dispute to strengthen it.`,
+      weight,
+    );
+  }
+  return null;
+}
+
+const OPEN_RETURN = new Set(["REQUESTED", "OPEN"]);
+
+function returnCheck(s: OrderSnapshot, d: RemoteDispute, returns: OrderReturn[], weight: number): EvidenceItem {
+  const label = "Return history";
+  const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
+  const open = returns.find((r) => OPEN_RETURN.has(r.status));
+  const closed = returns.find((r) => r.status === "CLOSED");
+  const declined = returns.find((r) => r.status === "DECLINED");
+  const name = (r: OrderReturn) => (r.name ? `Return ${r.name}` : "A return");
+  if (open) {
+    return missing(
+      "returns",
+      label,
+      `${name(open)} is still ${open.status === "REQUESTED" ? "waiting for your approval" : "open"}. Finish it (refund or decline with a reason) before responding.`,
+      weight,
+    );
+  }
+  if (closed) {
+    if (refunded > 0) {
+      return strong("returns", label, `${name(closed)} was received and refunded${closed.closedAt ? ` on ${formatDate(closed.closedAt)}` : ""}.`, weight);
+    }
+    return weak("returns", label, `${name(closed)} was closed without a refund on the order. Explain why in the response.`, weight);
+  }
+  if (declined) {
+    return weak("returns", label, `You declined ${name(declined).toLowerCase()}. Quote the refund policy rule it broke.`, weight);
+  }
+  return strong(
+    "returns",
+    label,
+    d.reason === "CREDIT_NOT_PROCESSED"
+      ? "The customer never started a return, so no credit was due under the refund policy."
+      : "The customer never started a return, as the refund policy asks.",
+    weight,
+  );
 }
 
 function policyCheck(
@@ -234,11 +497,31 @@ function productDescriptionCheck(s: OrderSnapshot, weight: number): EvidenceItem
 
 // --- checklists per reason ---------------------------------------------------
 
-export function checklistFor(d: RemoteDispute, s: OrderSnapshot): EvidenceItem[] {
+export interface ChecklistOptions {
+  /** What the merchant wrote on the dispute page (emails, calls, anything we can't see). */
+  merchantNotes?: string | null;
+  now?: Date;
+}
+
+const FRAUD_REASONS: DisputeReason[] = ["FRAUDULENT", "UNRECOGNIZED", "DEBIT_NOT_AUTHORIZED"];
+
+function baseChecklist(d: RemoteDispute, s: OrderSnapshot, now: Date): EvidenceItem[] {
+  const delivery = (w: number) => deliveryCheck(s, w, now);
   switch (d.reason) {
     case "PRODUCT_NOT_RECEIVED":
+      if (isDigitalOrder(s)) {
+        // Nothing shipped, so tracking and addresses prove nothing: the case is
+        // that the customer got the download/code and agreed to the terms.
+        return [
+          digitalDeliveryCheck(s, 40),
+          ipCheck(s, 15),
+          customerHistoryCheck(s, 15),
+          policyCheck("terms", s.policies.terms, 15),
+          policyCheck("refund_policy", s.policies.refund, 15),
+        ];
+      }
       return [
-        deliveryCheck(s, 40),
+        delivery(40),
         trackingCheck(s, 20),
         shippingMatchesBilling(s, 15),
         customerHistoryCheck(s, 10),
@@ -250,7 +533,7 @@ export function checklistFor(d: RemoteDispute, s: OrderSnapshot): EvidenceItem[]
       return [
         avsCheck(s, 25),
         cvvCheck(s, 20),
-        deliveryCheck(s, 20),
+        isDigitalOrder(s) ? digitalDeliveryCheck(s, 20) : delivery(20),
         shippingMatchesBilling(s, 10),
         customerHistoryCheck(s, 15),
         ipCheck(s, 10),
@@ -259,7 +542,7 @@ export function checklistFor(d: RemoteDispute, s: OrderSnapshot): EvidenceItem[]
       return [
         policyCheck("refund_policy", s.policies.refund, 30),
         productDescriptionCheck(s, 20),
-        deliveryCheck(s, 25),
+        delivery(25),
         customerHistoryCheck(s, 10),
         trackingCheck(s, 15),
       ];
@@ -267,25 +550,25 @@ export function checklistFor(d: RemoteDispute, s: OrderSnapshot): EvidenceItem[]
       return [
         refundCheck(s, d, 50),
         policyCheck("refund_policy", s.policies.refund, 35),
-        deliveryCheck(s, 15),
+        delivery(15),
       ];
     case "SUBSCRIPTION_CANCELLED":
       return [
         policyCheck("terms", s.policies.terms, 40),
         policyCheck("refund_policy", s.policies.refund, 20),
         customerHistoryCheck(s, 20),
-        deliveryCheck(s, 20),
+        delivery(20),
       ];
     case "DUPLICATE":
       return [
         productDescriptionCheck(s, 30),
-        deliveryCheck(s, 30),
+        delivery(30),
         refundCheck(s, d, 20),
         customerHistoryCheck(s, 20),
       ];
     default:
       return [
-        deliveryCheck(s, 30),
+        delivery(30),
         avsCheck(s, 15),
         cvvCheck(s, 10),
         customerHistoryCheck(s, 15),
@@ -293,6 +576,23 @@ export function checklistFor(d: RemoteDispute, s: OrderSnapshot): EvidenceItem[]
         productDescriptionCheck(s, 15),
       ];
   }
+}
+
+/**
+ * The reason's core checks, then extra items for evidence that only some
+ * packs have (Shopify's risk analysis, returns, the merchant's notes). Extra
+ * items appear only when the pack holds that data, so a pack built before
+ * they existed scores the same as it did.
+ */
+export function checklistFor(d: RemoteDispute, s: OrderSnapshot, opts: ChecklistOptions = {}): EvidenceItem[] {
+  const items = baseChecklist(d, s, opts.now ?? new Date());
+  if (FRAUD_REASONS.includes(d.reason) && riskKnown(s.risk)) items.push(riskCheck(s.risk!, 15));
+  if ((d.reason === "PRODUCT_UNACCEPTABLE" || d.reason === "CREDIT_NOT_PROCESSED") && s.returns) {
+    items.push(returnCheck(s, d, s.returns, 20));
+  }
+  const communication = communicationCheck(s, opts.merchantNotes, 15);
+  if (communication) items.push(communication);
+  return items;
 }
 
 export function scoreChecklist(items: EvidenceItem[]): number {
@@ -312,6 +612,8 @@ export interface AssessOptions {
   /** Below this amount, only clearly winnable disputes are worth the merchant's time. */
   minFightAmountCents?: number;
   now?: Date;
+  /** The merchant's own evidence notes on the dispute. */
+  merchantNotes?: string | null;
 }
 
 const REASON_LABEL: Record<DisputeReason, string> = {
@@ -339,14 +641,14 @@ export function assess(
   s: OrderSnapshot,
   opts: AssessOptions = {},
 ): Assessment {
-  const checklist = checklistFor(d, s);
+  const now = opts.now ?? new Date();
+  const checklist = checklistFor(d, s, { merchantNotes: opts.merchantNotes, now });
   const score = scoreChecklist(checklist);
   const reasons: string[] = [];
   let recommendation: Recommendation;
 
   const strongItems = checklist.filter((i) => i.status === "strong");
   const missingItems = checklist.filter((i) => i.status === "missing");
-  const now = opts.now ?? new Date();
   const pastDue = d.evidenceDueBy ? new Date(d.evidenceDueBy) < now : false;
   const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
 
@@ -387,6 +689,25 @@ export function assess(
   if (d.type === "INQUIRY" && recommendation === "ACCEPT") {
     recommendation = "REVIEW";
     reasons.push("This is an inquiry, not a chargeback yet. Answering is free and can stop it from escalating.");
+  }
+
+  const highRisk = s.risk && (s.risk.level === "HIGH" || s.risk.recommendation === "CANCEL");
+  if (highRisk && FRAUD_REASONS.includes(d.reason)) {
+    reasons.push("Shopify rated this order high risk before it shipped. Fraud claims on flagged orders are hard to win.");
+  }
+  if (s.cancelledAt) {
+    reasons.push(
+      refunded > 0
+        ? `The order was cancelled on ${formatDate(s.cancelledAt)} and ${formatMoney(refunded, s.currencyCode)} was refunded.`
+        : `The order was cancelled on ${formatDate(s.cancelledAt)} with no refund recorded. Check the payment before responding.`,
+    );
+  }
+  if (d.reason === "DUPLICATE" && s.edited) {
+    reasons.push("The order was edited after it was placed. A second charge can be for items added in the edit; say so in the response.");
+  }
+  const openReturn = (s.returns ?? []).find((r) => OPEN_RETURN.has(r.status));
+  if (openReturn && d.reason !== "PRODUCT_UNACCEPTABLE" && d.reason !== "CREDIT_NOT_PROCESSED") {
+    reasons.push(`A return on this order is still ${openReturn.status === "REQUESTED" ? "waiting for approval" : "open"}.`);
   }
 
   if (strongItems.length) {

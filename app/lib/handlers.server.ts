@@ -4,7 +4,7 @@
 import prisma from "../db.server";
 import { planFor } from "./billing/plans";
 import type { StoreContext } from "./context.server";
-import { buildPack, decide, draftEvidence, saveEdits, sendToShopify } from "./disputes/pack.server";
+import { buildPack, decide, draftEvidence, saveEdits, saveEvidenceNotes, sendToShopify } from "./disputes/pack.server";
 import { fieldsFromForm } from "./disputes/evidence-input";
 import { canBuildPack, draftView, latestDraft } from "./disputes/records.server";
 import { syncDisputes } from "./disputes/sync.server";
@@ -131,6 +131,15 @@ export async function detailAction(ctx: StoreContext, id: string, request: Reque
           message: result.submitted
             ? `Response v${result.version} submitted. The bank usually decides within 60-75 days.`
             : `Response v${result.version} saved to the dispute in Shopify. It has not been sent to the bank yet.`,
+        };
+      }
+      case "save_notes": {
+        const { changed } = await saveEvidenceNotes(ctx, id, String(form.get("evidenceNotes") ?? ""));
+        if (!changed) return { ok: true, message: "Notes unchanged." };
+        const hasDraft = Boolean(await latestDraft(id));
+        return {
+          ok: true,
+          message: hasDraft ? "Notes saved. Redraft the response to add them to it." : "Notes saved. They'll be part of the response when you draft it.",
         };
       }
       case "accept":

@@ -188,6 +188,7 @@ export async function disputeDetail(ctx: StoreContext, disputeId: string) {
       decision: row.decision,
       redactedAt: row.redactedAt?.toISOString() ?? null,
       snapshotAt: row.snapshotAt?.toISOString() ?? null,
+      evidenceNotes: row.evidenceNotes ?? "",
     },
     editable,
     snapshot: snapshotOf(row),

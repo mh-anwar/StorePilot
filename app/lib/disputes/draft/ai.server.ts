@@ -54,6 +54,9 @@ Rules:
 - Rebuttal letter: an opening sentence naming the order, amount and reason; then the evidence in order of strength; then a one-line request to reverse the chargeback. Under 600 words.
 - Policy fields quote the merchant's policy text; trim it to the relevant part.
 - Return null for fields that do not apply to this dispute reason.
+- merchantEvidenceNotes, when present, are the merchant's own records for this dispute (for example emails or calls with the customer). Treat them as facts from the merchant, include the relevant ones in the rebuttal letter, and attribute them ("our records show…").
+- order.timeline holds internal staff comments and system events. Use them for background only; never quote staff comments to the bank.
+- order.risk is Shopify's internal fraud analysis. Mention it only when it rated the order low risk.
 - merchantNotes: 1-4 short notes telling the merchant what documents would strengthen the case (e.g. a carrier delivery photo, emails with the customer).`;
 
 export interface AiDraftResult {
@@ -70,7 +73,7 @@ export function modelForPlan(plan: string): string | null {
 }
 
 export function evidencePackPrompt(ctx: DraftContext): string {
-  const { dispute: d, snapshot, assessment, shopName, supportEmail } = ctx;
+  const { dispute: d, snapshot, assessment, shopName, supportEmail, merchantNotes } = ctx;
   return JSON.stringify(
     {
       store: { name: shopName, supportEmail: supportEmail ?? null },
@@ -85,6 +88,7 @@ export function evidencePackPrompt(ctx: DraftContext): string {
         evidenceDueBy: d.evidenceDueBy,
       },
       order: snapshot,
+      merchantEvidenceNotes: merchantNotes?.trim() || null,
       assessment: {
         score: assessment.score,
         recommendation: assessment.recommendation,

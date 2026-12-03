@@ -5,14 +5,34 @@
 // us: unknown evidence ids and second submissions are rejected.
 
 import { AdminApiError, type AdminClient } from "../shopify/admin-client";
-import type { DisputeWebhookPayload, RawDispute, RawOrder, RawShop } from "../shopify/normalize";
-import { demoDisputes, demoOrders, demoShop } from "./fixtures";
+import type { DisputeWebhookPayload, RawDispute, RawOrder, RawOrderExtras, RawShop } from "../shopify/normalize";
+import { demoDisputes, demoOrderExtras, demoOrders, demoShop } from "./fixtures";
+
+type ExtraKey = keyof RawOrderExtras;
+
+/** Operation name -> the optional pack part it reads (see ORDER_*_QUERY). */
+const EXTRA_OPERATIONS: Record<string, ExtraKey> = {
+  StorePilotOrderHistory: "history",
+  StorePilotOrderRisk: "risk",
+  StorePilotOrderJourney: "journey",
+  StorePilotOrderTimeline: "timeline",
+  StorePilotFulfillmentEvents: "fulfillmentEvents",
+  StorePilotOrderReturns: "returns",
+};
 
 export interface MockAdminOptions {
   now?: Date;
   disputes?: RawDispute[];
   orders?: Record<string, RawOrder>;
+  /** Optional pack parts per order id. Orders without an entry get empty defaults. */
+  extras?: Record<string, RawOrderExtras>;
   shop?: RawShop;
+  /**
+   * Optional parts that answer with an access-denied error, like a real store
+   * missing the scope. Defaults to ["returns"]: the app doesn't request
+   * read_returns yet, so production can't read returns either.
+   */
+  deniedExtras?: ExtraKey[];
 }
 
 export interface StoredEvidence {
@@ -28,6 +48,8 @@ export class MockShopifyAdmin implements AdminClient {
   evidence = new Map<string, StoredEvidence>();
   private disputes: RawDispute[];
   private orders: Record<string, RawOrder>;
+  private extras: Record<string, RawOrderExtras>;
+  private deniedExtras: Set<ExtraKey>;
   private shop: RawShop;
   private now: () => Date;
 
@@ -36,6 +58,8 @@ export class MockShopifyAdmin implements AdminClient {
     this.now = () => now ?? new Date();
     this.disputes = clone(opts.disputes ?? demoDisputes(now));
     this.orders = clone(opts.orders ?? demoOrders(now));
+    this.extras = clone(opts.extras ?? (opts.orders ? {} : demoOrderExtras(now)));
+    this.deniedExtras = new Set(opts.deniedExtras ?? ["returns"]);
     this.shop = clone(opts.shop ?? demoShop());
     for (const d of this.disputes) {
       if (d.disputeEvidence) {
@@ -82,9 +106,79 @@ export class MockShopifyAdmin implements AdminClient {
         return { shop: clone(this.shop) };
       case "StorePilotEvidenceUpdate":
         return { disputeEvidenceUpdate: this.updateEvidence(String(v.id), (v.input ?? {}) as Record<string, unknown>) };
-      default:
+      default: {
+        const extra = EXTRA_OPERATIONS[operation];
+        if (extra) return this.orderExtra(extra, String(v.id));
         throw new AdminApiError(`MockShopifyAdmin: unsupported operation ${operation}`);
+      }
     }
+  }
+
+  private orderExtra(key: ExtraKey, id: string) {
+    if (this.deniedExtras.has(key)) {
+      throw new AdminApiError(`Access denied for ${key} field.`, [{ extensions: { code: "ACCESS_DENIED" } }]);
+    }
+    const order = this.orders[id];
+    if (!order) return { order: null };
+    const given = this.extras[id]?.[key];
+    return { order: { id, ...clone(given ?? this.defaultExtra(key, order)) } };
+  }
+
+  /** What Shopify returns for an order with nothing special about it. */
+  private defaultExtra(key: ExtraKey, order: RawOrder): NonNullable<RawOrderExtras[ExtraKey]> {
+    switch (key) {
+      case "history": {
+        const customer = order.customer;
+        if (!customer) return { customer: null };
+        const known = Object.values(this.orders)
+          .filter((o) => o.customer?.id === customer.id)
+          .map((o) => ({
+            id: o.id,
+            createdAt: o.createdAt,
+            cancelledAt: o.cancelledAt ?? null,
+            displayFinancialStatus: o.displayFinancialStatus ?? "PAID",
+            displayFulfillmentStatus: o.fulfillments.length ? "FULFILLED" : "UNFULFILLED",
+            disputes: this.disputes.filter((d) => d.order?.id === o.id).map((d) => ({ id: d.id, status: d.status })),
+          }));
+        // numberOfOrders counts orders this mock doesn't hold; stand them in as
+        // ordinary paid, fulfilled orders placed before the account's first known one.
+        const missing = Math.max(0, Number(customer.numberOfOrders ?? 0) - known.length);
+        const placedAt = (i: number) =>
+          customer.createdAt
+            ? Date.parse(customer.createdAt) + (i + 1) * 3_600_000
+            : Date.parse(order.createdAt) - (i + 1) * 86_400_000;
+        for (let i = 0; i < missing; i++) {
+          known.push({
+            id: `${customer.id.replace("Customer", "Order")}-prior-${i + 1}`,
+            createdAt: new Date(placedAt(i)).toISOString(),
+            cancelledAt: null,
+            displayFinancialStatus: "PAID",
+            displayFulfillmentStatus: "FULFILLED",
+            disputes: [],
+          });
+        }
+        return { customer: { id: customer.id, orders: { nodes: known } } };
+      }
+      case "risk":
+        return { risk: { recommendation: "NONE", assessments: [] } };
+      case "journey":
+        return { customerJourneySummary: null };
+      case "timeline":
+        return { events: { nodes: [] } };
+      case "fulfillmentEvents":
+        return {
+          fulfillments: order.fulfillments
+            .filter((f) => f.id)
+            .map((f) => ({ id: f.id!, estimatedDeliveryAt: null, inTransitAt: null, events: { nodes: [] } })),
+        };
+      case "returns":
+        return { returns: { nodes: [] } };
+    }
+  }
+
+  /** Lets a test grant or revoke an optional part, like a merchant approving a scope. */
+  setDeniedExtras(keys: ExtraKey[]) {
+    this.deniedExtras = new Set(keys);
   }
 
   private updateEvidence(id: string, input: Record<string, unknown>) {
@@ -118,9 +212,10 @@ export class MockShopifyAdmin implements AdminClient {
   }
 
   /** Simulates Shopify opening a new dispute. */
-  addDispute(dispute: RawDispute, order: RawOrder) {
+  addDispute(dispute: RawDispute, order: RawOrder, extras?: RawOrderExtras) {
     this.disputes.push(clone(dispute));
     this.orders[order.id] = clone(order);
+    if (extras) this.extras[order.id] = clone(extras);
     if (dispute.disputeEvidence) this.evidence.set(dispute.disputeEvidence.id, { input: {}, submitted: false });
   }
 

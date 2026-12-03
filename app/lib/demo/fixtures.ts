@@ -3,7 +3,7 @@
 // has deadlines coming up. All people, emails and IPs are fictional
 // (example.com, RFC 5737 documentation ranges).
 
-import type { RawDispute, RawOrder, RawShop } from "../shopify/normalize";
+import type { RawDispute, RawOrder, RawOrderExtras, RawShop } from "../shopify/normalize";
 
 export const DEMO_SHOP_DOMAIN = "storepilot-demo.myshopify.com";
 
@@ -85,6 +85,18 @@ interface OrderSpec {
   fulfillment?: { shipped: number; delivered?: number | null; carrier: string; number: string; status?: string };
   refund?: { at: number; amount: string; note: string };
   tags?: string[];
+  note?: string;
+  discountCodes?: string[];
+  edited?: boolean;
+  // Optional evidence (see demoOrderExtras)
+  risk?: { level: "LOW" | "MEDIUM" | "HIGH"; facts: Array<[string, "POSITIVE" | "NEUTRAL" | "NEGATIVE"]> };
+  /** Days between the first visit and the order, and where the visitor came from. */
+  journey?: { days: number; source: string; referrer?: string };
+  /** Staff comments on the order timeline: [days relative to now, text]. */
+  comments?: Array<[number, string]>;
+  /** Earlier orders by the same customer that were disputed. */
+  priorDisputed?: number;
+  returns?: Array<{ status: string; at: number; closed?: number }>;
 }
 
 function order(now: Date, s: OrderSpec): RawOrder {
@@ -101,6 +113,18 @@ function order(now: Date, s: OrderSpec): RawOrder {
     sourceName: "web",
     tags: s.tags ?? [],
     clientIp: s.ip,
+    email: p.email,
+    note: s.note ?? null,
+    customAttributes: [],
+    discountCodes: s.discountCodes ?? [],
+    edited: s.edited ?? false,
+    cancelledAt: null,
+    cancelReason: null,
+    displayFinancialStatus: s.refund
+      ? Number(s.refund.amount) >= Number(total)
+        ? "REFUNDED"
+        : "PARTIALLY_REFUNDED"
+      : "PAID",
     totalPriceSet: { shopMoney: { amount: total, currencyCode: "USD" } },
     customer: {
       id: `gid://shopify/Customer/${7700 + s.n}`,
@@ -120,6 +144,7 @@ function order(now: Date, s: OrderSpec): RawOrder {
         sku: i.sku,
         quantity: i.qty ?? 1,
         requiresShipping: i.ship ?? true,
+        isGiftCard: false,
         originalUnitPriceSet: { shopMoney: { amount: i.price } },
       })),
     },
@@ -139,6 +164,7 @@ function order(now: Date, s: OrderSpec): RawOrder {
     fulfillments: s.fulfillment
       ? [
           {
+            id: `gid://shopify/Fulfillment/${8800 + s.n}`,
             status: "SUCCESS",
             displayStatus: s.fulfillment.status ?? (s.fulfillment.delivered != null ? "DELIVERED" : "IN_TRANSIT"),
             createdAt: iso(now, s.fulfillment.shipped, 21),
@@ -161,41 +187,156 @@ function order(now: Date, s: OrderSpec): RawOrder {
   };
 }
 
+const LOW_RISK: OrderSpec["risk"] = {
+  level: "LOW",
+  facts: [["Characteristics of this order are similar to non-fraudulent orders observed in the past", "POSITIVE"]],
+};
+
+/** The optional pack parts for one order, as the ORDER_*_QUERY documents return them. */
+function orderExtras(now: Date, s: OrderSpec, o: RawOrder): RawOrderExtras {
+  const p = PEOPLE[s.person];
+  const ship = { ...p.address, ...(s.shipTo ?? {}) };
+  const placed = Date.parse(o.createdAt);
+  const since = Date.parse(iso(now, -p.since, 12));
+  const priorCount = Math.max(0, p.orders - 1);
+  const priors = Array.from({ length: priorCount }, (_, i) => {
+    // Spread earlier orders evenly between the account's creation and this order.
+    const at = new Date(since + ((placed - since) * (i + 0.5)) / (priorCount + 0.5)).toISOString();
+    return {
+      id: `gid://shopify/Order/${4000 + s.n * 10 + i}`,
+      createdAt: at,
+      cancelledAt: null,
+      displayFinancialStatus: "PAID",
+      displayFulfillmentStatus: "FULFILLED",
+      disputes: i < (s.priorDisputed ?? 0) ? [{ id: `gid://shopify/ShopifyPaymentsDispute/${600 + s.n * 10 + i}`, status: "LOST" }] : [],
+    };
+  });
+  const risk = s.risk ?? LOW_RISK!;
+  const recommendation = risk.level === "HIGH" ? "CANCEL" : risk.level === "MEDIUM" ? "INVESTIGATE" : "ACCEPT";
+  const visitAt = (days: number) => new Date(placed - days * day - 40 * 60_000).toISOString();
+  const f = s.fulfillment;
+  const events: Array<{ status: string; happenedAt: string; message: string | null; city: string | null; province: string | null; country: string | null }> = [];
+  if (f) {
+    events.push({ status: "LABEL_PURCHASED", happenedAt: iso(now, f.shipped, 21), message: "Shipping label created", city: "Bend", province: "OR", country: "US" });
+    events.push({ status: "IN_TRANSIT", happenedAt: iso(now, f.shipped + 1, 4), message: "Departed facility", city: "Portland", province: "OR", country: "US" });
+    if (f.delivered != null) {
+      events.push({ status: "OUT_FOR_DELIVERY", happenedAt: iso(now, f.delivered, 8), message: "Out for delivery", city: ship.city, province: ship.provinceCode, country: "US" });
+      events.push({ status: "DELIVERED", happenedAt: iso(now, f.delivered, 17), message: "Delivered, front door", city: ship.city, province: ship.provinceCode, country: "US" });
+    }
+  }
+  const timelineEvents = [
+    { __typename: "BasicEvent", createdAt: o.createdAt, message: `Order confirmation email was sent to ${p.first} ${p.last} (${p.email}).`, attributeToUser: false },
+    ...(f
+      ? [{ __typename: "BasicEvent", createdAt: iso(now, f.shipped, 21), message: `${f.carrier} shipping confirmation email was sent to ${p.email}.`, attributeToUser: false }]
+      : []),
+    ...(s.edited
+      ? [{ __typename: "BasicEvent", createdAt: iso(now, s.placed, 20), message: "Order was edited: 1 item added.", attributeToUser: true }]
+      : []),
+    ...(s.refund
+      ? [{ __typename: "BasicEvent", createdAt: iso(now, s.refund.at), message: `A $${s.refund.amount} USD refund was processed on Visa.`, attributeToUser: true }]
+      : []),
+    ...(s.comments ?? []).map(([at, text]) => ({
+      __typename: "CommentEvent",
+      createdAt: iso(now, at, 16),
+      message: `<p>${text}</p>`,
+      rawMessage: text,
+      attributeToUser: true,
+    })),
+  ];
+  return {
+    history: { customer: { id: o.customer!.id, orders: { nodes: [{ id: o.id, createdAt: o.createdAt, cancelledAt: null, displayFinancialStatus: o.displayFinancialStatus ?? "PAID", displayFulfillmentStatus: f ? "FULFILLED" : "UNFULFILLED", disputes: [] }, ...priors].reverse() } } },
+    risk: {
+      risk: {
+        recommendation,
+        assessments: [{ riskLevel: risk.level, facts: risk.facts.map(([description, sentiment]) => ({ description, sentiment })) }],
+      },
+    },
+    journey: {
+      customerJourneySummary: s.journey
+        ? {
+            customerOrderIndex: p.orders,
+            daysToConversion: s.journey.days,
+            firstVisit: { occurredAt: visitAt(s.journey.days), source: s.journey.source, landingPage: "https://junipertrail.example.com/", referrerUrl: s.journey.referrer ?? null },
+            lastVisit: { occurredAt: visitAt(0), source: "direct", landingPage: "https://junipertrail.example.com/cart", referrerUrl: null },
+          }
+        : null,
+    },
+    timeline: { events: { nodes: timelineEvents } },
+    fulfillmentEvents: {
+      fulfillments: f
+        ? [{
+            id: `gid://shopify/Fulfillment/${8800 + s.n}`,
+            estimatedDeliveryAt: iso(now, f.shipped + 4, 20),
+            inTransitAt: iso(now, f.shipped + 1, 4),
+            events: { nodes: events },
+          }]
+        : [],
+    },
+    returns: {
+      returns: {
+        nodes: (s.returns ?? []).map((r, i) => ({
+          id: `gid://shopify/Return/${9900 + s.n * 10 + i}`,
+          name: `#${1000 + s.n}-R${i + 1}`,
+          status: r.status,
+          totalQuantity: 1,
+          createdAt: iso(now, r.at),
+          closedAt: r.closed === undefined ? null : iso(now, r.closed),
+        })),
+      },
+    },
+  };
+}
+
 const SPECS: OrderSpec[] = [
   { n: 41, person: "maya", placed: -26, avs: "Y", cvv: "M", ip: "198.51.100.23",
     items: [{ title: "Ridgeline 45L Pack", variant: "Moss", sku: "RL45-MOS", price: "229.00" }, { title: "Merino Base Layer", variant: "Women's M", sku: "MBL-WM", price: "89.00" }],
-    fulfillment: { shipped: -25, delivered: -21, carrier: "UPS", number: "1Z84A9E70392114586" } },
+    fulfillment: { shipped: -25, delivered: -21, carrier: "UPS", number: "1Z84A9E70392114586" },
+    journey: { days: 6, source: "google" },
+    comments: [[-20, "Maya emailed the day after delivery asking how to adjust the hip belt. Replied with the fitting guide."]] },
   { n: 44, person: "dev", placed: -19, avs: "Y", cvv: "M", ip: "192.0.2.144",
     items: [{ title: "Ultralight Tent 2P", sku: "ULT-2P", price: "449.00" }, { title: "Footprint for Ultralight 2P", sku: "ULT-2P-FP", price: "59.00" }],
-    fulfillment: { shipped: -18, delivered: -15, carrier: "UPS", number: "1Z84A9E70392209431" } },
+    fulfillment: { shipped: -18, delivered: -15, carrier: "UPS", number: "1Z84A9E70392209431" },
+    journey: { days: 3, source: "google" } },
   { n: 47, person: "kim", placed: -9, avs: "N", cvv: "N", ip: "203.0.113.77", card: "Mastercard",
     items: [{ title: "Insulated Camp Mug", variant: "Slate", sku: "MUG-SLT", price: "38.00" }],
     shipTo: { name: "J Kim", address1: "1201 Commerce Dr Unit 14", city: "Miami", province: "Florida", provinceCode: "FL", zip: "33166" },
-    fulfillment: { shipped: -8, delivered: null, carrier: "USPS", number: "9400111899223197451210", status: "IN_TRANSIT" } },
+    fulfillment: { shipped: -8, delivered: null, carrier: "USPS", number: "9400111899223197451210", status: "IN_TRANSIT" },
+    risk: { level: "HIGH", facts: [
+      ["Billing address doesn't match the card's registered address", "NEGATIVE"],
+      ["There were 3 payment attempts", "NEGATIVE"],
+      ["Shipping address is far from the billing address", "NEGATIVE"],
+    ] },
+    journey: { days: 0, source: "direct" } },
   { n: 38, person: "ana", placed: -31, avs: "Y", cvv: "M", ip: "198.51.100.61",
     items: [{ title: "Granite Rain Shell", variant: "Women's S / Ember", sku: "GRS-WS-EMB", price: "264.00" }],
     // Shipped with an untracked label: the case rests on the product and the refund policy.
-    fulfillment: { shipped: -30, delivered: null, carrier: "USPS", number: "", status: "FULFILLED" } },
+    fulfillment: { shipped: -30, delivered: null, carrier: "USPS", number: "", status: "FULFILLED" },
+    comments: [[-24, "Customer emailed asking if the shell runs small. Offered an exchange for size M under the returns policy; no reply."]] },
   { n: 35, person: "sam", placed: -34, avs: "Y", cvv: "M", ip: "192.0.2.18",
     items: [{ title: "Trekking Poles (pair)", sku: "TP-AL", price: "119.00" }],
     fulfillment: { shipped: -33, delivered: -29, carrier: "USPS", number: "9400111899223196602177" },
-    refund: { at: -20, amount: "119.00", note: "Returned unused; refunded to card." } },
+    refund: { at: -20, amount: "119.00", note: "Returned unused; refunded to card." },
+    returns: [{ status: "CLOSED", at: -26, closed: -20 }] },
   { n: 39, person: "lee", placed: -12, avs: "Y", cvv: "M", ip: "198.51.100.9",
     items: [{ title: "Trail Coffee Subscription", variant: "Monthly / Whole bean", sku: "TCS-WB", price: "26.00", ship: true }],
     fulfillment: { shipped: -11, delivered: -8, carrier: "USPS", number: "9400111899223197013345" }, tags: ["subscription"] },
   { n: 43, person: "noor", placed: -16, avs: "Y", cvv: "M", ip: "192.0.2.201",
     items: [{ title: "Packable Down Jacket", variant: "Men's L / Black", sku: "PDJ-ML-BLK", price: "189.00" }],
-    fulfillment: { shipped: -15, delivered: -12, carrier: "UPS", number: "1Z84A9E70392180955" } },
+    fulfillment: { shipped: -15, delivered: -12, carrier: "UPS", number: "1Z84A9E70392180955" },
+    journey: { days: 2, source: "google" } },
   { n: 22, person: "eli", placed: -96, avs: "Y", cvv: "M", ip: "198.51.100.140",
     items: [{ title: "Ridgeline 45L Pack", variant: "Rust", sku: "RL45-RST", price: "229.00" }, { title: "Rain Cover 45L", sku: "RC-45", price: "35.00" }],
     fulfillment: { shipped: -95, delivered: -91, carrier: "UPS", number: "1Z84A9E70389915520" } },
   { n: 19, person: "quinn", placed: -104, avs: "A", cvv: "M", ip: "203.0.113.5",
     items: [{ title: "Merino Base Layer", variant: "Men's M", sku: "MBL-MM", price: "89.00" }, { title: "Wool Hiking Socks (3-pack)", sku: "WHS-3", price: "53.00" }],
     shipTo: { name: "Quinn Baptiste", address1: "15 Lakeview Ter", city: "Superior", province: "Wisconsin", provinceCode: "WI", zip: "54880" },
-    fulfillment: { shipped: -103, delivered: null, carrier: "USPS", number: "9400111899223188801236", status: "IN_TRANSIT" } },
+    fulfillment: { shipped: -103, delivered: null, carrier: "USPS", number: "9400111899223188801236", status: "IN_TRANSIT" },
+    risk: { level: "MEDIUM", facts: [["Billing postal code doesn't match the card's registered address", "NEGATIVE"]] } },
   { n: 46, person: "pat", placed: -6, avs: "Y", cvv: "M", ip: "192.0.2.90",
     items: [{ title: "Ultralight Tent 2P", sku: "ULT-2P", price: "449.00" }, { title: "Camp Stove Kit", sku: "CSK-1", price: "129.00" }, { title: "Insulated Camp Mug", variant: "Moss", sku: "MUG-MOS", price: "38.00" }, { title: "Headlamp 400", sku: "HL-400", price: "24.00" }],
-    fulfillment: { shipped: -5, delivered: -2, carrier: "UPS", number: "1Z84A9E70392330817" } },
+    fulfillment: { shipped: -5, delivered: -2, carrier: "UPS", number: "1Z84A9E70392330817" },
+    edited: true,
+    comments: [[-6, "Customer called to add a headlamp after checkout. Edited the order and charged the difference."]] },
 ];
 
 interface DisputeSpec {
@@ -235,6 +376,15 @@ export function demoOrders(now = new Date()): Record<string, RawOrder> {
   return out;
 }
 
+export function demoOrderExtras(now = new Date()): Record<string, RawOrderExtras> {
+  const out: Record<string, RawOrderExtras> = {};
+  for (const spec of SPECS) {
+    const o = order(now, spec);
+    out[o.id] = orderExtras(now, spec, o);
+  }
+  return out;
+}
+
 export function demoDisputes(now = new Date()): RawDispute[] {
   const orders = demoOrders(now);
   return DISPUTES.map((d) => {
@@ -256,15 +406,21 @@ export function demoDisputes(now = new Date()): RawDispute[] {
 }
 
 /** A dispute that "arrives" when the demo visitor clicks "Simulate a new dispute". */
-export function incomingDemoDispute(now = new Date(), seq = 1): { dispute: RawDispute; order: RawOrder } {
+export function incomingDemoDispute(
+  now = new Date(),
+  seq = 1,
+): { dispute: RawDispute; order: RawOrder; extras: RawOrderExtras } {
   const n = 950 + seq;
-  const o = order(now, {
+  const spec: OrderSpec = {
     n: 60 + seq, person: "maya", placed: -14, avs: "Y", cvv: "M", ip: "198.51.100.23",
     items: [{ title: "Packable Down Jacket", variant: "Women's M / Sage", sku: "PDJ-WM-SGE", price: "189.00" }],
     fulfillment: { shipped: -13, delivered: -10, carrier: "UPS", number: `1Z84A9E7039240${String(1000 + seq).slice(-4)}` },
-  });
+    journey: { days: 1, source: "email" },
+  };
+  const o = order(now, spec);
   return {
     order: o,
+    extras: orderExtras(now, spec, o),
     dispute: {
       id: `gid://shopify/ShopifyPaymentsDispute/${n}`,
       type: "CHARGEBACK",
