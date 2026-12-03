@@ -2,8 +2,8 @@
 // is configured, and as the fallback when the model call fails. It fills the
 // same fields the AI drafter does, from the same facts, in plain sentences.
 
-import { avsMatch, cvvMatch, formatDate, formatMoney, reasonLabel } from "../evidence";
-import type { Assessment, EvidenceFields, OrderSnapshot, RemoteDispute } from "../types";
+import { avsMatch, cvvMatch, formatDate, formatMoney, isDelivered, reasonLabel, refundedCents } from "../evidence";
+import type { Assessment, DisputeReason, EvidenceFields, OrderSnapshot, RemoteDispute } from "../types";
 
 export const FIELD_LIMIT = 2000;
 export const LETTER_LIMIT = 4500;
@@ -31,15 +31,22 @@ function lineItemsSentence(s: OrderSnapshot): string {
 function deliverySentence(s: OrderSnapshot): string | null {
   const shipped = s.fulfillments.filter((f) => f.status !== "CANCELLED");
   if (!shipped.length) return null;
-  const f = shipped.find((x) => x.displayStatus === "DELIVERED" || x.deliveredAt) ?? shipped[0];
-  const where = s.shippingAddress
-    ? ` to ${[s.shippingAddress.address1, s.shippingAddress.city, s.shippingAddress.zip].filter(Boolean).join(", ")}`
+  const delivered = shipped.filter(isDelivered);
+  const f = delivered[0] ?? shipped[0];
+  const place = s.shippingAddress
+    ? [s.shippingAddress.address1, s.shippingAddress.city, s.shippingAddress.zip].map((x) => x?.trim()).filter(Boolean).join(", ")
     : "";
+  const where = place ? ` to ${place}` : "";
   const tracking = f.trackingNumber
     ? ` via ${f.trackingCompany ?? "the carrier"} (tracking ${f.trackingNumber})`
     : "";
-  if (f.displayStatus === "DELIVERED" || f.deliveredAt) {
-    return `The order shipped on ${formatDate(f.createdAt)}${tracking} and was delivered${where} on ${formatDate(f.deliveredAt ?? f.createdAt)}.`;
+  // Only the carrier's delivery date, never the ship date standing in for it.
+  const when = f.deliveredAt ? ` on ${formatDate(f.deliveredAt)}` : "";
+  if (delivered.length && delivered.length < shipped.length) {
+    return `The order shipped in ${shipped.length} shipments; ${delivered.length} ${delivered.length === 1 ? "was" : "were"} confirmed delivered${where}${when}${tracking}.`;
+  }
+  if (delivered.length) {
+    return `The order shipped on ${formatDate(f.createdAt)}${tracking} and was delivered${where}${when}.`;
   }
   return `The order shipped on ${formatDate(f.createdAt)}${tracking}${where}.`;
 }
@@ -57,32 +64,41 @@ export function accessActivityLog(s: OrderSnapshot): string {
   const cvv = cvvMatch(s.payment.cvvResultCode);
   if (cvv !== "unknown") lines.push(`CVV result ${s.payment.cvvResultCode}: ${cvv === "match" ? "matched" : "did not match"}.`);
   if (s.payment.cardBrand || s.payment.last4) {
-    lines.push(`Card: ${s.payment.cardBrand ?? "card"} ending ${s.payment.last4 ?? "????"}.`);
+    lines.push(`Card: ${s.payment.cardBrand ?? "card"}${s.payment.last4 ? ` ending ${s.payment.last4}` : ""}.`);
   }
   if (s.customer && s.customer.ordersCount > 1) {
+    const since = s.customer.createdAt ? ` since ${formatDate(s.customer.createdAt)}` : "";
     lines.push(
-      `The customer account has ${s.customer.ordersCount} orders since ${formatDate(s.customer.createdAt)}, totalling ${formatMoney(s.customer.totalSpentCents, s.currencyCode)}.`,
+      `The customer account has ${s.customer.ordersCount} orders${since}, totalling ${formatMoney(s.customer.totalSpentCents, s.currencyCode)}.`,
     );
   }
   return lines.join("\n");
 }
 
 function letter(ctx: DraftContext): string {
-  const { dispute: d, snapshot: s, assessment: a, shopName } = ctx;
+  const { dispute: d, snapshot: s, assessment: a } = ctx;
+  const shopName = ctx.shopName.trim() || "The merchant";
   const p: string[] = [];
-  const who = [s.customer?.firstName, s.customer?.lastName].filter(Boolean).join(" ") || "the cardholder";
+  const who = [s.customer?.firstName, s.customer?.lastName].map((n) => n?.trim()).filter(Boolean).join(" ") || "the cardholder";
+  const items = lineItemsSentence(s);
+  const kind = d.type === "INQUIRY" ? "inquiry" : "chargeback";
 
   p.push(
-    `${shopName} disputes this ${reasonLabel(d.reason)} chargeback of ${formatMoney(d.amountCents, d.currencyCode)} on order ${s.orderName}, placed by ${who} on ${formatDate(s.createdAt)} for ${lineItemsSentence(s)}.`,
+    `${shopName} disputes this ${reasonLabel(d.reason)} ${kind} of ${formatMoney(d.amountCents, d.currencyCode)} on order ${s.orderName}, placed by ${who} on ${formatDate(s.createdAt)}${items ? ` for ${items}` : ""}.`,
   );
 
   const delivery = deliverySentence(s);
-  const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
+  const refunded = refundedCents(s);
+  const refundSentence = refunded > 0
+    ? `A ${refunded < d.amountCents ? "partial " : ""}refund of ${formatMoney(refunded, s.currencyCode)} was issued on ${formatDate(s.refunds[s.refunds.length - 1]?.createdAt)}.`
+    : null;
 
   switch (d.reason) {
     case "PRODUCT_NOT_RECEIVED":
-      if (delivery) p.push(delivery);
-      p.push("The carrier's tracking record is the delivery evidence; we ask that the dispute be resolved in our favour.");
+      if (delivery) {
+        p.push(delivery);
+        p.push("The carrier's tracking record is the delivery evidence; we ask that the dispute be resolved in our favour.");
+      }
       break;
     case "FRAUDULENT":
     case "UNRECOGNIZED":
@@ -104,10 +120,8 @@ function letter(ctx: DraftContext): string {
       );
       break;
     case "CREDIT_NOT_PROCESSED":
-      if (refunded > 0) {
-        p.push(
-          `A refund of ${formatMoney(refunded, s.currencyCode)} was issued on ${formatDate(s.refunds[s.refunds.length - 1]?.createdAt)}. Refunds can take 5-10 business days to appear on a statement.`,
-        );
+      if (refundSentence) {
+        p.push(`${refundSentence} Refunds can take 5-10 business days to appear on a statement.`);
       } else {
         p.push("No refund was owed under the store's refund policy, which the customer accepted at checkout.");
       }
@@ -123,13 +137,30 @@ function letter(ctx: DraftContext): string {
     default:
       if (delivery) p.push(delivery);
   }
+  // A refund is decisive whatever the reason code; CREDIT_NOT_PROCESSED says it above.
+  if (refundSentence && d.reason !== "CREDIT_NOT_PROCESSED") p.push(refundSentence);
 
-  const strongPoints = a.checklist.filter((i) => i.status === "strong").map((i) => `- ${i.detail}`);
+  // Details like "Published on the store…" need their label to make sense on their own.
+  const strongPoints = a.checklist
+    .filter((i) => i.status === "strong" && i.detail.trim())
+    .map((i) => `- ${i.label}: ${i.detail}`);
   if (strongPoints.length) p.push(`Supporting evidence:\n${strongPoints.join("\n")}`);
   if (ctx.supportEmail) p.push(`Questions about this response can be sent to ${ctx.supportEmail}.`);
 
   return clip(p.join("\n\n"), LETTER_LIMIT);
 }
+
+/** Reasons with their own checklist in evidence.ts; the rest use the general one. */
+const SPECIFIC_REASONS: DisputeReason[] = [
+  "PRODUCT_NOT_RECEIVED",
+  "FRAUDULENT",
+  "UNRECOGNIZED",
+  "DEBIT_NOT_AUTHORIZED",
+  "PRODUCT_UNACCEPTABLE",
+  "CREDIT_NOT_PROCESSED",
+  "SUBSCRIPTION_CANCELLED",
+  "DUPLICATE",
+];
 
 export function draftFromTemplate(ctx: DraftContext): EvidenceFields {
   const { dispute: d, snapshot: s } = ctx;
@@ -142,19 +173,24 @@ export function draftFromTemplate(ctx: DraftContext): EvidenceFields {
     fields.shippingAddress = s.shippingAddress;
   }
 
-  const fraudLike = ["FRAUDULENT", "UNRECOGNIZED", "DEBIT_NOT_AUTHORIZED", "GENERAL"].includes(d.reason);
+  // Reasons without their own checklist (GENERAL, CUSTOMER_INITIATED, the bank
+  // debit reasons) are scored on AVS/CVV and the refund policy, so send those too.
+  const generalLike = !SPECIFIC_REASONS.includes(d.reason);
+  const fraudLike = generalLike || ["FRAUDULENT", "UNRECOGNIZED", "DEBIT_NOT_AUTHORIZED"].includes(d.reason);
   if (fraudLike) fields.accessActivityLog = clip(accessActivityLog(s));
 
-  if (s.policies.refund && ["PRODUCT_UNACCEPTABLE", "CREDIT_NOT_PROCESSED", "GENERAL", "SUBSCRIPTION_CANCELLED"].includes(d.reason)) {
+  if (s.policies.refund && (generalLike || ["PRODUCT_UNACCEPTABLE", "CREDIT_NOT_PROCESSED", "SUBSCRIPTION_CANCELLED"].includes(d.reason))) {
     fields.refundPolicyDisclosure = clip(
       `Our refund policy is published on the store and linked at checkout:\n\n${s.policies.refund}`,
     );
   }
   if (d.reason === "PRODUCT_UNACCEPTABLE" || d.reason === "CREDIT_NOT_PROCESSED") {
-    const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
+    const refunded = refundedCents(s);
     fields.refundRefusalExplanation = clip(
       refunded > 0
-        ? `A refund of ${formatMoney(refunded, s.currencyCode)} has already been issued for this order.`
+        ? refunded < d.amountCents
+          ? `A partial refund of ${formatMoney(refunded, s.currencyCode)} has already been issued for this order.`
+          : `A refund of ${formatMoney(refunded, s.currencyCode)} has already been issued for this order.`
         : "The customer did not request a return or refund through the process in our refund policy before opening this dispute, so no refund was due.",
     );
   }
