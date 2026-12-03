@@ -37,6 +37,8 @@ export interface AppSubscriptionWebhook {
   app_subscription?: { name?: string; status?: string; admin_graphql_api_id?: string };
 }
 
+const ENDED_STATUSES = ["CANCELLED", "DECLINED", "EXPIRED", "FROZEN"];
+
 export async function handleSubscriptionWebhook(shopDomain: string, payload: AppSubscriptionWebhook) {
   const shop = await prisma.shop.findUnique({ where: { domain: shopDomain } });
   const sub = payload.app_subscription;
@@ -45,7 +47,8 @@ export async function handleSubscriptionWebhook(shopDomain: string, payload: App
   const key = planKeyFromName(sub.name);
   if (status === "ACTIVE") return setPlan(shop, key);
   // Cancelled, declined, expired or frozen: only downgrade if it's the plan we think they're on.
-  if (shop.plan === key) return setPlan(shop, "free");
+  // PENDING/ACCEPTED (awaiting approval or activation) say nothing about the current plan.
+  if (ENDED_STATUSES.includes(status) && shop.plan === key) return setPlan(shop, "free");
   return shop;
 }
 

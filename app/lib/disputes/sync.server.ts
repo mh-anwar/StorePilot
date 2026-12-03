@@ -18,6 +18,8 @@ export interface UpsertResult {
   previousStatus: string | null;
 }
 
+const FINAL_STATUSES: string[] = ["WON", "LOST", "ACCEPTED", "CHARGE_REFUNDED"];
+
 function toRow(remote: RemoteDispute) {
   return {
     evidenceId: remote.evidenceId,
@@ -36,28 +38,44 @@ function toRow(remote: RemoteDispute) {
   };
 }
 
-export async function upsertDispute(ctx: StoreContext, remote: RemoteDispute): Promise<UpsertResult> {
+export async function upsertDispute(ctx: StoreContext, remote: RemoteDispute, retried = false): Promise<UpsertResult> {
   const existing = await prisma.dispute.findUnique({
     where: { shopId_shopifyId: { shopId: ctx.shop.id, shopifyId: remote.id } },
   });
   const data = toRow(remote);
   if (!existing) {
-    const row = await prisma.dispute.create({
-      data: { ...data, shopId: ctx.shop.id, shopifyId: remote.id },
-    });
-    return { row, created: true, statusChanged: false, previousStatus: null };
+    try {
+      const row = await prisma.dispute.create({
+        data: { ...data, shopId: ctx.shop.id, shopifyId: remote.id },
+      });
+      return { row, created: true, statusChanged: false, previousStatus: null };
+    } catch (error) {
+      // The same disputes/create often arrives twice at once (the webhook is
+      // registered in shopify.app.toml and over the API). The loser updates
+      // the row the winner just made instead of failing with a 500.
+      if (!retried && (error as { code?: string }).code === "P2002") return upsertDispute(ctx, remote, true);
+      throw error;
+    }
   }
   // Webhook payloads don't carry the evidence id or order name; never blank
   // out what an earlier GraphQL read filled in. Deliveries can also arrive
   // late and out of order: an old "needs response" must not reopen a dispute
   // we already submitted.
+  // Likewise an old "under review" must not reopen a dispute that was already
+  // won, lost, accepted or refunded.
   const submitted = Boolean(existing.evidenceSentOn);
-  const regressed = submitted && data.status === "NEEDS_RESPONSE";
+  const wasFinal = FINAL_STATUSES.includes(existing.status) || Boolean(existing.finalizedOn);
+  const regressed =
+    (submitted && data.status === "NEEDS_RESPONSE") || (wasFinal && !FINAL_STATUSES.includes(data.status));
   const row = await prisma.dispute.update({
     where: { id: existing.id },
     data: {
       ...data,
       status: regressed ? existing.status : data.status,
+      // A dispute's start date never changes; the payload fallback guesses "now" when it's missing.
+      initiatedAt: existing.initiatedAt,
+      evidenceDueBy: data.evidenceDueBy ?? existing.evidenceDueBy,
+      finalizedOn: regressed ? existing.finalizedOn : (data.finalizedOn ?? existing.finalizedOn),
       evidenceSentOn: data.evidenceSentOn ?? existing.evidenceSentOn,
       evidenceId: data.evidenceId ?? existing.evidenceId,
       orderId: data.orderId ?? existing.orderId,

@@ -40,3 +40,12 @@ it("turns HTML policy bodies into plain text for the bank", async () => {
   expect(policyText("Plain text stays &#39;as is&#39; &#x2014; ok")).toBe("Plain text stays 'as is' — ok");
   expect(policiesFromShop({ name: "S", email: null, currencyCode: "USD", shopPolicies: [{ type: "REFUND_POLICY", body: "<p> </p>" }] }).refund).toBeNull();
 });
+it("maps the REST webhook spellings of reasons onto the GraphQL enum", () => {
+  expect(asReason("subscription_canceled")).toBe("SUBSCRIPTION_CANCELLED");
+  expect(asReason("bank_not_process")).toBe("BANK_CANNOT_PROCESS");
+  expect(disputeFromWebhook({ id: 1, reason: "subscription_canceled" }).reason).toBe("SUBSCRIPTION_CANCELLED");
+});
+it.each([["1.235", 124], ["1.234", 123], ["-1.235", -124], ["1000.0", 100000], ["abc", 0], ["1,000.00", 0]] as const)(
+  "rounds or rejects odd amount %s",
+  (input, expected) => expect(toCents(input)).toBe(expected),
+);

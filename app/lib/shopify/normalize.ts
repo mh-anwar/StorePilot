@@ -111,13 +111,24 @@ export function toCents(amount: Maybe<string | number>): number {
   const s = typeof amount === "number" ? amount.toFixed(2) : amount.trim();
   const negative = s.startsWith("-");
   const [whole, frac = ""] = s.replace(/^-/, "").split(".");
-  const cents = parseInt(whole || "0", 10) * 100 + parseInt((frac + "00").slice(0, 2), 10);
+  if (!/^\d*$/.test(whole) || !/^\d*$/.test(frac)) return 0;
+  // Three-decimal currencies (KWD, BHD...) round to the nearest hundredth instead of truncating.
+  const padded = (frac + "000").slice(0, 3);
+  const cents =
+    parseInt(whole || "0", 10) * 100 + parseInt(padded.slice(0, 2), 10) + (Number(padded[2]) >= 5 ? 1 : 0);
   return negative ? -cents : cents;
 }
 
+// The REST webhook payload spells two reasons differently from the GraphQL enum.
+const REST_REASON_ALIASES: Record<string, DisputeReason> = {
+  BANK_NOT_PROCESS: "BANK_CANNOT_PROCESS",
+  SUBSCRIPTION_CANCELED: "SUBSCRIPTION_CANCELLED",
+};
+
 export function asReason(value: Maybe<string>): DisputeReason {
-  const upper = (value ?? "").toUpperCase() as DisputeReason;
-  return DISPUTE_REASONS.includes(upper) ? upper : "GENERAL";
+  const upper = (value ?? "").trim().toUpperCase();
+  if (REST_REASON_ALIASES[upper]) return REST_REASON_ALIASES[upper];
+  return DISPUTE_REASONS.includes(upper as DisputeReason) ? (upper as DisputeReason) : "GENERAL";
 }
 
 export function asStatus(value: Maybe<string>): DisputeStatus {
