@@ -9,7 +9,7 @@ import { PlanLimitError, UserFacingError } from "../errors";
 import { fetchOrder, fetchShop, updateDisputeEvidence } from "../shopify/api.server";
 import { normalizeOrder, policiesFromShop } from "../shopify/normalize";
 import { aiAvailable, draftWithClaude, modelForPlan } from "./draft/ai.server";
-import { draftFromTemplate, type DraftContext } from "./draft/template";
+import { draftFromTemplate, templateNotes, type DraftContext } from "./draft/template";
 import { assess, formatMoney } from "./evidence";
 import { evidenceUpdateInput } from "./evidence-input";
 import {
@@ -141,7 +141,7 @@ export async function draftEvidence(ctx: StoreContext, disputeId: string) {
     }
   }
   if (!draft) {
-    draft = await createDraft(row.id, "TEMPLATE", draftFromTemplate(draftCtx));
+    draft = await createDraft(row.id, "TEMPLATE", draftFromTemplate(draftCtx), { notes: templateNotes(draftCtx) });
   }
   await logActivity(
     ctx.shop.id,
