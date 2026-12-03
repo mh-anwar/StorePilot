@@ -65,6 +65,23 @@ Unit test files: `days-left`, `evidence`, `template`, `ai-draft`, `normalize`, `
 - Owner proofread (written from memory): deadline set by issuer/network, decisions "a couple of months",
   statement descriptor set in Shopify Payments settings, draft order invoices.
 
+### Lock around the hourly email run + alerts fixes (branch `t3/ultra-dec3-cron-lock`, merged 5aff457)
+- 1dab4eb `JobLock` table (migration `20261203174213_job_lock`), `app/lib/job-lock.server.ts`: atomic lease
+  (update-if-expired or insert), 15 min TTL, extended during the run, released only by holder.
+- db44132 `app/lib/alerts/scheduler.server.ts` `runEmailJobs()` used by the hourly timer and `/cron/deadlines`;
+  locked → `200 {"skipped":"locked"}`; lost lease → stops with `skipped:"lease lost"`. Stages recorded after Resend
+  accepts; every send has a Resend `Idempotency-Key` (`alert/<shop>/<hash>`, `summary/<shop>/<YYYY-MM>`), 409 = already sent.
+  Fixes: **demo "Send test email" no longer sends (was an open relay)**; "due within 24 hours" wording; summary
+  open count excludes expired/accepted/redacted; all-lost month subject; Resend 15s timeout, 429/5xx retry,
+  400/422 permanent (summary marked done + activity note). INSTALL.md updated.
+- Test: `pnpm exec vitest run test/unit/email-transport.test.ts test/unit/alerts.test.ts`;
+  `pnpm exec vitest run -c vitest.integration.config.ts test/integration/job-lock.test.ts` (16, passed in its worktree);
+  then the full integration suite, especially `alerts.test.ts` and `summary.test.ts` (edited, not run).
+  Manual: with `CRON_SECRET` set, hit `/cron/deadlines` twice at once → one `{"skipped":"locked"}`.
+- Risk: the "due within 24 hours" change and the days-left rounding fix (dd1ed49) both touch deadline wording;
+  check alert stage selection and email text together on disputes due in 1h, 23h, 25h, 3d, 7d.
+- Unverified: Resend idempotency/409 is mocked only; two real instances never tried.
+
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
   (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
@@ -72,7 +89,8 @@ Unit test files: `days-left`, `evidence`, `template`, `ai-draft`, `normalize`, `
 - Submit `/sitemap.xml` to Google Search Console.
 
 ## Development left
-_(none yet)_
+- After all merges: `pnpm prisma generate` once on the merged schema (worktrees shared one client), and
+  `pnpm prisma migrate deploy` before integration tests.
 
 ---
 
