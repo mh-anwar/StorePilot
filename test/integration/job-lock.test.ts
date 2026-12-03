@@ -139,10 +139,13 @@ describe("email run under the lease", () => {
 
 describe("idempotent sends", () => {
   it("keys each digest by shop and dispute stages, in any order", () => {
-    const a = alertIdempotencyKey("shop1", [{ id: "d1", stage: 7 }, { id: "d2", stage: 3 }]);
-    expect(alertIdempotencyKey("shop1", [{ id: "d2", stage: 3 }, { id: "d1", stage: 7 }])).toBe(a);
-    expect(alertIdempotencyKey("shop1", [{ id: "d1", stage: 3 }, { id: "d2", stage: 3 }])).not.toBe(a);
-    expect(alertIdempotencyKey("shop2", [{ id: "d1", stage: 7 }, { id: "d2", stage: 3 }])).not.toBe(a);
+    const to = "owner@example.com";
+    const a = alertIdempotencyKey("shop1", [{ id: "d1", stage: 7 }, { id: "d2", stage: 3 }], to);
+    expect(alertIdempotencyKey("shop1", [{ id: "d2", stage: 3 }, { id: "d1", stage: 7 }], to)).toBe(a);
+    expect(alertIdempotencyKey("shop1", [{ id: "d1", stage: 3 }, { id: "d2", stage: 3 }], to)).not.toBe(a);
+    expect(alertIdempotencyKey("shop2", [{ id: "d1", stage: 7 }, { id: "d2", stage: 3 }], to)).not.toBe(a);
+    // A fixed address gets a fresh key, so Resend's 409 for a reused key can't hide the resend.
+    expect(alertIdempotencyKey("shop1", [{ id: "d1", stage: 7 }, { id: "d2", stage: 3 }], "new@example.com")).not.toBe(a);
     expect(a.length).toBeLessThanOrEqual(256);
   });
 
@@ -182,7 +185,7 @@ describe("monthly summary edge cases", () => {
   it("keys the summary by shop and month", async () => {
     const ctx = await decemberStore();
     await runMonthlySummaries(RUN_AT);
-    expect(outbox[0].idempotencyKey).toBe(`summary/${ctx.shop.id}/2030-12`);
+    expect(outbox[0].idempotencyKey).toMatch(new RegExp(`^summary/${ctx.shop.id}/2030-12/[0-9a-f]{16}$`));
   });
 
   it("stops retrying a summary the provider rejected for good, and says so in the activity log", async () => {

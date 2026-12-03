@@ -16,7 +16,7 @@ import { planFor, periodKey } from "../billing/plans";
 import { logActivity } from "../context.server";
 import { formatMoney } from "../disputes/evidence";
 import type { Lease } from "../job-lock.server";
-import { adminAppUrl } from "./deadlines.server";
+import { adminAppUrl, summaryIdempotencyKey } from "./deadlines.server";
 import { emailConfigured, sendEmail } from "./email.server";
 
 export function previousMonth(now: Date): { start: Date; end: Date; key: string; label: string } {
@@ -167,7 +167,7 @@ export async function runMonthlySummaries(now = new Date(), opts: { lease?: Leas
       continue;
     }
     const { subject, text } = summaryEmail(shop.name ?? shop.domain, shop.domain, month.label, s, shop.plan);
-    const sent = await sendEmail({ to, subject, text, idempotencyKey: `summary/${shop.id}/${month.key}` });
+    const sent = await sendEmail({ to, subject, text, idempotencyKey: summaryIdempotencyKey(shop.id, month.key, to) });
     if (!sent.sent) {
       result.failures++;
       console.warn(`[summary] ${shop.domain}: ${sent.reason}`);
