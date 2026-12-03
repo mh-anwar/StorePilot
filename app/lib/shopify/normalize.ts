@@ -5,7 +5,14 @@ import {
   DISPUTE_REASONS,
   DISPUTE_STATUSES,
   type Address,
+  type CustomerHistory,
+  type CustomerJourney,
+  type CustomerVisit,
   type DisputeReason,
+  type FulfillmentEvent,
+  type OrderReturn,
+  type OrderRisk,
+  type TimelineEntry,
   type DisputeStatus,
   type OrderSnapshot,
   type RemoteDispute,
@@ -51,6 +58,15 @@ export interface RawOrder {
   sourceName: Maybe<string>;
   tags: Maybe<string[]>;
   clientIp: Maybe<string>;
+  // Optional in the type so older fixtures still compile; the API always returns them.
+  email?: Maybe<string>;
+  note?: Maybe<string>;
+  customAttributes?: Maybe<Array<{ key: string; value: Maybe<string> }>>;
+  discountCodes?: Maybe<string[]>;
+  edited?: Maybe<boolean>;
+  cancelledAt?: Maybe<string>;
+  cancelReason?: Maybe<string>;
+  displayFinancialStatus?: Maybe<string>;
   totalPriceSet: { shopMoney: RawMoney };
   customer: Maybe<{
     id: string;
@@ -70,6 +86,7 @@ export interface RawOrder {
       sku: Maybe<string>;
       quantity: number;
       requiresShipping: Maybe<boolean>;
+      isGiftCard?: Maybe<boolean>;
       originalUnitPriceSet: Maybe<{ shopMoney: RawMoney }>;
     }>;
   };
@@ -85,6 +102,7 @@ export interface RawOrder {
     }>;
   }>;
   fulfillments: Array<{
+    id?: Maybe<string>;
     status: string;
     displayStatus: Maybe<string>;
     createdAt: string;
@@ -97,6 +115,115 @@ export interface RawOrder {
     totalRefundedSet: { shopMoney: RawMoney };
   }>;
 }
+
+// --- optional evidence (see ORDER_*_QUERY in ./queries) ----------------------
+
+export interface RawOrderHistory {
+  customer: Maybe<{
+    id: string;
+    orders: {
+      nodes: Array<{
+        id: string;
+        createdAt: string;
+        cancelledAt: Maybe<string>;
+        displayFinancialStatus: Maybe<string>;
+        displayFulfillmentStatus: Maybe<string>;
+        disputes: Maybe<Array<{ id: string; status: Maybe<string> }>>;
+      }>;
+    };
+  }>;
+}
+
+export interface RawOrderRisk {
+  risk: Maybe<{
+    recommendation: Maybe<string>;
+    assessments: Array<{
+      riskLevel: Maybe<string>;
+      facts: Maybe<Array<{ description: string; sentiment: Maybe<string> }>>;
+    }>;
+  }>;
+}
+
+interface RawVisit {
+  occurredAt: Maybe<string>;
+  source: Maybe<string>;
+  landingPage: Maybe<string>;
+  referrerUrl: Maybe<string>;
+}
+
+export interface RawOrderJourney {
+  customerJourneySummary: Maybe<{
+    customerOrderIndex: Maybe<number>;
+    daysToConversion: Maybe<number>;
+    firstVisit: Maybe<RawVisit>;
+    lastVisit: Maybe<RawVisit>;
+  }>;
+}
+
+export interface RawOrderTimeline {
+  events: {
+    nodes: Array<{
+      __typename?: string;
+      createdAt: string;
+      message: Maybe<string>;
+      attributeToUser?: Maybe<boolean>;
+      rawMessage?: Maybe<string>;
+    }>;
+  };
+}
+
+export interface RawFulfillmentEvents {
+  fulfillments: Array<{
+    id: string;
+    estimatedDeliveryAt: Maybe<string>;
+    inTransitAt: Maybe<string>;
+    events: {
+      nodes: Array<{
+        status: string;
+        happenedAt: string;
+        message: Maybe<string>;
+        city: Maybe<string>;
+        province: Maybe<string>;
+        country: Maybe<string>;
+      }>;
+    };
+  }>;
+}
+
+export interface RawOrderReturns {
+  returns: {
+    nodes: Array<{
+      id: string;
+      name: Maybe<string>;
+      status: string;
+      totalQuantity: Maybe<number>;
+      createdAt?: Maybe<string>;
+      closedAt?: Maybe<string>;
+    }>;
+  };
+}
+
+/**
+ * The optional parts of a pack. A key that is undefined means "not read"
+ * (the query failed or wasn't run); null means Shopify returned nothing.
+ */
+export interface RawOrderExtras {
+  history?: Maybe<RawOrderHistory>;
+  risk?: Maybe<RawOrderRisk>;
+  journey?: Maybe<RawOrderJourney>;
+  timeline?: Maybe<RawOrderTimeline>;
+  fulfillmentEvents?: Maybe<RawFulfillmentEvents>;
+  returns?: Maybe<RawOrderReturns>;
+}
+
+export const EXTRA_LABELS: Record<keyof RawOrderExtras, string> = {
+  history: "the customer's earlier orders",
+  risk: "Shopify's fraud analysis",
+  journey: "the customer's visits before buying",
+  timeline: "the order timeline",
+  fulfillmentEvents: "carrier scan events",
+  returns: "returns",
+};
 
 export interface RawShop {
   name: string;
@@ -247,9 +374,142 @@ export function policiesFromShop(shop: Maybe<RawShop>): OrderSnapshot["policies"
   };
 }
 
+/** Strips the HTML Shopify puts in event messages and collapses whitespace. */
+export function plainText(html: Maybe<string>): string {
+  return (html ?? "")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const PAID = new Set(["PAID", "PARTIALLY_REFUNDED"]);
+const FULFILLED = new Set(["FULFILLED", "PARTIALLY_FULFILLED"]);
+
+/**
+ * Counts the customer's orders placed before the disputed one. "Good" means
+ * paid, fulfilled, not cancelled and never disputed: the history a bank
+ * wants to see in a fraud or "unrecognized" case.
+ */
+export function customerHistory(
+  raw: Maybe<RawOrderHistory>,
+  order: { id: string; createdAt: string },
+): CustomerHistory | null {
+  const nodes = raw?.customer?.orders?.nodes;
+  if (!nodes) return null;
+  const placed = Date.parse(order.createdAt);
+  const prior = nodes.filter(
+    (o) => o.id !== order.id && (Number.isNaN(placed) || Date.parse(o.createdAt) < placed),
+  );
+  const disputed = (o: (typeof prior)[number]) => (o.disputes ?? []).length > 0;
+  const good = prior.filter(
+    (o) =>
+      !o.cancelledAt &&
+      !disputed(o) &&
+      PAID.has((o.displayFinancialStatus ?? "").toUpperCase()) &&
+      FULFILLED.has((o.displayFulfillmentStatus ?? "").toUpperCase()),
+  );
+  const first = prior.reduce<string | null>(
+    (min, o) => (min === null || o.createdAt < min ? o.createdAt : min),
+    null,
+  );
+  return {
+    priorOrders: prior.length,
+    priorGoodOrders: good.length,
+    priorDisputed: prior.filter(disputed).length,
+    priorRefunded: prior.filter((o) => (o.displayFinancialStatus ?? "").toUpperCase() === "REFUNDED").length,
+    firstOrderAt: first,
+    sampled: nodes.length,
+  };
+}
+
+const RISK_RANK: Record<string, number> = { NONE: 0, PENDING: 0, LOW: 1, MEDIUM: 2, HIGH: 3 };
+
+export function orderRisk(raw: Maybe<RawOrderRisk>): OrderRisk | null {
+  const r = raw?.risk;
+  if (!r) return null;
+  let level: string | null = null;
+  for (const a of r.assessments ?? []) {
+    const l = (a.riskLevel ?? "").toUpperCase();
+    if (!(l in RISK_RANK)) continue;
+    if (level === null || RISK_RANK[l] > RISK_RANK[level]) level = l;
+  }
+  const facts = (r.assessments ?? [])
+    .flatMap((a) => a.facts ?? [])
+    .filter((f) => f.description?.trim())
+    .map((f) => ({ description: f.description.trim(), sentiment: f.sentiment?.toUpperCase() ?? null }));
+  return {
+    recommendation: r.recommendation?.toUpperCase() ?? null,
+    level,
+    // Several providers can report the same fact; keep each sentence once.
+    facts: facts.filter((f, i) => facts.findIndex((g) => g.description === f.description) === i).slice(0, 10),
+  };
+}
+
+function visit(v: Maybe<RawVisit>): CustomerVisit | null {
+  if (!v) return null;
+  return {
+    occurredAt: v.occurredAt ?? null,
+    source: v.source ?? null,
+    landingPage: v.landingPage ?? null,
+    referrerUrl: v.referrerUrl ?? null,
+  };
+}
+
+export function customerJourney(raw: Maybe<RawOrderJourney>): CustomerJourney | null {
+  const j = raw?.customerJourneySummary;
+  if (!j) return null;
+  return {
+    customerOrderIndex: j.customerOrderIndex ?? null,
+    daysToConversion: j.daysToConversion ?? null,
+    firstVisit: visit(j.firstVisit),
+    lastVisit: visit(j.lastVisit),
+  };
+}
+
+export function timeline(raw: Maybe<RawOrderTimeline>): TimelineEntry[] {
+  const nodes = raw?.events?.nodes ?? [];
+  return nodes
+    .map((e): TimelineEntry => {
+      const comment = e.__typename === "CommentEvent";
+      return {
+        createdAt: e.createdAt,
+        kind: comment ? "comment" : "event",
+        message: plainText(comment ? (e.rawMessage ?? e.message) : e.message),
+        author: comment || e.attributeToUser ? "staff" : null,
+      };
+    })
+    .filter((e) => e.message)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/** "Portland, OR"; the country only when there's no city or province. */
+function eventLocation(e: { city: Maybe<string>; province: Maybe<string>; country: Maybe<string> }) {
+  const parts = [e.city, e.province].map((p) => p?.trim()).filter(Boolean);
+  if (!parts.length && e.country?.trim()) parts.push(e.country.trim());
+  return parts.length ? parts.join(", ") : null;
+}
+
+export function orderReturns(raw: Maybe<RawOrderReturns>): OrderReturn[] {
+  return (raw?.returns?.nodes ?? []).map((r) => ({
+    name: r.name ?? null,
+    status: (r.status ?? "").toUpperCase(),
+    createdAt: r.createdAt ?? null,
+    closedAt: r.closedAt ?? null,
+    totalQuantity: r.totalQuantity ?? null,
+  }));
+}
+
 export function normalizeOrder(
   raw: RawOrder,
   policies: OrderSnapshot["policies"],
+  extras?: RawOrderExtras,
 ): OrderSnapshot {
   // The payment that was disputed is the successful sale/capture. Fall back to
   // any card transaction so AVS/CVV still show up for authorize-only flows.
@@ -290,6 +550,7 @@ export function normalizeOrder(
       quantity: li.quantity,
       unitPriceCents: toCents(li.originalUnitPriceSet?.shopMoney.amount),
       requiresShipping: li.requiresShipping ?? true,
+      isGiftCard: Boolean(li.isGiftCard),
     })),
     payment: {
       gateway: paid?.gateway ?? null,
@@ -301,7 +562,24 @@ export function normalizeOrder(
     },
     fulfillments: raw.fulfillments.map((f) => {
       const tracking = f.trackingInfo[0];
+      const scans = f.id ? extras?.fulfillmentEvents?.fulfillments.find((x) => x.id === f.id) : undefined;
+      const more: Partial<OrderSnapshot["fulfillments"][number]> = {};
+      if (scans) {
+        more.estimatedDeliveryAt = scans.estimatedDeliveryAt ?? null;
+        more.inTransitAt = scans.inTransitAt ?? null;
+        more.events = (scans.events?.nodes ?? [])
+          .map(
+            (e): FulfillmentEvent => ({
+              status: (e.status ?? "").toUpperCase(),
+              happenedAt: e.happenedAt,
+              message: e.message?.trim() || null,
+              location: eventLocation(e),
+            }),
+          )
+          .sort((a, b) => a.happenedAt.localeCompare(b.happenedAt));
+      }
       return {
+        ...more,
         status: f.status,
         displayStatus: f.displayStatus ?? null,
         createdAt: f.createdAt,
@@ -317,5 +595,42 @@ export function normalizeOrder(
       note: r.note ?? null,
     })),
     policies,
+    ...coreExtras(raw),
+    ...optionalExtras(raw, extras),
   };
+}
+
+function coreExtras(raw: RawOrder): Partial<OrderSnapshot> {
+  const out: Partial<OrderSnapshot> = {
+    email: raw.email ?? null,
+    note: raw.note?.trim() || null,
+    customAttributes: (raw.customAttributes ?? [])
+      .filter((a) => a.key && a.value?.trim())
+      .map((a) => ({ key: a.key, value: a.value!.trim() })),
+    discountCodes: raw.discountCodes ?? [],
+    edited: Boolean(raw.edited),
+    cancelledAt: raw.cancelledAt ?? null,
+    cancelReason: raw.cancelReason ?? null,
+    financialStatus: raw.displayFinancialStatus ?? null,
+  };
+  return out;
+}
+
+/** Copies whichever optional parts were read; lists the ones that weren't. */
+function optionalExtras(raw: RawOrder, extras: RawOrderExtras | undefined): Partial<OrderSnapshot> {
+  if (!extras) return {};
+  const out: Partial<OrderSnapshot> = {};
+  const unavailable: string[] = [];
+  const read = <K extends keyof RawOrderExtras>(key: K, fn: (v: RawOrderExtras[K]) => void) => {
+    if (extras[key] === undefined) unavailable.push(EXTRA_LABELS[key]);
+    else fn(extras[key]);
+  };
+  read("history", (v) => (out.customerHistory = raw.customer ? customerHistory(v, raw) : null));
+  read("risk", (v) => (out.risk = orderRisk(v)));
+  read("journey", (v) => (out.journey = customerJourney(v)));
+  read("timeline", (v) => (out.timeline = timeline(v)));
+  read("returns", (v) => (out.returns = orderReturns(v)));
+  read("fulfillmentEvents", () => undefined); // merged into fulfillments above
+  out.unavailable = unavailable;
+  return out;
 }

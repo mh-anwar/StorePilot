@@ -6,10 +6,10 @@ import prisma from "../../db.server";
 import { planFor } from "../billing/plans";
 import { logActivity, type StoreContext } from "../context.server";
 import { PlanLimitError, UserFacingError } from "../errors";
-import { fetchOrder, fetchShop, updateDisputeEvidence } from "../shopify/api.server";
+import { fetchOrder, fetchOrderExtras, fetchShop, updateDisputeEvidence } from "../shopify/api.server";
 import { normalizeOrder, policiesFromShop } from "../shopify/normalize";
 import { aiAvailable, draftWithClaude, modelForPlan } from "./draft/ai.server";
-import { draftFromTemplate, templateNotes, type DraftContext } from "./draft/template";
+import { draftFromTemplate, NOTES_LIMIT, templateNotes, type DraftContext } from "./draft/template";
 import { assess, formatMoney } from "./evidence";
 import { evidenceUpdateInput } from "./evidence-input";
 import {
@@ -71,15 +71,20 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
     );
   }
   let storePolicies: OrderSnapshot["policies"] | undefined;
-  try {
-    storePolicies = policiesFromShop(await fetchShop(ctx.admin));
-  } catch (error) {
-    console.warn("[pack] could not read store policies", error);
-  }
-  const snapshot = normalizeOrder(rawOrder, policiesFor(ctx, storePolicies));
+  const [shopResult, extras] = await Promise.all([
+    fetchShop(ctx.admin).then(
+      (shop) => ({ ok: true as const, shop }),
+      (error: unknown) => ({ ok: false as const, error }),
+    ),
+    fetchOrderExtras(ctx.admin, row.orderId),
+  ]);
+  if (shopResult.ok) storePolicies = policiesFromShop(shopResult.shop);
+  else console.warn("[pack] could not read store policies", shopResult.error);
+  const snapshot = normalizeOrder(rawOrder, policiesFor(ctx, storePolicies), extras);
   const assessment = assess(rowToRemote(row), snapshot, {
     minFightAmountCents: ctx.shop.minFightAmountCents,
     shopCurrencyCode: ctx.shop.currencyCode,
+    merchantNotes: row.evidenceNotes,
   });
 
   // Two first builds at once (a double click, or a Pro auto-draft racing the
@@ -128,6 +133,7 @@ export async function draftEvidence(ctx: StoreContext, disputeId: string) {
     assessment,
     shopName: ctx.shop.name ?? ctx.shop.domain,
     supportEmail: ctx.shop.supportEmail,
+    merchantNotes: row.evidenceNotes,
   };
   const plan = planFor(ctx.shop.plan);
   // The public demo never spends the operator's Anthropic credits unless asked to.
@@ -152,6 +158,47 @@ export async function draftEvidence(ctx: StoreContext, disputeId: string) {
     { disputeId: row.id, actor: ctx.actor },
   );
   return draft;
+}
+
+/**
+ * Stores the merchant's own evidence notes (customer emails, calls, anything
+ * Shopify can't see) and rescores the pack with them. Free: no Shopify call,
+ * no pack charge. The notes reach the bank through the next draft.
+ */
+export async function saveEvidenceNotes(ctx: StoreContext, disputeId: string, text: string) {
+  const row = await getWritableDispute(ctx, disputeId);
+  if (row.evidenceSentOn) throw new UserFacingError("Evidence for this dispute was already submitted.");
+  const notes = text.replace(/\r\n/g, "\n").trim();
+  if (notes.length > NOTES_LIMIT) {
+    throw new UserFacingError(`Notes can be up to ${NOTES_LIMIT} characters; these are ${notes.length}.`);
+  }
+  const value = notes || null;
+  if (value === (row.evidenceNotes ?? null)) return { dispute: row, changed: false };
+
+  const snapshot = snapshotOf(row);
+  const rescored = snapshot
+    ? assess(rowToRemote(row), snapshot, {
+        minFightAmountCents: ctx.shop.minFightAmountCents,
+        shopCurrencyCode: ctx.shop.currencyCode,
+        merchantNotes: value,
+      })
+    : null;
+  const updated = await prisma.dispute.update({
+    where: { id: row.id },
+    data: {
+      evidenceNotes: value,
+      ...(rescored
+        ? { score: rescored.score, recommendation: rescored.recommendation, assessment: JSON.stringify(rescored) }
+        : {}),
+    },
+  });
+  await logActivity(
+    ctx.shop.id,
+    "edited",
+    `${label(row)}: evidence notes ${value ? (row.evidenceNotes ? "updated" : "added") : "removed"}.`,
+    { disputeId: row.id, actor: ctx.actor },
+  );
+  return { dispute: updated, changed: true };
 }
 
 function sameFields(a: EvidenceFields, b: EvidenceFields) {

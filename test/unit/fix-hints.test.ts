@@ -34,8 +34,14 @@ describe("fixHint", () => {
       expect(fixHint(item(key, "missing"))!.kind).toBe("response");
     }
   });
+  it("points what only the merchant knows at their notes, and never offers to send the risk rating", () => {
+    expect(fixHint(item("history", "missing"))!.text).toMatch(/Your notes for the bank/);
+    expect(fixHint(item("communication", "weak"))!.text).toMatch(/Your notes for the bank/);
+    expect(fixHint(item("returns", "missing"))!.kind).toBe("refresh");
+    expect(fixHint(item("risk", "missing"))!.text).toMatch(/never sent to the bank/);
+  });
   it("covers every key the checklist builder produces", () => {
-    const keys = ["delivery", "tracking", "address_match", "avs", "cvv", "history", "ip", "refund_policy", "shipping_policy", "terms", "refund", "product"];
+    const keys = ["delivery", "tracking", "address_match", "avs", "cvv", "history", "ip", "refund_policy", "shipping_policy", "terms", "refund", "product", "digital_delivery", "returns", "communication", "risk"];
     for (const key of keys) {
       expect(fixHint(item(key, "missing")), key).not.toBeNull();
       expect(fixHint(item(key, "weak")), key).not.toBeNull();

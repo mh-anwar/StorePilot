@@ -109,10 +109,15 @@ export default function Privacy() {
         <li>
           Evidence packs: an assembled snapshot of the disputed order, which
           includes the customer&apos;s name, email address, shipping and billing
-          addresses, IP address, card brand and last four digits only, and
-          tracking numbers.
+          addresses, IP address, card brand and last four digits only, tracking
+          numbers and carrier scan locations, the order note and timeline
+          comments, a count of the customer&apos;s earlier orders, Shopify&apos;s
+          fraud analysis, and where the customer came from before buying.
         </li>
-        <li>Draft rebuttals and their version history.</li>
+        <li>
+          Draft rebuttals and their version history, and any notes you add to a
+          dispute.
+        </li>
         <li>
           An activity log: an audit trail of syncs, drafted responses, edits and
           submissions.

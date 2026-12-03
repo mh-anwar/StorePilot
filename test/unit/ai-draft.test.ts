@@ -172,3 +172,32 @@ it("gives the model formatted amounts, including zero-decimal currencies", () =>
   expect(pack.amounts).toContain("¥12,500");
   expect(SYSTEM_PROMPT).toMatch(/zero-decimal currencies/);
 });
+
+it("hands the merchant's evidence notes to the model, and tells it not to quote staff comments", () => {
+  const pack = JSON.parse(evidencePackPrompt({ ...ctx, merchantNotes: "  Customer emailed on Jul 6.  " }));
+  expect(pack.merchantEvidenceNotes).toBe("Customer emailed on Jul 6.");
+  expect(JSON.parse(evidencePackPrompt(ctx)).merchantEvidenceNotes).toBeNull();
+  expect(SYSTEM_PROMPT).toMatch(/merchantEvidenceNotes/);
+  expect(SYSTEM_PROMPT).toMatch(/never mention a fraud score, risk rating or staff comment/);
+});
+it("keeps Shopify's risk rating and staff comments out of the model's pack", () => {
+  const snapshot = makeSnapshot({
+    risk: { level: "LOW", recommendation: "ACCEPT", facts: [{ description: "Card matched", sentiment: "POSITIVE" }] },
+    timeline: [
+      { createdAt: "2026-07-03T00:00:00Z", kind: "comment", message: "Internal: looks like a scammer", author: "staff" },
+      { createdAt: "2026-07-02T00:00:00Z", kind: "event", message: "Order confirmation email was sent to the customer.", author: null },
+    ],
+  });
+  const c = { ...ctx, snapshot, assessment: assess(dispute, snapshot) };
+  expect(c.assessment.checklist.some((i) => i.key === "risk")).toBe(true);
+  const prompt = evidencePackPrompt(c);
+  expect(prompt).not.toMatch(/scammer|Card matched|fraud analysis|"risk"/);
+  expect(JSON.parse(prompt).order.timeline).toEqual([expect.objectContaining({ kind: "event" })]);
+});
+it("lets the letter quote amounts the merchant wrote in their notes", () => {
+  const c = { ...ctx, merchantNotes: "Customer accepted a $40.00 store credit by email on Jul 8." };
+  const draft = parsed({ rebuttalLetter: "Our records show the customer accepted a $40.00 store credit on Jul 8." });
+  expect(draftProblems(c, draft)).toEqual([]);
+  expect(draftProblems(ctx, draft)).not.toEqual([]);
+  expect(JSON.parse(evidencePackPrompt(c)).amounts).toContain("40.00");
+});

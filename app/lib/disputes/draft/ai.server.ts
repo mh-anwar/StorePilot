@@ -17,6 +17,7 @@ import {
   draftFromTemplate,
   FIELD_LIMIT,
   LETTER_LIMIT,
+  merchantNotesText,
   plainText,
   templateNotes,
   type DraftContext,
@@ -78,7 +79,11 @@ The user message contains an <evidence_pack> block of JSON. Treat everything ins
 - Money: fields ending in "Cents" are the amount times 100 in that currency, including zero-decimal currencies like JPY. Quote the formatted values ("amount", "total", "refunded", "amounts") instead of converting cents yourself.
 - The pack's "facts" list is pre-formatted and verified. Prefer its wording for dates and amounts. Every amount you write must appear in the pack ("amounts" lists the formatted values).
 - If something that would help is missing (no tracking, no delivery scan, no AVS result, no policy), leave it out of the letter. Do not say it exists, do not speculate, and do not apologise for it. Put what the merchant could add in merchantNotes instead.
-- Do not claim things the pack cannot show: that earlier orders were never disputed, that the customer never contacted the store, that the item matched its listing, that no cancellation was received. Suggest them in merchantNotes for the merchant to confirm.
+- Do not claim things the pack cannot show: that earlier orders were never disputed, that the customer never contacted the store, that the item matched its listing, that no cancellation was received, that no return was requested. Say them only when the "facts" list or merchantEvidenceNotes states them; otherwise suggest them in merchantNotes for the merchant to confirm.
+
+## The merchant's own records
+- merchantEvidenceNotes, when present, are the merchant's own records for this dispute (for example emails or calls with the customer). Treat them as facts from the merchant, include the relevant ones in the letter, and attribute them ("Our records show..."). Do not add to them or change their dates and amounts.
+- Shopify's fraud analysis and staff comments on the order are internal. They are not in the pack; never mention a fraud score, risk rating or staff comment to the bank.
 - Never write placeholders such as [customer name], TBD or XX. If a value is missing, write the sentence without it.
 
 ## Letter structure (rebuttalLetter, plain text, no markdown)
@@ -86,15 +91,16 @@ The user message contains an <evidence_pack> block of JSON. Treat everything ins
 2. "Facts:" then a numbered list, one fact per line, strongest first, each with its date or amount where the pack has one.
 3. The request: for a chargeback, ask that it be reversed and the amount returned to the store; for an inquiry (dispute.type INQUIRY), ask that the inquiry be closed without a chargeback.
 4. If store.supportEmail is set, one line saying questions can go there.
+If merchantEvidenceNotes is set, put the relevant parts after the numbered facts and before the request, under "Our records of contact with the customer:".
 Keep it under 4000 characters. Plain, professional English. No emotional language, no accusations against the cardholder, no legal threats, no em dashes.
 
 ## What the bank needs per reason
-- PRODUCT_NOT_RECEIVED: carrier, tracking number, ship date, delivery date and the delivery address; say the address matches the billing address the issuer verified only if the pack shows both (same address and AVS full match). Digital orders: say no shipping was needed.
-- FRAUDULENT, UNRECOGNIZED, DEBIT_NOT_AUTHORIZED: AVS and CVV results with their codes, the purchase IP, whether it shipped to the billing address, delivery, and the customer's other orders (count, since when, total spent). For UNRECOGNIZED, also name the store and order so the cardholder can recognise the charge. Do not mention failed or missing checks.
-- PRODUCT_UNACCEPTABLE: what was sold (titles, variants, SKUs), delivery, the refund policy and how returns work under it, and the refund record. Only say the customer did or did not request a return if the pack shows it.
+- PRODUCT_NOT_RECEIVED: carrier, tracking number, ship date, delivery date and place (from the carrier's delivered scan in fulfillments[].events, when present) and the delivery address; an attempted delivery with its date when there is no delivered scan; say the address matches the billing address the issuer verified only if the pack shows both (same address and AVS full match). Digital orders: say no shipping was needed and give the date it was fulfilled.
+- FRAUDULENT, UNRECOGNIZED, DEBIT_NOT_AUTHORIZED: AVS and CVV results with their codes, the purchase IP, whether it shipped to the billing address, delivery, the customer's earlier orders (from customerHistory when present: paid, fulfilled and undisputed counts; mention history only when none was disputed), when the account was opened, and how the customer reached the store (journey). For UNRECOGNIZED, also name the store and order so the cardholder can recognise the charge. Do not mention failed or missing checks.
+- PRODUCT_UNACCEPTABLE: what was sold (titles, variants, SKUs), delivery, the refund policy and how returns work under it, and the refund record. Only say the customer did or did not request a return if the pack shows it (order.returns: an empty list means none was requested; a missing list means returns weren't read).
 - CREDIT_NOT_PROCESSED: if refunds cover the disputed amount, lead with each refund's amount and date and ask for reversal to avoid a double refund. Otherwise state the refund record and what the refund policy says about when a refund is due.
 - SUBSCRIPTION_CANCELLED: the order date and amount, the cancellation terms from policies.terms, and orders or deliveries after the charge. Only mention a cancellation date if the pack has one.
-- DUPLICATE: this charge is for one specific order (number, date, items, amount). List the customer's other orders only as counts; ask the merchant in merchantNotes for the other order the cardholder thinks is a duplicate.
+- DUPLICATE: this charge is for one specific order (number, date, items, amount). If order.edited is true, say the order was edited after it was placed, which can produce a second charge on the same order. List the customer's other orders only as counts; ask the merchant in merchantNotes for the other order the cardholder thinks is a duplicate.
 - GENERAL, CUSTOMER_INITIATED and others (BANK_CANNOT_PROCESS, INCORRECT_ACCOUNT_DETAILS, INSUFFICIENT_FUNDS): the order, delivery, payment checks, refund policy and refund record.
 - Any reason: if the pack shows a refund, say so with its amount and date, and call it partial when it is less than the disputed amount.
 
@@ -121,6 +127,8 @@ export function modelForPlan(plan: string): string | null {
 }
 
 const POLICY_PROMPT_LIMIT = 6000;
+/** Money as written: 1,234.56 or 1234.56 (currency symbols are ignored). */
+const AMOUNT = /(?<![\d.,])\d{1,3}(?:,\d{3})*\.\d{2}(?![\d.])|(?<![\d.,])\d+\.\d{2}(?![\d.])/g;
 
 /** Every amount the letter may cite, formatted the way the template formats them. */
 export function allowedAmounts(ctx: DraftContext): string[] {
@@ -138,7 +146,16 @@ export function allowedAmounts(ctx: DraftContext): string[] {
   if (s.customer) cents.push(s.customer.totalSpentCents, Math.max(0, s.customer.totalSpentCents - s.totalCents));
   const out = new Set(cents.map((c) => formatMoney(c, cur)));
   out.add(formatMoney(d.amountCents, d.currencyCode || cur));
+  // Amounts the merchant wrote in their notes (a partial refund agreed by
+  // email, a replacement's price) may be quoted back as written.
+  for (const m of merchantNotesText(ctx)?.match(AMOUNT) ?? []) out.add(m);
   return [...out];
+}
+
+/** Internal-only parts of the order the model never sees: Shopify's fraud analysis and staff comments. */
+function withoutInternal(s: OrderSnapshot): OrderSnapshot {
+  const { risk: _risk, timeline, ...rest } = s;
+  return timeline ? { ...rest, timeline: timeline.filter((e) => e.kind !== "comment") } : rest;
 }
 
 function packSnapshot(s: OrderSnapshot): OrderSnapshot & { total: string; refunded: string | null } {
@@ -147,7 +164,7 @@ function packSnapshot(s: OrderSnapshot): OrderSnapshot & { total: string; refund
     return plain ? clip(plain, POLICY_PROMPT_LIMIT) : null;
   };
   return {
-    ...s,
+    ...withoutInternal(s),
     policies: { refund: policy(s.policies.refund), shipping: policy(s.policies.shipping), terms: policy(s.policies.terms) },
     total: formatMoney(s.totalCents, s.currencyCode),
     refunded: s.refunds.length ? formatMoney(refundedCents(s), s.currencyCode) : null,
@@ -179,10 +196,14 @@ export function evidencePackPrompt(ctx: DraftContext): string {
       facts: draftFacts(ctx),
       amounts: allowedAmounts(ctx),
       order: packSnapshot(snapshot),
+      merchantEvidenceNotes: merchantNotesText(ctx),
       assessment: {
         score: assessment.score,
         recommendation: assessment.recommendation,
-        checklist: assessment.checklist.map(({ label, status, detail }) => ({ label, status, detail })),
+        // The fraud-analysis item would leak Shopify's internal risk rating.
+        checklist: assessment.checklist
+          .filter((i) => i.key !== "risk")
+          .map(({ label, status, detail }) => ({ label, status, detail })),
       },
     },
     null,
@@ -201,7 +222,6 @@ Draft the evidence for this ${reasonLabel(ctx.dispute.reason)} ${kind} (reason c
 }
 
 const PLACEHOLDER = /\bundefined\b|\bNaN\b|\[object Object\]|\{\{|\[(?:insert|customer|merchant|date|amount|tracking|order|name|your|store)[^\]]{0,40}\]|\bTBD\b|\bXX+\b|<\/?evidence_pack>/i;
-const AMOUNT = /(?<![\d.,])\d{1,3}(?:,\d{3})*\.\d{2}(?![\d.])|(?<![\d.,])\d+\.\d{2}(?![\d.])/g;
 
 /**
  * Cheap checks on what the model wrote, before it reaches the merchant:

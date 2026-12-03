@@ -269,3 +269,113 @@ it("clips without splitting an emoji or dropping a long final word", () => {
   expect(clip("one two three", 9)).toBe("one two…");
   expect(clip("日本語のテキスト", 5)).toBe("日本語の…");
 });
+
+// --- optional evidence and merchant notes (Dec 2026) -------------------------
+it("puts the merchant's notes in the letter, after the facts and before the request", () => {
+  const ctx = { ...context("PRODUCT_NOT_RECEIVED"), merchantNotes: "  Customer emailed on Jul 6: \"the bag arrived, thanks\".  " };
+  const letter = draftFromTemplate(ctx).uncategorizedText!;
+  expect(letter).toContain("Our records of contact with the customer:\nCustomer emailed on Jul 6: \"the bag arrived, thanks\".");
+  expect(letter.indexOf("Our records")).toBeGreaterThan(letter.indexOf("Facts:"));
+  expect(letter.indexOf("Our records")).toBeLessThan(letter.indexOf("We ask that"));
+  expect(draftFromTemplate({ ...ctx, merchantNotes: "  " }).uncategorizedText).not.toContain("Our records");
+});
+it("never sends staff timeline comments to the bank", () => {
+  const ctx = context("PRODUCT_NOT_RECEIVED");
+  ctx.snapshot.timeline = [{ createdAt: "2026-07-06", kind: "comment", message: "Internal: probably a scammer", author: "staff" }];
+  expect(JSON.stringify(draftFromTemplate(ctx))).not.toContain("scammer");
+});
+it("cites the carrier's delivered scan and place", () => {
+  const ctx = context("PRODUCT_NOT_RECEIVED");
+  ctx.snapshot.fulfillments[0].events = [{ status: "DELIVERED", happenedAt: "2026-07-06T17:00:00Z", message: null, location: "Toronto, ON" }];
+  expect(draftFromTemplate(ctx).uncategorizedText).toContain("UPS recorded the package as delivered in Toronto, ON on Jul 6, 2026 to 10 King Street");
+});
+it("describes digital delivery for orders with nothing to ship", () => {
+  const ctx = context("PRODUCT_NOT_RECEIVED");
+  ctx.snapshot.lineItems.forEach((li) => (li.requiresShipping = false));
+  expect(draftFromTemplate(ctx).uncategorizedText).toContain("delivered digitally on Jul 2, 2026");
+});
+it("uses counted history, account age, browsing and low risk for fraud", () => {
+  const ctx = context("FRAUDULENT");
+  Object.assign(ctx.snapshot, {
+    customerHistory: { priorOrders: 3, priorGoodOrders: 3, priorDisputed: 0, priorRefunded: 0, firstOrderAt: "2025-02-01T00:00:00Z", sampled: 4 },
+    journey: { customerOrderIndex: 4, daysToConversion: 3, firstVisit: { occurredAt: null, source: "google", landingPage: null, referrerUrl: null }, lastVisit: null },
+    risk: { level: "LOW", recommendation: "ACCEPT", facts: [] },
+  });
+  const fields = draftFromTemplate(ctx);
+  expect(fields.uncategorizedText).toContain("3 earlier paid and fulfilled order(s) with us, none of them disputed");
+  expect(fields.uncategorizedText).toContain("The customer account was opened on Jan 1, 2025");
+  expect(fields.uncategorizedText).toContain("first visited the store 3 days before buying, from google");
+  // Shopify's risk rating only feeds the score; it is never sent to the bank.
+  expect(JSON.stringify(fields)).not.toMatch(/fraud analysis|low risk/);
+  ctx.snapshot.risk = { level: "HIGH", recommendation: "CANCEL", facts: [] };
+  expect(draftFromTemplate(ctx).accessActivityLog).not.toContain("fraud analysis");
+});
+it("only says no return was started when returns were actually read", () => {
+  const ctx = context("PRODUCT_UNACCEPTABLE");
+  expect(draftFromTemplate(ctx).uncategorizedText).not.toContain("never started");
+  ctx.snapshot.returns = [];
+  expect(draftFromTemplate(ctx).uncategorizedText).toContain("the customer never started one");
+  ctx.snapshot.returns = [{ name: "#1001-R1", status: "DECLINED", createdAt: null, closedAt: null, totalQuantity: 1 }];
+  expect(draftFromTemplate(ctx).refundRefusalExplanation).toMatch(/\(#1001-R1\) was declined/);
+  ctx.snapshot.returns = [{ name: null, status: "OPEN", createdAt: null, closedAt: null, totalQuantity: 1 }];
+  expect(draftFromTemplate(ctx).refundRefusalExplanation).toMatch(/^A return is in progress/);
+});
+it("explains an edited order in a duplicate dispute", () => {
+  const ctx = context("DUPLICATE");
+  expect(draftFromTemplate(ctx).uncategorizedText).toContain("This charge is for order #1001 only");
+  expect(draftFromTemplate(ctx).uncategorizedText).not.toContain("edited");
+  ctx.snapshot.edited = true;
+  expect(draftFromTemplate(ctx).uncategorizedText).toContain("was edited after it was placed");
+});
+it("keeps the merchant's notes and the request when facts must be dropped to fit", () => {
+  const ctx = { ...context("PRODUCT_NOT_RECEIVED"), merchantNotes: "Customer emailed on Jul 6 to confirm the bag arrived. " .repeat(36).trim() };
+  ctx.snapshot.lineItems[0].title = "Very long product title ".repeat(200);
+  ctx.snapshot.policies.shipping = "Tracked shipping on every order. ".repeat(50);
+  const letter = draftFromTemplate(ctx).uncategorizedText!;
+  expect(letter.length).toBeLessThanOrEqual(LETTER_LIMIT);
+  expect(letter).toContain(`Our records of contact with the customer:\n${ctx.merchantNotes}`);
+  expect(letter.trimEnd().endsWith("returned to Canvas Store.")).toBe(true);
+});
+it("clips notes before the request only once every fact is gone", () => {
+  const ctx = { ...context("PRODUCT_NOT_RECEIVED"), merchantNotes: "word ".repeat(1000), supportEmail: `${"x".repeat(2400)}@example.com` };
+  const letter = draftFromTemplate(ctx).uncategorizedText!;
+  expect(letter.length).toBeLessThanOrEqual(LETTER_LIMIT);
+  expect(letter).not.toContain("Facts:");
+  expect(letter).toMatch(/Our records of contact with the customer:\n(word )+word…\n\nWe ask that the chargeback be reversed/);
+  expect(letter.trimEnd().endsWith("@example.com.")).toBe(true);
+});
+it("says when the carrier attempted delivery, with place and date", () => {
+  const ctx = context("PRODUCT_NOT_RECEIVED");
+  Object.assign(ctx.snapshot.fulfillments[0], { displayStatus: "IN_TRANSIT", deliveredAt: null, events: [{ status: "ATTEMPTED_DELIVERY", happenedAt: "2026-07-05T15:00:00Z", message: null, location: "Toronto, ON" }] });
+  const letter = draftFromTemplate(ctx).uncategorizedText!;
+  expect(letter).toContain("UPS attempted delivery on Jul 5, 2026 in Toronto, ON.");
+  expect(letter).not.toMatch(/recorded the (package|order) as delivered/);
+});
+it("leaves history out when an earlier order was disputed", () => {
+  const ctx = context("FRAUDULENT");
+  ctx.snapshot.customerHistory = { priorOrders: 3, priorGoodOrders: 2, priorDisputed: 1, priorRefunded: 0, firstOrderAt: "2025-02-01T00:00:00Z", sampled: 4 };
+  const fields = draftFromTemplate(ctx);
+  expect(fields.uncategorizedText).not.toMatch(/earlier (paid|undisputed)|orders in total/);
+  expect(fields.accessActivityLog).not.toMatch(/earlier paid|orders since/);
+});
+it("states returns as numbered facts only when the pack read them", () => {
+  const ctx = context("CREDIT_NOT_PROCESSED");
+  expect(draftFacts(ctx).join(" ")).not.toMatch(/return/i);
+  ctx.snapshot.returns = [{ name: "#1001-R1", status: "CLOSED", createdAt: "2026-07-08T00:00:00Z", closedAt: "2026-07-12T00:00:00Z", totalQuantity: 1 }];
+  expect(draftFacts(ctx)).toContain("Return #1001-R1 was received and closed on Jul 12, 2026.");
+  ctx.snapshot.returns = [];
+  expect(draftFacts(ctx)).toContain("Shopify shows no return requested on order #1001; the customer never started one.");
+});
+it("describes a digital order's fulfillment date in the activity log, not a shipment", () => {
+  const ctx = context("FRAUDULENT");
+  ctx.snapshot.lineItems.forEach((li) => { li.requiresShipping = false; li.isGiftCard = true; });
+  ctx.snapshot.fulfillments[0] = { ...ctx.snapshot.fulfillments[0], displayStatus: null, deliveredAt: null, trackingCompany: null, trackingNumber: null, trackingUrl: null };
+  const fields = draftFromTemplate(ctx);
+  expect(fields.accessActivityLog).toContain("delivered digitally on Jul 2, 2026 (gift card issued)");
+  expect(fields.uncategorizedText).toContain("delivered digitally on Jul 2, 2026");
+});
+it("stops asking for customer emails once the merchant wrote notes", () => {
+  const ctx = context("FRAUDULENT");
+  expect(templateNotes(ctx).join(" ")).toMatch(/contacted you after buying/);
+  expect(templateNotes({ ...ctx, merchantNotes: "Customer called on Jul 3." }).join(" ")).not.toMatch(/contacted you after buying/);
+});

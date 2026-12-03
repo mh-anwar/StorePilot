@@ -46,6 +46,7 @@ export interface DetailData {
     decision: string | null;
     redactedAt: string | null;
     snapshotAt: string | null;
+    evidenceNotes?: string;
   };
   editable: boolean;
   snapshot: OrderSnapshot | null;
@@ -101,6 +102,13 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   const [confirming, setConfirming] = useState(false);
   const [confirmRedraft, setConfirmRedraft] = useState(false);
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
+  const savedNotes = d.evidenceNotes ?? "";
+  const [notes, setNotes] = useState(savedNotes);
+  const [loadedNotes, setLoadedNotes] = useState(savedNotes);
+  if (savedNotes !== loadedNotes) {
+    setLoadedNotes(savedNotes);
+    setNotes(savedNotes);
+  }
   const busy = fetcher.state !== "idle";
   const pending = fetcher.formData?.get("intent");
 
@@ -249,6 +257,35 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                 </s-paragraph>
               )}
             </s-section>
+
+            {/* Merchant's own evidence */}
+            {editable || savedNotes ? (
+              <s-section heading="Your notes for the bank">
+                <s-stack gap="small-200">
+                  <s-text-area
+                    label="Anything Shopify doesn't show"
+                    details="For example: the customer emailed on Aug 3 to say the package arrived. These notes go into the response letter, so write them as facts."
+                    name="evidenceNotes"
+                    rows={4}
+                    maxLength={2000}
+                    value={notes}
+                    readOnly={(!editable || busy) || undefined}
+                    onInput={(e) => setNotes(e.currentTarget.value)}
+                  />
+                  {editable ? (
+                    <s-stack direction="inline">
+                      <s-button
+                        disabled={(notes.trim() === savedNotes.trim()) || undefined}
+                        loading={(busy && pending === "save_notes") || undefined}
+                        onClick={() => fetcher.submit({ intent: "save_notes", evidenceNotes: notes }, { method: "post" })}
+                      >
+                        Save notes
+                      </s-button>
+                    </s-stack>
+                  ) : null}
+                </s-stack>
+              </s-section>
+            ) : null}
 
             {/* Response editor */}
             <s-section heading="Response to the bank">
@@ -424,7 +461,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
               ) : null}
             </s-section>
 
-            {snapshot ? <OrderFacts s={snapshot} /> : null}
+            {snapshot ? <OrderFacts s={snapshot} reason={d.reason} /> : null}
 
             <s-section heading="Timeline">
               <s-stack gap="small-200">
@@ -522,7 +559,7 @@ const AVS_TEXT: Record<string, string> = {
   N: "no match", C: "no match",
 };
 
-function OrderFacts({ s }: { s: OrderSnapshot }) {
+function OrderFacts({ s, reason }: { s: OrderSnapshot; reason: string }) {
   const name = [s.customer?.firstName, s.customer?.lastName].filter(Boolean).join(" ");
   const fulfilment = s.fulfillments.find((f) => f.status !== "CANCELLED");
   const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
@@ -557,6 +594,7 @@ function OrderFacts({ s }: { s: OrderSnapshot }) {
           </s-link>
         ) : null}
         {refunded ? <Row label="Refunded" value={formatMoney(refunded, s.currencyCode)} /> : null}
+        <ExtraFacts s={s} reason={reason} />
         <s-divider />
         <s-text color="subdued">Items</s-text>
         {s.lineItems.map((li, i) => (
@@ -564,5 +602,40 @@ function OrderFacts({ s }: { s: OrderSnapshot }) {
         ))}
       </s-stack>
     </s-section>
+  );
+}
+
+const RISK_TEXT: Record<string, string> = { LOW: "Low", MEDIUM: "Medium", HIGH: "High", NONE: "No result", PENDING: "Pending" };
+
+/** The optional parts of the pack. Each row shows only when the pack has that data. */
+function ExtraFacts({ s, reason }: { s: OrderSnapshot; reason: string }) {
+  const h = s.customerHistory;
+  // Returns only matter to these reasons; elsewhere their absence is noise.
+  const returnsMatter = reason === "PRODUCT_UNACCEPTABLE" || reason === "CREDIT_NOT_PROCESSED";
+  const unavailable = (s.unavailable ?? []).filter((part) => returnsMatter || part !== "returns");
+  const comments = (s.timeline ?? []).filter((e) => e.kind === "comment");
+  const openReturn = s.returns?.find((r) => r.status === "REQUESTED" || r.status === "OPEN");
+  return (
+    <>
+      {s.customer?.createdAt ? <Row label="Customer since" value={formatDate(s.customer.createdAt)} /> : null}
+      {h ? (
+        <Row
+          label="Earlier orders"
+          value={`${h.priorGoodOrders} paid & fulfilled${h.priorDisputed ? `, ${h.priorDisputed} disputed` : ""}`}
+        />
+      ) : null}
+      {s.risk ? <Row label="Shopify risk" value={RISK_TEXT[s.risk.level ?? "NONE"] ?? s.risk.level ?? "No result"} /> : null}
+      {s.discountCodes?.length ? <Row label="Discount" value={s.discountCodes.join(", ")} /> : null}
+      {s.edited ? <Row label="Edited" value="Changed after it was placed" /> : null}
+      {s.cancelledAt ? <Row label="Cancelled" value={formatDate(s.cancelledAt)} /> : null}
+      {s.returns ? (
+        <Row label="Returns" value={s.returns.length ? `${s.returns.length}${openReturn ? ", one open" : ""}` : "None requested"} />
+      ) : null}
+      {comments.length ? <Row label="Timeline comments" value={String(comments.length)} /> : null}
+      {s.note ? <s-text color="subdued">{`Order note: ${s.note}`}</s-text> : null}
+      {unavailable.length ? (
+        <s-text color="subdued">{`Not available from Shopify: ${unavailable.join(", ")}.`}</s-text>
+      ) : null}
+    </>
   );
 }

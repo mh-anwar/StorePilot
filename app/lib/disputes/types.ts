@@ -85,6 +85,7 @@ export interface OrderSnapshot {
     quantity: number;
     unitPriceCents: number;
     requiresShipping: boolean;
+    isGiftCard?: boolean;
   }>;
   payment: {
     gateway: string | null;
@@ -102,6 +103,10 @@ export interface OrderSnapshot {
     trackingCompany: string | null;
     trackingNumber: string | null;
     trackingUrl: string | null;
+    estimatedDeliveryAt?: string | null;
+    inTransitAt?: string | null;
+    /** Carrier scan events, oldest first. Undefined when they couldn't be read. */
+    events?: FulfillmentEvent[];
   }>;
   refunds: Array<{ createdAt: string; amountCents: number; note: string | null }>;
   policies: {
@@ -109,6 +114,98 @@ export interface OrderSnapshot {
     shipping: string | null;
     terms: string | null;
   };
+
+  // Added in the Dec 2026 evidence pass. Optional because packs stored before
+  // then don't have them; every reader must treat undefined as "not read".
+  /** Order email (can differ from the customer account's email). */
+  email?: string | null;
+  /** The order note: special instructions from checkout or a note staff added. */
+  note?: string | null;
+  /** Checkout attributes (gift messages, delivery instructions…). */
+  customAttributes?: Array<{ key: string; value: string }>;
+  discountCodes?: string[];
+  /** True when the order was edited after it was placed (items added/removed). */
+  edited?: boolean;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
+  /** PAID, PARTIALLY_REFUNDED, REFUNDED… */
+  financialStatus?: string | null;
+  /** The customer's earlier orders, counted. Undefined when it couldn't be read. */
+  customerHistory?: CustomerHistory | null;
+  /** Shopify's fraud analysis. Undefined when it couldn't be read. */
+  risk?: OrderRisk | null;
+  /** How the customer reached the store before buying. */
+  journey?: CustomerJourney | null;
+  /** Returns opened on the order. Undefined when it couldn't be read (needs read_returns). */
+  returns?: OrderReturn[];
+  /** Comments and events on the order's timeline, oldest first. */
+  timeline?: TimelineEntry[];
+  /** Parts of the pack Shopify didn't return (missing scope, API change); shown to the merchant. */
+  unavailable?: string[];
+}
+
+export interface CustomerHistory {
+  /** Orders placed before the disputed one. */
+  priorOrders: number;
+  /** Prior orders that were paid, fulfilled, not cancelled and never disputed. */
+  priorGoodOrders: number;
+  /** Prior orders that had a dispute of their own. */
+  priorDisputed: number;
+  /** Prior orders that were refunded in full. */
+  priorRefunded: number;
+  firstOrderAt: string | null;
+  /** How many orders we looked at (the query is capped). */
+  sampled: number;
+}
+
+export interface OrderRisk {
+  /** ACCEPT, INVESTIGATE, CANCEL, NONE */
+  recommendation: string | null;
+  /** Highest level across providers: HIGH, MEDIUM, LOW, NONE, PENDING */
+  level: string | null;
+  facts: Array<{ description: string; sentiment: string | null }>;
+}
+
+export interface CustomerVisit {
+  occurredAt: string | null;
+  source: string | null;
+  landingPage: string | null;
+  referrerUrl: string | null;
+}
+
+export interface CustomerJourney {
+  /** 1 for the customer's first order, 2 for the second… */
+  customerOrderIndex: number | null;
+  daysToConversion: number | null;
+  firstVisit: CustomerVisit | null;
+  lastVisit: CustomerVisit | null;
+}
+
+export interface OrderReturn {
+  name: string | null;
+  /** REQUESTED, OPEN, CLOSED, DECLINED, CANCELED */
+  status: string;
+  createdAt: string | null;
+  closedAt: string | null;
+  totalQuantity: number | null;
+}
+
+export interface TimelineEntry {
+  createdAt: string;
+  /** "comment" is a staff comment on the timeline; "event" is everything else. */
+  kind: "comment" | "event";
+  message: string;
+  /** Set when the comment was typed by staff. */
+  author: string | null;
+}
+
+export interface FulfillmentEvent {
+  /** LABEL_PRINTED, IN_TRANSIT, OUT_FOR_DELIVERY, ATTEMPTED_DELIVERY, DELIVERED, FAILURE… */
+  status: string;
+  happenedAt: string;
+  message: string | null;
+  /** "Portland, OR, US" when the carrier reported a location. */
+  location: string | null;
 }
 
 /** Text evidence we can send through disputeEvidenceUpdate. */

@@ -14,6 +14,7 @@ export interface FixHint {
 }
 
 const REFRESH = "then press Refresh evidence here.";
+const NOTES = "Your notes for the bank";
 
 /** null for strong items: nothing to fix. */
 export function fixHint(item: EvidenceItem): FixHint | null {
@@ -39,7 +40,7 @@ export function fixHint(item: EvidenceItem): FixHint | null {
     case "address_match":
       return {
         kind: "response",
-        text: "Can't be changed now. If the customer asked you to ship somewhere else, or it's a gift, say so in the response and quote their message.",
+        text: `Can't be changed now. If the customer asked you to ship somewhere else, or it's a gift, say so in ${NOTES} and quote their message.`,
       };
     case "avs":
     case "cvv":
@@ -50,7 +51,7 @@ export function fixHint(item: EvidenceItem): FixHint | null {
     case "history":
       return {
         kind: "response",
-        text: "Can't be changed. If you've emailed or chatted with this customer about the order, quote it in the response: it shows they knew about the purchase.",
+        text: `Can't be changed. If you've emailed or chatted with this customer about the order, add it to ${NOTES}: it shows they knew about the purchase.`,
       };
     case "ip":
       return {
@@ -86,6 +87,28 @@ export function fixHint(item: EvidenceItem): FixHint | null {
       return {
         kind: "response",
         text: "Describe exactly what was sold in the response (model, size, color). Adding SKUs or variant names to products in Shopify helps with future disputes.",
+      };
+    case "digital_delivery":
+      return {
+        kind: "refresh",
+        text: `Mark the order fulfilled in Shopify once the download, code or access was sent, ${REFRESH} Add download or sign-in records to ${NOTES}.`,
+      };
+    case "returns":
+      return missing
+        ? { kind: "refresh", text: `Finish the open return in Shopify (refund it or decline it with a reason), ${REFRESH}` }
+        : {
+            kind: "response",
+            text: `Say what happened with the return in ${NOTES}: when it arrived, its condition, and the refund policy rule it was judged by.`,
+          };
+    case "communication":
+      return {
+        kind: "response",
+        text: `Staff comments stay private. Copy the customer's own emails or messages, with dates, into ${NOTES}.`,
+      };
+    case "risk":
+      return {
+        kind: "response",
+        text: "Shopify's fraud rating is set at checkout and can't be changed. It is never sent to the bank; lean on delivery proof and the customer's history.",
       };
     default:
       return null;

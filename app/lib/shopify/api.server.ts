@@ -7,13 +7,20 @@ import {
   DISPUTE_EVIDENCE_UPDATE,
   DISPUTE_QUERY,
   DISPUTES_QUERY,
+  FULFILLMENT_EVENTS_QUERY,
   ORDER_EVIDENCE_QUERY,
+  ORDER_HISTORY_QUERY,
+  ORDER_JOURNEY_QUERY,
+  ORDER_RETURNS_QUERY,
+  ORDER_RISK_QUERY,
+  ORDER_TIMELINE_QUERY,
   SHOP_QUERY,
 } from "./queries";
 import {
   normalizeDispute,
   type RawDispute,
   type RawOrder,
+  type RawOrderExtras,
   type RawShop,
 } from "./normalize";
 import type { RemoteDispute } from "../disputes/types";
@@ -54,6 +61,37 @@ export async function fetchDispute(admin: AdminClient, id: string): Promise<Remo
 export async function fetchOrder(admin: AdminClient, id: string): Promise<RawOrder | null> {
   const data = await admin.graphql<{ order: RawOrder | null }>(ORDER_EVIDENCE_QUERY, { id });
   return data.order;
+}
+
+const EXTRA_QUERIES: Record<keyof RawOrderExtras, string> = {
+  history: ORDER_HISTORY_QUERY,
+  risk: ORDER_RISK_QUERY,
+  journey: ORDER_JOURNEY_QUERY,
+  timeline: ORDER_TIMELINE_QUERY,
+  fulfillmentEvents: FULFILLMENT_EVENTS_QUERY,
+  returns: ORDER_RETURNS_QUERY,
+};
+
+/**
+ * Reads the optional parts of the pack in parallel. A part whose query fails
+ * (missing scope, renamed field, throttling) is left undefined and logged;
+ * it never fails the pack. A part whose order comes back null is null.
+ */
+export async function fetchOrderExtras(admin: AdminClient, id: string): Promise<RawOrderExtras> {
+  const keys = Object.keys(EXTRA_QUERIES) as Array<keyof RawOrderExtras>;
+  const results = await Promise.allSettled(
+    keys.map((key) => admin.graphql<{ order: Record<string, unknown> | null }>(EXTRA_QUERIES[key], { id })),
+  );
+  const extras: RawOrderExtras = {};
+  results.forEach((result, i) => {
+    const key = keys[i];
+    if (result.status === "rejected") {
+      console.warn(`[pack] optional evidence "${key}" unavailable:`, (result.reason as Error)?.message ?? result.reason);
+      return;
+    }
+    (extras as Record<string, unknown>)[key] = result.value?.order ?? null;
+  });
+  return extras;
 }
 
 export async function fetchShop(admin: AdminClient): Promise<RawShop> {

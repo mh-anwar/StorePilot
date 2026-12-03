@@ -2,7 +2,10 @@
 // scope list in shopify.app.toml can be audited against one file.
 //
 // read_shopify_payments_disputes            -> DISPUTES_QUERY, DISPUTE_QUERY
-// read_orders (+ read_customers)            -> ORDER_EVIDENCE_QUERY
+// read_orders (+ read_customers)            -> ORDER_EVIDENCE_QUERY, ORDER_HISTORY_QUERY,
+//                                              ORDER_RISK_QUERY, ORDER_JOURNEY_QUERY,
+//                                              ORDER_TIMELINE_QUERY, FULFILLMENT_EVENTS_QUERY
+// read_returns (not requested yet)          -> ORDER_RETURNS_QUERY (optional, see below)
 // read_legal_policies                       -> SHOP_QUERY
 // write_shopify_payments_dispute_evidences  -> DISPUTE_EVIDENCE_UPDATE
 
@@ -48,6 +51,14 @@ export const ORDER_EVIDENCE_QUERY = `#graphql
       sourceName
       tags
       clientIp
+      email
+      note
+      customAttributes { key value }
+      discountCodes
+      edited
+      cancelledAt
+      cancelReason
+      displayFinancialStatus
       totalPriceSet { shopMoney { amount currencyCode } }
       customer {
         id
@@ -67,6 +78,7 @@ export const ORDER_EVIDENCE_QUERY = `#graphql
           sku
           quantity
           requiresShipping
+          isGiftCard
           originalUnitPriceSet { shopMoney { amount } }
         }
       }
@@ -84,6 +96,7 @@ export const ORDER_EVIDENCE_QUERY = `#graphql
         }
       }
       fulfillments(first: 20) {
+        id
         status
         displayStatus
         createdAt
@@ -94,6 +107,116 @@ export const ORDER_EVIDENCE_QUERY = `#graphql
         createdAt
         note
         totalRefundedSet { shopMoney { amount } }
+      }
+    }
+  }
+`;
+
+// --- Optional evidence -------------------------------------------------------
+// Each query below adds detail to the pack but is not required to build it.
+// They run separately and in parallel (lib/shopify/api.server fetchOrderExtras)
+// so a missing scope or a field Shopify renames only drops that one part of
+// the pack; the merchant sees which part in the pack ("Not available").
+
+/** The customer's earlier orders, to count paid, fulfilled, undisputed ones. */
+export const ORDER_HISTORY_QUERY = `#graphql
+  query StorePilotOrderHistory($id: ID!) {
+    order(id: $id) {
+      id
+      customer {
+        id
+        orders(first: 100, sortKey: CREATED_AT, reverse: true) {
+          nodes {
+            id
+            createdAt
+            cancelledAt
+            displayFinancialStatus
+            displayFulfillmentStatus
+            disputes { id status }
+          }
+        }
+      }
+    }
+  }
+`;
+
+/** Shopify's fraud analysis (and any fraud app's) for the order. */
+export const ORDER_RISK_QUERY = `#graphql
+  query StorePilotOrderRisk($id: ID!) {
+    order(id: $id) {
+      id
+      risk {
+        recommendation
+        assessments {
+          riskLevel
+          facts { description sentiment }
+        }
+      }
+    }
+  }
+`;
+
+/** How the customer found the store and how long they browsed before buying. */
+export const ORDER_JOURNEY_QUERY = `#graphql
+  query StorePilotOrderJourney($id: ID!) {
+    order(id: $id) {
+      id
+      customerJourneySummary {
+        customerOrderIndex
+        daysToConversion
+        firstVisit { occurredAt source landingPage referrerUrl }
+        lastVisit { occurredAt source landingPage referrerUrl }
+      }
+    }
+  }
+`;
+
+/** The order timeline: staff comments and system events (emails sent, edits…). */
+export const ORDER_TIMELINE_QUERY = `#graphql
+  query StorePilotOrderTimeline($id: ID!) {
+    order(id: $id) {
+      id
+      events(first: 100, sortKey: CREATED_AT) {
+        nodes {
+          __typename
+          createdAt
+          message
+          attributeToUser
+          ... on CommentEvent { rawMessage }
+        }
+      }
+    }
+  }
+`;
+
+/** Carrier scans per fulfillment, for "delivered on X in Y" and estimated delivery. */
+export const FULFILLMENT_EVENTS_QUERY = `#graphql
+  query StorePilotFulfillmentEvents($id: ID!) {
+    order(id: $id) {
+      id
+      fulfillments(first: 20) {
+        id
+        estimatedDeliveryAt
+        inTransitAt
+        events(first: 50, sortKey: HAPPENED_AT) {
+          nodes { status happenedAt message city province country }
+        }
+      }
+    }
+  }
+`;
+
+/**
+ * Returns opened on the order. Needs the read_returns scope, which
+ * shopify.app.toml doesn't request yet; until it does this query fails and
+ * the pack shows returns as not available.
+ */
+export const ORDER_RETURNS_QUERY = `#graphql
+  query StorePilotOrderReturns($id: ID!) {
+    order(id: $id) {
+      id
+      returns(first: 10) {
+        nodes { id name status totalQuantity createdAt closedAt }
       }
     }
   }

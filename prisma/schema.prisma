@@ -98,6 +98,8 @@ model Dispute {
   redactedAt      DateTime?
   // Smallest "days left" threshold we've already emailed about (see lib/alerts).
   alertStage      Int?
+  // Merchant's own evidence (emails, calls with the customer), added to the response.
+  evidenceNotes   String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
