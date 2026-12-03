@@ -234,6 +234,8 @@ describe("customer communication", () => {
     const without = assess(d, makeSnapshot(), { now });
     const withNotes = assess(d, makeSnapshot(), { now, merchantNotes: "Customer emailed on Jul 6 confirming they kept the item." });
     expect(withNotes.checklist.at(-1)).toMatchObject({ key: "communication", status: "strong" });
+    // Saved notes reach the letter only when it's drafted again.
+    expect(withNotes.checklist.at(-1)?.detail).toMatch(/next time you draft it/);
     expect(withNotes.score).toBeGreaterThan(without.score);
     expect(without.checklist.map((i) => i.key)).not.toContain("communication");
     expect(assess(d, makeSnapshot(), { now, merchantNotes: "   " }).checklist.map((i) => i.key)).not.toContain("communication");

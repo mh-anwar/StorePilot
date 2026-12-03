@@ -626,28 +626,45 @@ function refundSentences(f: Facts): string[] {
   return out;
 }
 
+/**
+ * One-line summary after the opening. Each claim rests on something the
+ * merchant entered; with nothing to back a claim, it falls back to a neutral
+ * line, because the page promises the letter only states what was filled in.
+ */
 function summaryFor(kind: LetterKind, f: Facts): string {
   const refunded =
     has(f.refundAmount) || has(f.refundDate) || f.returnStatus === "returned_refunded" || f.returnStatus === "refunded_no_return";
+  const neutral = "The details below set out the order and our response.";
   switch (kind) {
     case "not_received":
-      return has(f.deliveryDate)
-        ? "The order was shipped with tracking and the carrier confirms it was delivered."
-        : "The order was shipped to the address the customer gave us.";
+      if (has(f.deliveryDate)) return "The order was shipped and the carrier confirms it was delivered.";
+      return has(f.shippedDate) || has(f.carrier) || has(f.trackingNumber) ? "The order was shipped; the details are below." : neutral;
     case "fraudulent":
-      return "The details below indicate the cardholder placed this order.";
-    case "unrecognized":
-      return "This is a genuine purchase from our store, and the details below indicate the cardholder made it.";
+    case "unrecognized": {
+      const backed = Boolean(paymentSentence(f)) || has(f.ipLocation) || f.addressMatch === "yes" || f.priorOrders > 0;
+      if (!backed) return kind === "unrecognized" ? "This is a purchase from our store; the details are below." : neutral;
+      return kind === "unrecognized"
+        ? "This is a genuine purchase from our store, and the details below indicate the cardholder made it."
+        : "The details below indicate the cardholder placed this order.";
+    }
     case "not_as_described":
-      return "The item matched its description, and the customer had a way to return it under our policy.";
+      if (has(f.productDescription) && has(f.refundPolicy)) {
+        return "The details below show what the listing described and how the customer could return it under our policy.";
+      }
+      return neutral;
     case "credit_not_processed":
-      return refunded ? "The customer has already been refunded." : "No refund was due under the policy the customer agreed to.";
+      if (refunded) return "The customer has already been refunded.";
+      return has(f.refundPolicy) ? "Our refund policy, quoted below, sets out when a refund is due." : neutral;
     case "subscription_cancelled":
-      return "The disputed charge was made under the subscription terms, before any cancellation took effect.";
+      if (f.cancelStatus === "none_before" || f.cancelStatus === "after_charge") {
+        return "The disputed charge was made under the subscription terms, before any cancellation took effect.";
+      }
+      return has(f.subscriptionTerms) ? "The disputed charge was made under the subscription terms quoted below." : neutral;
     case "duplicate":
-      return refunded ? "The duplicate charge has already been refunded." : "The charges are for separate orders, not the same purchase twice.";
+      if (refunded) return "The duplicate charge has already been refunded.";
+      return has(f.otherOrderNumber) ? "The charges are for separate orders, not the same purchase twice." : neutral;
     case "general":
-      return "The order was legitimate, delivered, and handled under our published policies.";
+      return neutral;
   }
 }
 

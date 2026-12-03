@@ -37,6 +37,17 @@ describe("out-of-order dispute webhooks", () => {
     expect(await prisma.activity.count({ where: { kind: "dispute_updated" } })).toBe(0);
   });
 
+  it("corrects a start date guessed from a webhook without initiated_at", async () => {
+    const ctx = await makeStore();
+    const { dispute } = incomingDemoDispute(NOW, 13);
+    const base = webhookPayloadFor(dispute);
+    const first = await handleDisputeWebhook(ctx, { ...base, initiated_at: undefined });
+    // Stored as "now" for want of anything better.
+    expect(first.row.initiatedAt.getTime()).toBeGreaterThan(new Date(dispute.initiatedAt).getTime());
+    const later = await handleDisputeWebhook(ctx, base);
+    expect(later.row.initiatedAt.toISOString()).toBe(new Date(dispute.initiatedAt).toISOString());
+  });
+
   it("still lets one final outcome replace another (won reversed to lost)", async () => {
     const ctx = await makeStore();
     const { dispute } = incomingDemoDispute(NOW, 12);

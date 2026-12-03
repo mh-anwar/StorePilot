@@ -139,10 +139,13 @@ describe("email run under the lease", () => {
 
 describe("idempotent sends", () => {
   it("keys each digest by shop and dispute stages, in any order", () => {
-    const a = alertIdempotencyKey("shop1", [{ id: "d1", stage: 7 }, { id: "d2", stage: 3 }]);
-    expect(alertIdempotencyKey("shop1", [{ id: "d2", stage: 3 }, { id: "d1", stage: 7 }])).toBe(a);
-    expect(alertIdempotencyKey("shop1", [{ id: "d1", stage: 3 }, { id: "d2", stage: 3 }])).not.toBe(a);
-    expect(alertIdempotencyKey("shop2", [{ id: "d1", stage: 7 }, { id: "d2", stage: 3 }])).not.toBe(a);
+    const to = "owner@example.com";
+    const a = alertIdempotencyKey("shop1", [{ id: "d1", stage: 7 }, { id: "d2", stage: 3 }], to);
+    expect(alertIdempotencyKey("shop1", [{ id: "d2", stage: 3 }, { id: "d1", stage: 7 }], to)).toBe(a);
+    expect(alertIdempotencyKey("shop1", [{ id: "d1", stage: 3 }, { id: "d2", stage: 3 }], to)).not.toBe(a);
+    expect(alertIdempotencyKey("shop2", [{ id: "d1", stage: 7 }, { id: "d2", stage: 3 }], to)).not.toBe(a);
+    // A fixed address gets a fresh key, so Resend's 409 for a reused key can't hide the resend.
+    expect(alertIdempotencyKey("shop1", [{ id: "d1", stage: 7 }, { id: "d2", stage: 3 }], "new@example.com")).not.toBe(a);
     expect(a.length).toBeLessThanOrEqual(256);
   });
 
@@ -155,6 +158,23 @@ describe("idempotent sends", () => {
     expect(outbox).toHaveLength(2);
     expect(outbox[0].idempotencyKey).toMatch(/^alert\//);
     expect(outbox[1].idempotencyKey).toBe(outbox[0].idempotencyKey); // Resend drops the second
+  });
+
+  it("stops retrying a deadline alert the provider rejected for good, and says so once", async () => {
+    const ctx = await alertStore();
+    setEmailTransport(async () => ({ sent: false, reason: "resend 422: invalid to", permanent: true }));
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ emails: 0, failures: 1 });
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ emails: 0, failures: 0 });
+    const logged = await prisma.activity.findMany({ where: { shopId: ctx.shop.id, kind: "alerted" } });
+    expect(logged).toHaveLength(1);
+    expect(logged[0].message).toMatch(/Couldn't email a deadline alert/);
+  });
+
+  it("retries a deadline alert after a temporary failure", async () => {
+    await alertStore();
+    setEmailTransport(async () => ({ sent: false, reason: "resend 503" }));
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ failures: 1 });
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ failures: 1 });
   });
 
   it("records the stages when the provider says the key was already used", async () => {
@@ -182,7 +202,7 @@ describe("monthly summary edge cases", () => {
   it("keys the summary by shop and month", async () => {
     const ctx = await decemberStore();
     await runMonthlySummaries(RUN_AT);
-    expect(outbox[0].idempotencyKey).toBe(`summary/${ctx.shop.id}/2030-12`);
+    expect(outbox[0].idempotencyKey).toMatch(new RegExp(`^summary/${ctx.shop.id}/2030-12/[0-9a-f]{16}$`));
   });
 
   it("stops retrying a summary the provider rejected for good, and says so in the activity log", async () => {

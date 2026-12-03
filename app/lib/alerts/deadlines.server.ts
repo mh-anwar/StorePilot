@@ -79,10 +79,20 @@ export function digest(shopName: string, shopDomain: string, items: AlertItem[])
   return { subject, text };
 }
 
-/** Same disputes at the same stages, same key, so a retried send is dropped by Resend. */
-export function alertIdempotencyKey(shopId: string, items: Array<{ id: string; stage: number }>): string {
+/**
+ * Same disputes at the same stages to the same address, same key, so a
+ * retried send is dropped by Resend. The address is part of it: Resend answers
+ * a reused key with a different body with 409, which we read as "already
+ * sent", so a merchant who fixes a rejected address must get a new key.
+ */
+export function alertIdempotencyKey(shopId: string, items: Array<{ id: string; stage: number }>, to: string): string {
   const parts = items.map((i) => `${i.id}:${i.stage}`).sort().join(",");
-  return `alert/${shopId}/${createHash("sha256").update(parts).digest("hex").slice(0, 32)}`;
+  return `alert/${shopId}/${createHash("sha256").update(`${to.trim().toLowerCase()}|${parts}`).digest("hex").slice(0, 32)}`;
+}
+
+/** The monthly summary's key: shop, month and address (see alertIdempotencyKey). */
+export function summaryIdempotencyKey(shopId: string, monthKey: string, to: string): string {
+  return `summary/${shopId}/${monthKey}/${createHash("sha256").update(to.trim().toLowerCase()).digest("hex").slice(0, 16)}`;
 }
 
 export interface AlertRunResult {
@@ -140,18 +150,30 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
     if (!items.length) continue;
 
     const { subject, text } = digest(shop.name ?? shop.domain, shop.domain, items);
-    const sent = await sendEmail({ to, subject, text, idempotencyKey: alertIdempotencyKey(shop.id, items) });
+    const sent = await sendEmail({ to, subject, text, idempotencyKey: alertIdempotencyKey(shop.id, items, to) });
+    const recordStages = () =>
+      // All stages or none, so a crash here can't leave half the digest unrecorded.
+      prisma.$transaction(
+        items.map((item) => prisma.dispute.update({ where: { id: item.id }, data: { alertStage: item.stage } })),
+      );
     if (!sent.sent) {
       result.failures++;
       console.warn(`[alerts] ${shop.domain}: ${sent.reason}`);
+      if (sent.permanent) {
+        // A rejected address won't start working by itself. Like the monthly
+        // summary: record the stages and say so in the activity log once,
+        // instead of retrying (and warning) every hour until the next stage.
+        await recordStages();
+        await logActivity(shop.id, "alerted", `Couldn't email a deadline alert to ${to} (${sent.reason}).`, {
+          actor: "system",
+          meta: { disputes: items.map((i) => i.id) },
+        });
+      }
       continue;
     }
     result.emails++;
     result.disputes += items.length;
-    // All stages or none, so a crash here can't leave half the digest unrecorded.
-    await prisma.$transaction(
-      items.map((item) => prisma.dispute.update({ where: { id: item.id }, data: { alertStage: item.stage } })),
-    );
+    await recordStages();
     await logActivity(shop.id, "alerted", `Emailed a deadline alert to ${to} about ${items.length} dispute${items.length === 1 ? "" : "s"}.`, {
       actor: "system",
       meta: { disputes: items.map((i) => i.id) },

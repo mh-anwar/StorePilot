@@ -440,7 +440,7 @@ function communicationCheck(s: OrderSnapshot, merchantNotes: string | null | und
       "communication",
       label,
       // Staff comments are never sent to the bank; only the merchant's notes are.
-      `Your notes for this dispute go into the response${comments.length ? `. The ${comments.length} staff comment${comments.length === 1 ? "" : "s"} on the order timeline stay private` : ""}.`,
+      `Your notes for this dispute go into the response the next time you draft it${comments.length ? `. The ${comments.length} staff comment${comments.length === 1 ? "" : "s"} on the order timeline stay private` : ""}.`,
       weight,
     );
   }
