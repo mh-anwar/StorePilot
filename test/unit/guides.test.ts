@@ -56,6 +56,7 @@ it("maps dispute reasons to their guide, and leaves rare bank-side reasons witho
   expect(guideForReason("CUSTOMER_INITIATED")?.slug).toBe("customer-initiated");
   expect(guideForReason("GENERAL")?.slug).toBe("general-dispute");
   expect(guideForReason("BANK_CANNOT_PROCESS")?.slug).toBe("bank-cannot-process");
+  expect(guideForReason("INCORRECT_ACCOUNT_DETAILS")?.slug).toBe("incorrect-account-details");
   expect(guideForReason("INSUFFICIENT_FUNDS")).toBeUndefined();
 });
 

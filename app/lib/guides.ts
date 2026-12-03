@@ -379,6 +379,37 @@ export const GUIDES: Guide[] = [
     related: ["incorrect-account-details", "insufficient-funds", "duplicate-charge"],
   },
   {
+    slug: "incorrect-account-details",
+    group: "reason",
+    reasons: ["INCORRECT_ACCOUNT_DETAILS"],
+    title: "How to answer an “incorrect account details” chargeback on Shopify",
+    description:
+      "The customer's bank says the account details used to pay were wrong. What a merchant can show, and when to accept a Shopify Payments dispute.",
+    claim:
+      "The customer's bank says the account details used for the payment were wrong, for example an account that doesn't belong to the customer. Like the other bank-side reasons it's rare for card payments and isn't about your goods. What you can show is that the payment was approved at checkout with the details the customer entered, and who the order belongs to.",
+    evidence: [
+      { item: "The payment record", why: "Card brand, last four digits, amount and date, and that the issuer approved the charge at checkout." },
+      { item: "Customer name, email and billing address", why: "The details the customer gave at checkout. If they match the account holder, the bank can see the order was theirs." },
+      { item: "AVS and CVV results", why: "A match shows the details entered belonged to the card that was charged." },
+      { item: "Proof of delivery", why: "Delivered to the billing address ties the order to the account holder." },
+      { item: "Customer history", why: "Earlier orders from this customer that were paid without trouble." },
+    ],
+    fields: [
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order, so the bank can compare it with the account holder." },
+      { fields: ["accessActivityLog"], what: "The AVS and CVV results, the card brand and last four digits, and the purchase IP address. StorePilot's template draft doesn't fill this for this reason; add it under “Show every evidence field”." },
+      { fields: ["shippingAddress"], what: "Where the order went, so the bank can compare it with the billing address." },
+      { fields: ["uncategorizedText"], what: "The letter. The order and amount, the details the customer entered, that the payment was approved at checkout, and the delivery." },
+    ],
+    accept:
+      "If the name and billing address on the order have nothing to do with the account holder, the details were probably someone else's and the order may be fraud: accept it, and look at your fraud settings. On small amounts, accepting and asking the customer to pay another way, for example with an invoice from a draft order in Shopify, is usually quicker than a dispute.",
+    mistakes: [
+      "Putting full card or account numbers in the response. The last four digits are enough.",
+      "Accusing the customer. A mistyped detail or a closed account is possible, and a polite email asking them to pay another way may sort it out faster.",
+      "Refunding while the dispute is open. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["bank-cannot-process", "debit-not-authorized", "insufficient-funds"],
+  },
+  {
     slug: "inquiry",
     group: "process",
     short: "Inquiries: before it becomes a chargeback",
