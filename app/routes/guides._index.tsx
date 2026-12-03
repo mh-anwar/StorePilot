@@ -29,6 +29,12 @@ export default function Guides() {
         </p>
       </section>
       <section className={styles.band}>
+        <p className={styles.small} style={{ marginBottom: 24 }}>
+          Need the words, not just the checklist?{" "}
+          <a className={styles.link} href="/tools/response-letter">
+            Write a response letter for free
+          </a>
+        </p>
         <div className={styles.grid3}>
           {GUIDES.map((g) => (
             <a key={g.slug} href={`/guides/${g.slug}`} className={styles.card} style={{ textDecoration: "none", color: "inherit" }}>
@@ -44,6 +50,9 @@ export default function Guides() {
         </a>
         <a className={styles.link} href="/demo">
           Demo
+        </a>
+        <a className={styles.link} href="/tools/response-letter">
+          Letter generator
         </a>
         <a className={styles.link} href="/privacy">
           Privacy

@@ -224,6 +224,9 @@ export default function Index() {
         <a className={styles.link} href="/calculator">
           Fee calculator
         </a>
+        <a className={styles.link} href="/tools/response-letter">
+          Letter generator
+        </a>
         <a className={styles.link} href="/privacy">
           Privacy
         </a>

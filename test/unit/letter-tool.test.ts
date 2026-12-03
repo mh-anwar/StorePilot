@@ -11,6 +11,7 @@ import {
   parseReason,
   type LetterInput,
 } from "../../app/lib/letter-tool";
+import { sitemapXml } from "../../app/routes/sitemap[.]xml";
 
 const FULL: LetterInput = {
   ...LETTER_DEFAULTS,
@@ -230,5 +231,9 @@ describe("response letter generator", () => {
     expect(parseReason("fraudulent")).toBe("FRAUDULENT");
     expect(parseReason("nope")).toBeUndefined();
     expect(parseReason(null)).toBeUndefined();
+  });
+
+  it("is listed in the sitemap", () => {
+    expect(sitemapXml("https://storepilot.example")).toContain("<loc>https://storepilot.example/tools/response-letter</loc>");
   });
 });
