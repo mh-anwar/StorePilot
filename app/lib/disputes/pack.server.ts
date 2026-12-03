@@ -81,6 +81,16 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
     minFightAmountCents: ctx.shop.minFightAmountCents,
   });
 
+  // Two first builds at once (a double click, or a Pro auto-draft racing the
+  // merchant) must only use one pack: whoever sets snapshotAt first counts it.
+  let counts = false;
+  if (firstBuild) {
+    const claimed = await prisma.dispute.updateMany({
+      where: { id: row.id, snapshotAt: null },
+      data: { snapshotAt: new Date() },
+    });
+    counts = claimed.count === 1;
+  }
   const updated = await prisma.dispute.update({
     where: { id: row.id },
     data: {
@@ -93,7 +103,7 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
       orderName: row.orderName || snapshot.orderName,
     },
   });
-  if (firstBuild) await recordPackUsage(ctx.shop.id);
+  if (counts) await recordPackUsage(ctx.shop.id);
   await logActivity(
     ctx.shop.id,
     "pack_built",

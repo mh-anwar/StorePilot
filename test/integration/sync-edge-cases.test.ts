@@ -2,7 +2,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleSubscriptionWebhook } from "../../app/lib/billing/billing.server";
 import { PLAN_PRO } from "../../app/lib/billing/plan-names";
-import { handleDisputeWebhook } from "../../app/lib/disputes/sync.server";
+import { buildPack } from "../../app/lib/disputes/pack.server";
+import { packsUsed } from "../../app/lib/disputes/records.server";
+import { handleDisputeWebhook, syncDisputes } from "../../app/lib/disputes/sync.server";
 import { incomingDemoDispute } from "../../app/lib/demo/fixtures";
 import { webhookPayloadFor } from "../../app/lib/demo/mock-admin";
 import { markUninstalled, onInstalled } from "../../app/lib/shop.server";
@@ -69,5 +71,17 @@ describe("app_subscriptions/update fallback", () => {
       const shop = await handleSubscriptionWebhook(ctx.shop.domain, { app_subscription: { name: PLAN_PRO, status } });
       expect(shop?.plan).toBe("free");
     }
+  });
+});
+
+describe("pack usage", () => {
+  it("two first builds of the same pack at once use one pack", async () => {
+    const ctx = await makeStore();
+    await syncDisputes(ctx);
+    const d = await prisma.dispute.findFirstOrThrow({ where: { orderName: "#1041" } });
+    await Promise.all([buildPack(ctx, d.id), buildPack(ctx, d.id)]);
+    expect(await packsUsed(ctx.shop.id)).toBe(1);
+    await buildPack(ctx, d.id); // rebuilds stay free
+    expect(await packsUsed(ctx.shop.id)).toBe(1);
   });
 });
