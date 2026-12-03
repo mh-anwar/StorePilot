@@ -1,0 +1,44 @@
+// Edge cases in dispute sync, install/uninstall and billing webhooks.
+import { beforeEach, describe, expect, it } from "vitest";
+import { handleDisputeWebhook } from "../../app/lib/disputes/sync.server";
+import { incomingDemoDispute } from "../../app/lib/demo/fixtures";
+import { webhookPayloadFor } from "../../app/lib/demo/mock-admin";
+import { prisma, resetDb } from "../helpers/db";
+import { makeStore, NOW } from "../helpers/store";
+
+beforeEach(resetDb);
+
+describe("out-of-order dispute webhooks", () => {
+  it("a late 'under review' payload doesn't reopen a won dispute or wipe its dates", async () => {
+    const ctx = await makeStore();
+    // Not added to the mock, so the GraphQL re-read returns null and the payload is used.
+    const { dispute } = incomingDemoDispute(NOW, 11);
+    const base = webhookPayloadFor(dispute);
+    const finalizedOn = new Date(NOW.getTime() - 3600_000).toISOString();
+    await handleDisputeWebhook(ctx, { ...base, status: "won", finalized_on: finalizedOn });
+
+    const stale = await handleDisputeWebhook(ctx, {
+      ...base,
+      status: "under_review",
+      finalized_on: null,
+      evidence_due_by: null,
+      initiated_at: undefined,
+    });
+    expect(stale.row.status).toBe("WON");
+    expect(stale.statusChanged).toBe(false);
+    expect(stale.row.finalizedOn?.toISOString()).toBe(finalizedOn);
+    expect(stale.row.evidenceDueBy?.toISOString()).toBe(new Date(dispute.evidenceDueBy!).toISOString());
+    expect(stale.row.initiatedAt.toISOString()).toBe(new Date(dispute.initiatedAt).toISOString());
+    expect(await prisma.activity.count({ where: { kind: "dispute_updated" } })).toBe(0);
+  });
+
+  it("still lets one final outcome replace another (won reversed to lost)", async () => {
+    const ctx = await makeStore();
+    const { dispute } = incomingDemoDispute(NOW, 12);
+    const base = webhookPayloadFor(dispute);
+    await handleDisputeWebhook(ctx, { ...base, status: "won", finalized_on: NOW.toISOString() });
+    const r = await handleDisputeWebhook(ctx, { ...base, status: "lost", finalized_on: NOW.toISOString() });
+    expect(r.row.status).toBe("LOST");
+    expect(r.statusChanged).toBe(true);
+  });
+});

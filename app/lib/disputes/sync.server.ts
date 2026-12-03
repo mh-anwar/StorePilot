@@ -18,6 +18,8 @@ export interface UpsertResult {
   previousStatus: string | null;
 }
 
+const FINAL_STATUSES: string[] = ["WON", "LOST", "ACCEPTED", "CHARGE_REFUNDED"];
+
 function toRow(remote: RemoteDispute) {
   return {
     evidenceId: remote.evidenceId,
@@ -51,13 +53,21 @@ export async function upsertDispute(ctx: StoreContext, remote: RemoteDispute): P
   // out what an earlier GraphQL read filled in. Deliveries can also arrive
   // late and out of order: an old "needs response" must not reopen a dispute
   // we already submitted.
+  // Likewise an old "under review" must not reopen a dispute that was already
+  // won, lost, accepted or refunded.
   const submitted = Boolean(existing.evidenceSentOn);
-  const regressed = submitted && data.status === "NEEDS_RESPONSE";
+  const wasFinal = FINAL_STATUSES.includes(existing.status) || Boolean(existing.finalizedOn);
+  const regressed =
+    (submitted && data.status === "NEEDS_RESPONSE") || (wasFinal && !FINAL_STATUSES.includes(data.status));
   const row = await prisma.dispute.update({
     where: { id: existing.id },
     data: {
       ...data,
       status: regressed ? existing.status : data.status,
+      // A dispute's start date never changes; the payload fallback guesses "now" when it's missing.
+      initiatedAt: existing.initiatedAt,
+      evidenceDueBy: data.evidenceDueBy ?? existing.evidenceDueBy,
+      finalizedOn: regressed ? existing.finalizedOn : (data.finalizedOn ?? existing.finalizedOn),
       evidenceSentOn: data.evidenceSentOn ?? existing.evidenceSentOn,
       evidenceId: data.evidenceId ?? existing.evidenceId,
       orderId: data.orderId ?? existing.orderId,
