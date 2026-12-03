@@ -145,8 +145,9 @@ same email twice. A crashed run's lease expires on its own. Every email also
 carries a Resend idempotency key, so if the server dies after Resend accepted an
 email but before it was recorded, the retry an hour later is dropped by Resend
 instead of reaching the merchant twice. Resend rate limits and server errors are
-retried a couple of times; a rejected address stops that month's summary from
-being retried and is noted in the store's activity log. The "Send test email"
+retried a couple of times; a rejected address stops that month's summary, or
+that deadline alert, from being retried and is noted in the store's activity
+log. The "Send test email"
 button in Settings never sends from the public demo.
 
 ## Updating

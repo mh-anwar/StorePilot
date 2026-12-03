@@ -160,6 +160,23 @@ describe("idempotent sends", () => {
     expect(outbox[1].idempotencyKey).toBe(outbox[0].idempotencyKey); // Resend drops the second
   });
 
+  it("stops retrying a deadline alert the provider rejected for good, and says so once", async () => {
+    const ctx = await alertStore();
+    setEmailTransport(async () => ({ sent: false, reason: "resend 422: invalid to", permanent: true }));
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ emails: 0, failures: 1 });
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ emails: 0, failures: 0 });
+    const logged = await prisma.activity.findMany({ where: { shopId: ctx.shop.id, kind: "alerted" } });
+    expect(logged).toHaveLength(1);
+    expect(logged[0].message).toMatch(/Couldn't email a deadline alert/);
+  });
+
+  it("retries a deadline alert after a temporary failure", async () => {
+    await alertStore();
+    setEmailTransport(async () => ({ sent: false, reason: "resend 503" }));
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ failures: 1 });
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ failures: 1 });
+  });
+
   it("records the stages when the provider says the key was already used", async () => {
     const ctx = await alertStore();
     setEmailTransport(async () => ({ sent: true, duplicate: true }));

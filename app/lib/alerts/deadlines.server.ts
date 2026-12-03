@@ -151,17 +151,29 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
 
     const { subject, text } = digest(shop.name ?? shop.domain, shop.domain, items);
     const sent = await sendEmail({ to, subject, text, idempotencyKey: alertIdempotencyKey(shop.id, items, to) });
+    const recordStages = () =>
+      // All stages or none, so a crash here can't leave half the digest unrecorded.
+      prisma.$transaction(
+        items.map((item) => prisma.dispute.update({ where: { id: item.id }, data: { alertStage: item.stage } })),
+      );
     if (!sent.sent) {
       result.failures++;
       console.warn(`[alerts] ${shop.domain}: ${sent.reason}`);
+      if (sent.permanent) {
+        // A rejected address won't start working by itself. Like the monthly
+        // summary: record the stages and say so in the activity log once,
+        // instead of retrying (and warning) every hour until the next stage.
+        await recordStages();
+        await logActivity(shop.id, "alerted", `Couldn't email a deadline alert to ${to} (${sent.reason}).`, {
+          actor: "system",
+          meta: { disputes: items.map((i) => i.id) },
+        });
+      }
       continue;
     }
     result.emails++;
     result.disputes += items.length;
-    // All stages or none, so a crash here can't leave half the digest unrecorded.
-    await prisma.$transaction(
-      items.map((item) => prisma.dispute.update({ where: { id: item.id }, data: { alertStage: item.stage } })),
-    );
+    await recordStages();
     await logActivity(shop.id, "alerted", `Emailed a deadline alert to ${to} about ${items.length} dispute${items.length === 1 ? "" : "s"}.`, {
       actor: "system",
       meta: { disputes: items.map((i) => i.id) },
