@@ -51,7 +51,8 @@ async function main() {
   try {
     const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2 });
 
-    // Fresh demo store.
+    // Fresh demo store. A new browser is a new visitor with its own store
+    // already, so the reset also exercises the button.
     await page.goto(`${BASE}/demo`);
     await settle(page);
     await page.getByRole("button", { name: "Reset demo" }).click();
@@ -149,7 +150,7 @@ async function main() {
     check(sitemap.includes("/guides/fraudulent"), "sitemap lists the guides");
     check(pageErrors.length === 0, `no page errors on public pages${pageErrors.length ? `: ${pageErrors[0]}` : ""}`);
 
-    // Leave the demo tidy for the next visitor.
+    // Reset again: checks a reset after changes reseeds this visitor's store.
     await page.goto(`${BASE}/demo`);
     await settle(page);
     await page.getByRole("button", { name: "Reset demo" }).click();
