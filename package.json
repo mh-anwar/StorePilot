@@ -29,6 +29,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:all": "pnpm test && pnpm test:integration && pnpm test:e2e",
     "walkthrough": "tsx scripts/demo-walkthrough.ts",
+    "screenshots:listing": "tsx scripts/listing-screenshots.ts",
     "setup": "prisma generate && prisma migrate deploy"
   },
   "dependencies": {

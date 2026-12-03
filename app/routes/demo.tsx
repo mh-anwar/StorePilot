@@ -19,7 +19,11 @@ const NAV = [
 
 export default function DemoLayout() {
   const { shopName } = useLoaderData<typeof loader>();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  // ?listing=1 drops the demo bar so App Store screenshots show only the app's
+  // own screens (scripts/listing-screenshots.ts). Read from the URL on the
+  // server and the client alike, so there is no hydration flash.
+  const listing = new URLSearchParams(search).get("listing") === "1";
   return (
     <>
       <script src="https://cdn.shopify.com/shopifycloud/polaris.js" />
@@ -35,25 +39,27 @@ export default function DemoLayout() {
         .sp-bar form { display: inline; }
         .sp-note { color: #b5b5b5; }
       `}</style>
-      <nav className="sp-bar" aria-label="Demo">
-        <strong>StorePilot</strong>
-        <span className="sp-note">{`Demo store · ${shopName}`}</span>
-        {NAV.map((n) => (
-          <a key={n.href} href={n.href} aria-current={pathname === n.href ? "page" : undefined}>
-            {n.label}
-          </a>
-        ))}
-        <span className="sp-grow" />
-        <Form method="post" action="/demo/simulate">
-          <button name="intent" value="new_dispute">Simulate a new dispute</button>
-        </Form>
-        <Form method="post" action="/demo/simulate">
-          <button name="intent" value="decide">Simulate bank decisions</button>
-        </Form>
-        <Form method="post" action="/demo/simulate">
-          <button name="intent" value="reset">Reset demo</button>
-        </Form>
-      </nav>
+      {listing ? null : (
+        <nav className="sp-bar" aria-label="Demo">
+          <strong>StorePilot</strong>
+          <span className="sp-note">{`Demo store · ${shopName}`}</span>
+          {NAV.map((n) => (
+            <a key={n.href} href={n.href} aria-current={pathname === n.href ? "page" : undefined}>
+              {n.label}
+            </a>
+          ))}
+          <span className="sp-grow" />
+          <Form method="post" action="/demo/simulate">
+            <button name="intent" value="new_dispute">Simulate a new dispute</button>
+          </Form>
+          <Form method="post" action="/demo/simulate">
+            <button name="intent" value="decide">Simulate bank decisions</button>
+          </Form>
+          <Form method="post" action="/demo/simulate">
+            <button name="intent" value="reset">Reset demo</button>
+          </Form>
+        </nav>
+      )}
       <Outlet />
     </>
   );
