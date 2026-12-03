@@ -8,6 +8,7 @@ import { UserFacingError } from "../errors";
 import type { CsvDispute } from "./csv";
 import { countUrgent, hoursLeft } from "./deadline";
 import { reasonLabel } from "./evidence";
+import { outcomesByMonth, outcomesByReason, type MonthBucket, type ReasonBucket } from "./stats";
 import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
 import { assessmentOf, draftView, packsUsed, snapshotOf } from "./records.server";
 import type { DisputeReason } from "./types";
@@ -151,12 +152,25 @@ export interface DashboardStats {
   currencyCode: string;
   plan: { key: string; label: string; packsUsed: number; packsLimit: number | null; packsLeft: number | null };
   lastSyncedAt: string | null;
+  /** The last 6 months, oldest first: outcomes by the month they closed. */
+  byMonth: MonthBucket[];
+  /** Every reason code seen, most disputes first. */
+  byReason: Array<ReasonBucket & { label: string }>;
 }
 
 export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats> {
   const rows = await prisma.dispute.findMany({
     where: { shopId: ctx.shop.id },
-    select: { status: true, amountCents: true, evidenceDueBy: true, decision: true, evidenceSentOn: true },
+    select: {
+      status: true,
+      amountCents: true,
+      evidenceDueBy: true,
+      decision: true,
+      evidenceSentOn: true,
+      reason: true,
+      initiatedAt: true,
+      finalizedOn: true,
+    },
   });
   const now = new Date();
   let open = 0, dueSoon = 0, atStake = 0, recovered = 0, lostCents = 0, won = 0, lost = 0;
@@ -206,6 +220,8 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
       packsLeft: unlimited ? null : packsRemaining(plan, used),
     },
     lastSyncedAt: ctx.shop.lastSyncedAt?.toISOString() ?? null,
+    byMonth: outcomesByMonth(rows, 6, now),
+    byReason: outcomesByReason(rows).map((b) => ({ ...b, label: reasonLabel(b.reason as DisputeReason) })),
   };
 }
 

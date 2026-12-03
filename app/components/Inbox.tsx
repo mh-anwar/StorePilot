@@ -7,6 +7,7 @@ import type { ActionResult } from "../lib/action-result";
 import { deadlineLabel } from "../lib/disputes/deadline";
 import { INBOX_TAB_LABEL, inboxHref, type InboxTab } from "../lib/disputes/inbox-query";
 import type { DashboardStats, InboxRow } from "../lib/disputes/views.server";
+import { monthLabel } from "../lib/disputes/stats";
 import { setupGuide, type SetupInput } from "../lib/onboarding";
 import { Flash } from "./Flash";
 import { SetupGuide } from "./SetupGuide";
@@ -280,6 +281,8 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
           )}
         </s-section>
 
+        {stats.won + stats.lost > 0 ? <Results stats={stats} /> : null}
+
         {data.activity.length ? (
           <s-section heading="Recent activity">
             <s-stack gap="small-200">
@@ -298,6 +301,69 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
         ) : null}
       </s-stack>
     </s-page>
+  );
+}
+
+/** Win rate and money recovered by month and by reason code. */
+function Results({ stats }: { stats: DashboardStats }) {
+  const cur = stats.currencyCode;
+  const rate = (r: number | null) => (r === null ? "–" : `${r}%`);
+  const decided = stats.byReason.filter((b) => b.won + b.lost > 0);
+  return (
+    <s-section heading="Results">
+      <s-stack gap="base">
+        <s-paragraph color="subdued">
+          Disputes the bank decided, counted in the month they closed. Win rate is won out of won plus lost; accepted
+          and refunded disputes aren&apos;t counted.
+        </s-paragraph>
+        <s-table>
+          <s-table-header-row>
+            <s-table-header listSlot="primary">Month</s-table-header>
+            <s-table-header format="numeric">Opened</s-table-header>
+            <s-table-header format="numeric">Won</s-table-header>
+            <s-table-header format="numeric">Lost</s-table-header>
+            <s-table-header format="numeric">Win rate</s-table-header>
+            <s-table-header format="currency" listSlot="secondary">Recovered</s-table-header>
+          </s-table-header-row>
+          <s-table-body>
+            {[...stats.byMonth].reverse().map((m) => (
+              <s-table-row key={m.month}>
+                <s-table-cell>{monthLabel(m.month)}</s-table-cell>
+                <s-table-cell>{String(m.opened)}</s-table-cell>
+                <s-table-cell>{String(m.won)}</s-table-cell>
+                <s-table-cell>{String(m.lost)}</s-table-cell>
+                <s-table-cell>{rate(m.winRate)}</s-table-cell>
+                <s-table-cell>{formatMoney(m.recoveredCents, cur)}</s-table-cell>
+              </s-table-row>
+            ))}
+          </s-table-body>
+        </s-table>
+        {decided.length ? (
+          <s-table>
+            <s-table-header-row>
+              <s-table-header listSlot="primary">Reason</s-table-header>
+              <s-table-header format="numeric">Disputes</s-table-header>
+              <s-table-header format="numeric">Won</s-table-header>
+              <s-table-header format="numeric">Lost</s-table-header>
+              <s-table-header format="numeric">Win rate</s-table-header>
+              <s-table-header format="currency" listSlot="secondary">Recovered</s-table-header>
+            </s-table-header-row>
+            <s-table-body>
+              {stats.byReason.map((b) => (
+                <s-table-row key={b.reason}>
+                  <s-table-cell>{capitalize(b.label)}</s-table-cell>
+                  <s-table-cell>{String(b.total)}</s-table-cell>
+                  <s-table-cell>{String(b.won)}</s-table-cell>
+                  <s-table-cell>{String(b.lost)}</s-table-cell>
+                  <s-table-cell>{rate(b.winRate)}</s-table-cell>
+                  <s-table-cell>{formatMoney(b.recoveredCents, cur)}</s-table-cell>
+                </s-table-row>
+              ))}
+            </s-table-body>
+          </s-table>
+        ) : null}
+      </s-stack>
+    </s-section>
   );
 }
 
