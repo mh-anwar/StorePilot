@@ -161,6 +161,30 @@ No cross-shop data leak found (every dispute read/write and the export are shop-
 - Not fixed (bigger change): demo is one shared store for all visitors (needs per-visitor demo store by cookie);
   sitemap/OG host from request if `SHOPIFY_APP_URL` unset; calculator label shows uncapped %.
 
+### Evidence collection (branches `t3/ultra-dec3-evidence-collection`, `t3/ultra-dec3-evidence-merge`, head 62cbe21)
+- dfa5b68 order query gains email, note, customAttributes, discountCodes, edited, cancelled*, financial status,
+  gift cards; six optional queries in parallel (earlier orders with disputes, risk, customerJourneySummary,
+  timeline events incl. staff comments, fulfillment scan events, returns); a failed one is listed in `snapshot.unavailable`.
+  Scoring: delivered scan place/date, attempted delivery, digital-order checklist, earlier undisputed orders +
+  account age, address-mismatch explanation, risk (fraud reasons only), returns, customer communication.
+- Merchant notes: `Dispute.evidenceNotes` (migration `20261203142731_evidence_notes`), intent `save_notes`
+  (refused when locked; rescoring is free), "Your notes for the bank" on the dispute page, letter section
+  "Our records of contact with the customer:" (2000 cap, clipped only after all facts are dropped), AI prompt;
+  erased by customers/redact; `/privacy` updated (df7856d).
+- 7117a63/ad85545 merges: new evidence appears as numbered facts from pack values only. **Shopify risk rating and
+  staff comments never reach the bank or the AI** (scoring only). History left out if any earlier order was disputed.
+- 8d7ef50 (lead) oversized-field check now runs on the raw form (was dead after clipping); `handlers-ui` 11/11.
+- Test: `pnpm exec vitest run test/unit/{template,ai-draft,evidence,normalize,deadline,fix-hints,timeline}.test.ts`
+  (97/29/63/32/15/9/4 passed singly); integration `evidence-notes.test.ts` (4/4), `handlers-ui.test.ts` (11/11).
+  Demo: #1041 delivered "in Portland, OR", staff comment = weak communication, still Fight; save a note → score up,
+  redraft → note in letter. #1047 high risk, Accept (risk not in the letter). #1044 6 earlier good orders. #1046 edited order.
+  Clear notes; >2000 chars refused; notes after submission refused.
+- **Owner / dev store:** verify field names in a real store (optional queries degrade): `customer.orders` +
+  `Order.disputes`, `risk.assessments`, `customerJourneySummary`, `Order.events` CommentEvent, `Fulfillment.events`,
+  `estimatedDeliveryAt`/`inTransitAt`, `Return.createdAt/closedAt`. Check query cost (6 extra calls per pack).
+- **Owner decision:** returns need the `read_returns` scope (merchants re-approve; 8 places to change). Until then
+  returns are never read, in the demo too.
+
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
   (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
