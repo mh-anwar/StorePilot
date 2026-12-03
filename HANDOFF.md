@@ -31,6 +31,27 @@ _(filled in as each track is merged)_
   the `s-link[href*="/disputes/"]` locator; mobile size guess. Resets the demo store, so not against a live demo.
 - Done-check: the 5 PNGs exist at exactly 1600x900; look at each one.
 
+### Evidence/drafting bug fixes (branch `t3/ultra-dec3-bugs-evidence`, merged ddb8c5d)
+Unit test files: `days-left`, `evidence`, `template`, `ai-draft`, `normalize`, `evidence-input` (all passed singly).
+- dd1ed49 days left rounds down (`views.server.ts`): 2h away = "Due today", 1h past = past due banner.
+  Alerts may now fire up to a day earlier. Check /demo inbox labels and the past-due banner.
+- 9a73b18 evidence: delivered-with-no-date no longer uses ship date; 1 of 2 shipments delivered = weak;
+  tracking on a cancelled fulfillment doesn't count.
+- 1b0842f full refund = FIGHT for every reason, not overridable by the minimum amount; minimum only
+  applies in the shop's currency (`shopCurrencyCode` option in pack.server.ts). Risk: changes recommendations
+  on existing disputes after a rebuild.
+- 27631e5 AVS U/R/S/G say "not verified"; malformed dates print "unknown date".
+- 73b0ac3 template: no blank address/line items, inquiries not called chargebacks, partial refunds named,
+  every bullet labelled, rare reasons get activity log + refund policy. Sparse-data test over every reason.
+- 816e4fe `clip` doesn't split emoji or drop a long trailing word.
+- 0017992 server-side 2000/4500 field limits, CRLF counted as one (`evidence-input.ts`).
+- 2064f1d AI: evidence pack in `<evidence_pack>` with `<` escaped, address only from Shopify, empty letter
+  falls back to template, formatted amounts in prompt. **Unverified with a real Claude call.**
+- 6d8f979 store policies stripped of HTML (`normalize.ts`); old packs keep HTML until rebuilt.
+- Known, not fixed: 3-decimal currencies (KWD) lose a digit in `toCents`; dashboard sums mixed currencies;
+  letter dates in UTC.
+- Owner/dev store: confirm Shopify accepts clipped text and empty fields in `disputeEvidenceUpdate`.
+
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
   (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
