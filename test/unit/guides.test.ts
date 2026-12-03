@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { DISPUTE_REASONS } from "../../app/lib/disputes/types";
-import { guideBySlug, guideForReason, guideJsonLd, GUIDES } from "../../app/lib/guides";
+import {
+  cardTitle,
+  FIELD_NAMES,
+  GUIDE_GROUPS,
+  guideBySlug,
+  guideForReason,
+  guideJsonLd,
+  GUIDES,
+  relatedGuides,
+} from "../../app/lib/guides";
 import { sitemapXml } from "../../app/routes/sitemap[.]xml";
 
 describe("chargeback guides", () => {
@@ -15,13 +24,18 @@ describe("chargeback guides", () => {
     }
   });
 
+  it("cover every Shopify dispute reason", () => {
+    for (const r of DISPUTE_REASONS) expect(guideForReason(r)?.group, r).toBe("reason");
+  });
+
   it("cover each reason at most once", () => {
     const reasons = GUIDES.flatMap((g) => g.reasons);
     expect(new Set(reasons).size).toBe(reasons.length);
   });
 
   it("are found by slug", () => {
-    expect(guideBySlug("fraudulent")?.reasons).toContain("UNRECOGNIZED");
+    expect(guideBySlug("fraudulent")?.reasons).toContain("FRAUDULENT");
+    expect(guideBySlug("unrecognized-charge")?.reasons).toEqual(["UNRECOGNIZED"]);
     expect(guideBySlug("nope")).toBeUndefined();
   });
 
@@ -39,8 +53,63 @@ it("guide structured data is an Article that can't break out of its script tag",
   expect(JSON.parse(raw)).toMatchObject({ "@type": "Article", headline: "A </script> title" });
 });
 
-it("maps dispute reasons to their guide, and leaves rare bank-side reasons without one", () => {
-  expect(guideForReason("UNRECOGNIZED")?.slug).toBe("fraudulent");
-  expect(guideForReason("CUSTOMER_INITIATED")?.slug).toBe("general-dispute");
-  expect(guideForReason("INSUFFICIENT_FUNDS")).toBeUndefined();
+it("maps dispute reasons to their dedicated guide", () => {
+  expect(guideForReason("UNRECOGNIZED")?.slug).toBe("unrecognized-charge");
+  expect(guideForReason("DEBIT_NOT_AUTHORIZED")?.slug).toBe("debit-not-authorized");
+  expect(guideForReason("FRAUDULENT")?.slug).toBe("fraudulent");
+  expect(guideForReason("CUSTOMER_INITIATED")?.slug).toBe("customer-initiated");
+  expect(guideForReason("GENERAL")?.slug).toBe("general-dispute");
+  expect(guideForReason("BANK_CANNOT_PROCESS")?.slug).toBe("bank-cannot-process");
+  expect(guideForReason("INCORRECT_ACCOUNT_DETAILS")?.slug).toBe("incorrect-account-details");
+  expect(guideForReason("INSUFFICIENT_FUNDS")?.slug).toBe("insufficient-funds");
+  expect(guideForReason("NOT_A_REASON")).toBeUndefined();
+});
+
+describe("guide structure", () => {
+  it("puts every guide in a group the index page shows", () => {
+    const groups = GUIDE_GROUPS.map((g) => g.id);
+    for (const g of GUIDES) expect(groups, g.slug).toContain(g.group);
+    for (const id of groups) expect(GUIDES.some((g) => g.group === id), id).toBe(true);
+  });
+
+  it("says where the evidence goes for every reason guide, using real Shopify evidence fields", () => {
+    for (const g of GUIDES.filter((x) => x.reasons.length)) {
+      expect(g.fields?.length, g.slug).toBeGreaterThan(0);
+      expect(g.fields!.some((f) => f.fields.includes("uncategorizedText")), g.slug).toBe(true);
+    }
+    for (const g of GUIDES) {
+      for (const f of g.fields ?? []) {
+        expect(f.fields.length, g.slug).toBeGreaterThan(0);
+        for (const k of f.fields) expect(FIELD_NAMES[k], `${g.slug}: ${k}`).toBeTruthy();
+      }
+    }
+  });
+
+  it("link only to guides that exist", () => {
+    for (const g of GUIDES) {
+      for (const slug of g.related ?? []) {
+        expect(guideBySlug(slug), `${g.slug} -> ${slug}`).toBeDefined();
+        expect(slug, g.slug).not.toBe(g.slug);
+      }
+      expect(relatedGuides(g).length, g.slug).toBe(g.related?.length ?? 0);
+    }
+  });
+
+  it("include process guides for deadlines and prevention, linked from the inquiry guide", () => {
+    for (const slug of ["inquiry", "deadlines", "prevent-chargebacks"]) {
+      expect(guideBySlug(slug)?.group, slug).toBe("process");
+      expect(guideBySlug(slug)?.reasons, slug).toEqual([]);
+    }
+    expect(guideBySlug("inquiry")?.related).toEqual(expect.arrayContaining(["deadlines", "prevent-chargebacks"]));
+  });
+
+  it("shortens titles for cards", () => {
+    expect(cardTitle(guideBySlug("product-not-received")!)).toBe("“product not received”");
+    expect(cardTitle(guideBySlug("inquiry")!)).toBe(guideBySlug("inquiry")!.short);
+  });
+
+  it("drops related slugs that don't exist or point at the guide itself", () => {
+    const g = { ...GUIDES[0], related: ["nope", GUIDES[0].slug, "inquiry"] };
+    expect(relatedGuides(g).map((x) => x.slug)).toEqual(["inquiry"]);
+  });
 });

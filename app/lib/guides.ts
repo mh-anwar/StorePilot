@@ -4,22 +4,53 @@
 // (app/lib/disputes/evidence.ts), so the advice and the product agree.
 // Client-safe: plain data.
 
-import type { DisputeReason } from "./disputes/types";
+import { FIELD_LABELS } from "./disputes/evidence-input";
+import type { DisputeReason, EvidenceFields } from "./disputes/types";
+
+export type EvidenceField = keyof EvidenceFields;
+
+/** What each evidence field is called on the page, with Shopify's API name next to it. */
+export const FIELD_NAMES: Record<EvidenceField, string> = {
+  ...FIELD_LABELS,
+  shippingAddress: "Shipping address",
+};
 
 export interface Guide {
   slug: string;
+  /** "reason": one chargeback reason code (or a few). "process": inquiries, deadlines, prevention. */
+  group: "reason" | "process";
   reasons: DisputeReason[];
   title: string; // <title> and <h1>
+  short?: string; // card title on /guides when the title doesn't start with "How to answer"
   description: string; // meta description, at most ~160 characters
-  claim: string; // what the customer's bank is saying
+  claim: string; // what the customer's bank is saying (or, for process guides, the intro)
   evidence: Array<{ item: string; why: string }>; // in order of weight
+  /** Which fields of Shopify's dispute evidence carry it, and what to put in each. */
+  fields?: Array<{ fields: EvidenceField[]; what: string }>;
   accept: string; // when it isn't worth fighting
   mistakes: string[];
+  related?: string[]; // slugs worth reading next
+  /** Section headings for guides that aren't about one reason code. */
+  headings?: { evidence?: string; accept?: string; mistakes?: string };
 }
+
+export const GUIDE_GROUPS: Array<{ id: Guide["group"]; title: string; intro: string }> = [
+  {
+    id: "reason",
+    title: "Chargebacks by reason",
+    intro: "Your dispute email and the dispute page in Shopify name a reason. Each one needs different evidence.",
+  },
+  {
+    id: "process",
+    title: "Inquiries, deadlines and prevention",
+    intro: "What to do before a chargeback, how long you have, what happens after you submit, and how to get fewer of them.",
+  },
+];
 
 export const GUIDES: Guide[] = [
   {
     slug: "product-not-received",
+    group: "reason",
     reasons: ["PRODUCT_NOT_RECEIVED"],
     title: "How to answer a “product not received” chargeback on Shopify",
     description:
@@ -33,6 +64,11 @@ export const GUIDES: Guide[] = [
       { item: "The customer's order history", why: "Earlier orders that arrived without complaint make a sudden “never arrived” less believable." },
       { item: "Your shipping policy", why: "Especially the part about who is responsible once the carrier marks a parcel delivered." },
     ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. Ship date, carrier, tracking number and delivery date first, then the line in your shipping policy about parcels marked delivered." },
+      { fields: ["shippingAddress"], what: "The address the order went to, so the bank can compare it with the delivery scan and the billing address." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order, as it appears on the order." },
+    ],
     accept:
       "If the parcel was shipped without tracking, or tracking stops before delivery, you have little to show. For small orders, accepting and reshipping or refunding is usually cheaper than a long dispute.",
     mistakes: [
@@ -40,15 +76,17 @@ export const GUIDES: Guide[] = [
       "Writing a long story instead of pointing at the delivery scan.",
       "Missing the deadline: Shopify closes the dispute as lost if nothing is submitted.",
     ],
+    related: ["product-unacceptable", "deadlines", "prevent-chargebacks"],
   },
   {
     slug: "fraudulent",
-    reasons: ["FRAUDULENT", "UNRECOGNIZED", "DEBIT_NOT_AUTHORIZED"],
-    title: "How to answer a “fraudulent” or “unrecognized” chargeback on Shopify",
+    group: "reason",
+    reasons: ["FRAUDULENT"],
+    title: "How to answer a “fraudulent” chargeback on Shopify",
     description:
       "The cardholder says they didn't make the purchase. Which payment checks and order details win a Shopify Payments fraud dispute.",
     claim:
-      "The cardholder says they didn't authorize the payment, or don't recognize it. The bank wants signs that the real cardholder placed the order.",
+      "The cardholder says they didn't authorize the payment. The bank wants signs that the real cardholder placed the order.",
     evidence: [
       { item: "Address verification (AVS) result", why: "A full match means whoever paid knew the cardholder's billing street and postal code." },
       { item: "Security code (CVV) result", why: "A match shows the person had the physical card or its full details." },
@@ -57,16 +95,89 @@ export const GUIDES: Guide[] = [
       { item: "IP address and device", why: "An IP in the cardholder's region supports that they placed the order." },
       { item: "Shipping address matches billing", why: "Fraudsters usually ship elsewhere. A match is a good sign for you." },
     ],
+    fields: [
+      { fields: ["accessActivityLog"], what: "The purchase IP address, the AVS and CVV results, the card brand and last four digits, and how many orders the customer account has placed. StorePilot writes this from the order's payment details." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order. A name and email that match the cardholder help." },
+      { fields: ["shippingAddress"], what: "Where the order went, so the bank can compare it with the billing address." },
+      { fields: ["uncategorizedText"], what: "The letter. The checks that passed, then earlier undisputed orders, then delivery." },
+    ],
     accept:
       "If AVS and CVV failed or were unavailable, the order shipped to a different address, and the customer is new, the order was probably fraud. Accept it, and look at your fraud settings so the next one is caught earlier.",
     mistakes: [
       "Arguing that Shopify's fraud analysis said “low risk”. Banks want the underlying checks, not a score.",
       "Leaving out the customer's past orders when they exist.",
-      "For “unrecognized” claims: not mentioning the store name the customer would see on their statement.",
+      "Refunding after the chargeback opened. The money has already been taken back, so a refund pays it twice.",
     ],
+    related: ["unrecognized-charge", "debit-not-authorized", "prevent-chargebacks"],
+  },
+  {
+    slug: "unrecognized-charge",
+    group: "reason",
+    reasons: ["UNRECOGNIZED"],
+    title: "How to answer an “unrecognized charge” chargeback on Shopify",
+    description:
+      "The cardholder doesn't recognize the charge on their statement. How to show what they bought and that their card was used, and when it's really fraud.",
+    claim:
+      "The cardholder told their bank they don't recognize the charge. Often they do know the purchase but not the name on their statement, or someone in their household placed the order. The bank wants to see what was bought, by whom, and that the cardholder's own details were used.",
+    evidence: [
+      { item: "What was bought, and the name on their statement", why: "Order number, date, items and amount, plus the name the charge appears under. If that name differs from your store's, explain the link. Once the cardholder connects the name to the order, there is little left to dispute." },
+      { item: "Address verification (AVS) result", why: "A full match means whoever paid knew the cardholder's billing street and postal code." },
+      { item: "Security code (CVV) result", why: "A match shows the person had the card or its full details." },
+      { item: "Proof of delivery", why: "Delivered to the cardholder's billing address is strong evidence the purchase was theirs." },
+      { item: "Customer history", why: "Earlier orders on the same customer account that weren't disputed point to a forgotten purchase, not a stranger." },
+      { item: "Customer name and email", why: "An email address that belongs to the cardholder links the order to them." },
+      { item: "IP address", why: "An IP in the cardholder's region supports that they placed the order." },
+    ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. Start with the order in plain terms and the name on the statement, then the payment checks that passed, earlier orders and the delivery." },
+      { fields: ["accessActivityLog"], what: "The purchase IP address, the AVS and CVV results, the card brand and last four digits, and the customer account's order count. StorePilot writes this from the order's payment details." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order, so the bank can match it to the cardholder." },
+      { fields: ["shippingAddress"], what: "Where the order went, so the bank can compare it with the billing address." },
+    ],
+    accept:
+      "If AVS and CVV failed or weren't checked, the order went to an address that has nothing to do with the cardholder, and the customer is new, it was probably fraud rather than a forgotten purchase. Accept it, and look at your fraud settings.",
+    mistakes: [
+      "Arguing only that the payment was authorized. Say plainly what was bought and under what name it appears on the statement first.",
+      "Relying on the customer to withdraw the dispute after you contact them. Even if they say they will, submit your evidence before the deadline.",
+      "Refunding after the chargeback opened. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["fraudulent", "inquiry", "prevent-chargebacks"],
+  },
+  {
+    slug: "debit-not-authorized",
+    group: "reason",
+    reasons: ["DEBIT_NOT_AUTHORIZED"],
+    title: "How to answer a “debit not authorized” chargeback on Shopify",
+    description:
+      "The bank says the account holder didn't authorize the payment. What shows the real customer paid, and when to accept a Shopify Payments debit dispute.",
+    claim:
+      "The customer's bank says money was taken from the account without the account holder's permission. It's rarer than a “fraudulent” claim, but the question is the same: did the account holder place this order? The bank wants to see that they did.",
+    evidence: [
+      { item: "Address verification (AVS) result", why: "A full match means whoever paid knew the account holder's billing street and postal code." },
+      { item: "Security code (CVV) result", why: "A match shows the person had the card or its full details." },
+      { item: "Proof of delivery", why: "Delivered to the account holder's billing address ties the order to them." },
+      { item: "Customer history", why: "Earlier orders from the same customer that were paid and never disputed make an unauthorized payment unlikely." },
+      { item: "Customer name and email", why: "A name that matches the account holder, and an email address they've used with you before, link the order to them." },
+      { item: "IP address", why: "An IP in the account holder's region supports that they placed the order." },
+    ],
+    fields: [
+      { fields: ["accessActivityLog"], what: "The purchase IP address, the AVS and CVV results, the card brand and last four digits, and the customer account's order count. StorePilot writes this from the order's payment details." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order, so the bank can compare it with the account holder." },
+      { fields: ["shippingAddress"], what: "Where the order went, so the bank can compare it with the billing address." },
+      { fields: ["uncategorizedText"], what: "The letter. State that the account holder placed the order, then the checks that passed, earlier orders and the delivery." },
+    ],
+    accept:
+      "If the payment checks didn't pass, the name and address on the order have nothing to do with the account holder, and the customer is new, there is nothing that ties them to the order. Accept it, and look at your fraud settings: the same signs usually mean fraud.",
+    mistakes: [
+      "Treating it as a bank error. This reason says the account holder didn't give permission, so answer it the way you would a fraud claim.",
+      "Sending Shopify's fraud analysis result instead of the checks underneath it.",
+      "Refunding after the chargeback opened. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["fraudulent", "unrecognized-charge", "incorrect-account-details"],
   },
   {
     slug: "product-unacceptable",
+    group: "reason",
     reasons: ["PRODUCT_UNACCEPTABLE"],
     title: "How to answer a “not as described” chargeback on Shopify",
     description:
@@ -80,15 +191,23 @@ export const GUIDES: Guide[] = [
       { item: "Customer history and messages", why: "Any conversation where you offered a return, exchange or partial refund helps a lot." },
       { item: "Tracking", why: "Supports the delivery date for your return-window argument." },
     ],
+    fields: [
+      { fields: ["refundPolicyDisclosure"], what: "Your refund policy as it was shown at checkout. Quote the part about returns and defects." },
+      { fields: ["refundRefusalExplanation"], what: "Why no refund was given: the customer never asked for a return, or asked after the window closed, or didn't send the item back." },
+      { fields: ["uncategorizedText"], what: "The letter. What the listing said, what was delivered and when, and any return or exchange you offered." },
+      { fields: ["shippingAddress"], what: "Where the order was delivered." },
+    ],
     accept:
       "If the customer contacted you first and you didn't respond, or the product really was not as described, accept and refund. Banks side with customers who tried to resolve it with you.",
     mistakes: [
       "Not explaining why a refund was refused (for example, the return window had passed).",
       "Quoting a refund policy that wasn't visible at checkout.",
     ],
+    related: ["credit-not-processed", "product-not-received"],
   },
   {
     slug: "credit-not-processed",
+    group: "reason",
     reasons: ["CREDIT_NOT_PROCESSED"],
     title: "How to answer a “credit not processed” chargeback on Shopify",
     description:
@@ -100,15 +219,22 @@ export const GUIDES: Guide[] = [
       { item: "Your refund policy", why: "If no refund was due, the policy explains why (return window, condition, final sale)." },
       { item: "Proof of delivery", why: "Supports when the return window started." },
     ],
+    fields: [
+      { fields: ["refundRefusalExplanation"], what: "Either the refund you already issued, with amount and date, or the reason none was due." },
+      { fields: ["refundPolicyDisclosure"], what: "Your refund policy as shown at checkout, trimmed to the clause that applies." },
+      { fields: ["uncategorizedText"], what: "The letter. The refund record first if there is one; otherwise the policy clause and the dates that put the order outside it." },
+    ],
     accept:
       "If the customer returned the item and you haven't refunded yet, accept the dispute rather than refunding as well: refunding and losing the dispute means paying twice.",
     mistakes: [
       "Issuing a refund after the dispute opened and not saying so in the response.",
       "Not stating which part of the policy made the order non-refundable.",
     ],
+    related: ["product-unacceptable", "duplicate-charge", "deadlines"],
   },
   {
     slug: "subscription-cancelled",
+    group: "reason",
     reasons: ["SUBSCRIPTION_CANCELLED"],
     title: "How to answer a “subscription cancelled” chargeback on Shopify",
     description:
@@ -121,15 +247,23 @@ export const GUIDES: Guide[] = [
       { item: "Customer history", why: "Shows the earlier charges the customer did not dispute." },
       { item: "Proof of delivery for this period", why: "Shows the customer received what this charge paid for." },
     ],
+    fields: [
+      { fields: ["cancellationPolicyDisclosure"], what: "Your cancellation terms as the customer agreed to them. StorePilot uses the terms of service from your Shopify policies." },
+      { fields: ["cancellationRebuttal"], what: "Why the charge stands: no cancellation request before the renewal date, or the request came after this billing date." },
+      { fields: ["refundPolicyDisclosure"], what: "Whether charges that already went through can be refunded." },
+      { fields: ["uncategorizedText"], what: "The letter. The renewal date, the cancellation terms, and the delivery for this period." },
+    ],
     accept:
       "If the customer cancelled before the renewal date and you have no record showing otherwise, accept it and check your cancellation flow.",
     mistakes: [
       "Not explaining when the cancellation would have taken effect.",
       "Leaving out that the shipment for the disputed period was delivered.",
     ],
+    related: ["credit-not-processed", "unrecognized-charge"],
   },
   {
     slug: "duplicate-charge",
+    group: "reason",
     reasons: ["DUPLICATE"],
     title: "How to answer a “duplicate charge” chargeback on Shopify",
     description:
@@ -141,15 +275,22 @@ export const GUIDES: Guide[] = [
       { item: "Any refund of the duplicate", why: "If one charge was already refunded, the dispute should be closed in your favour." },
       { item: "Customer history", why: "Shows a pattern of separate purchases." },
     ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. Each charge, the order it belongs to, its date, amount and items, and the delivery for each." },
+      { fields: ["refundRefusalExplanation"], what: "If you already refunded one of the charges, the amount and date. StorePilot doesn't fill this one for duplicate disputes; add it under “Show every evidence field”." },
+      { fields: ["shippingAddress"], what: "Where the disputed order was delivered." },
+    ],
     accept: "If it really was charged twice and you haven't refunded, accept the dispute rather than refunding as well.",
     mistakes: ["Not explaining which order each charge belongs to."],
+    related: ["credit-not-processed", "bank-cannot-process"],
   },
   {
     slug: "general-dispute",
-    reasons: ["GENERAL", "CUSTOMER_INITIATED"],
+    group: "reason",
+    reasons: ["GENERAL"],
     title: "How to answer a “general” chargeback on Shopify",
     description:
-      "The dispute reason is “general” or “customer initiated”, so the claim is vague. What to send so the bank sees a complete, legitimate order.",
+      "The dispute reason is “general”, so the claim is vague. What to send so the bank sees a complete, legitimate order.",
     claim:
       "The bank didn't say exactly what the cardholder is unhappy about. Without a specific claim to rebut, the job is to show the whole order was legitimate, delivered and handled fairly.",
     evidence: [
@@ -159,15 +300,150 @@ export const GUIDES: Guide[] = [
       { item: "Your refund policy", why: "Shows the customer had a way to resolve a problem with you directly." },
       { item: "The product description", why: "Lets the bank see what was sold, in case the real complaint is about the product." },
     ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. A short account of the whole order: what was bought, that the payment checks passed, that it was delivered, and how the customer could have asked for a refund." },
+      { fields: ["accessActivityLog"], what: "The purchase IP address and the AVS and CVV results, which show the cardholder placed the order." },
+      { fields: ["refundPolicyDisclosure"], what: "Your refund policy as shown at checkout." },
+      { fields: ["shippingAddress"], what: "Where the order was delivered." },
+    ],
     accept:
       "If you can't find any message from the customer and the order has no tracking, a vague dispute is hard to win. On small amounts, accepting is often the better use of your time.",
     mistakes: [
       "Guessing at the customer's complaint and arguing only that point.",
       "Not checking your inbox: the customer may have written to you first, and that message often explains the dispute.",
     ],
+    related: ["customer-initiated", "fraudulent", "product-unacceptable"],
+  },
+  {
+    slug: "customer-initiated",
+    group: "reason",
+    reasons: ["CUSTOMER_INITIATED"],
+    title: "How to answer a “customer initiated” chargeback on Shopify",
+    description:
+      "The customer disputed the charge without a specific reason. How to find out what went wrong, and what evidence covers a vague Shopify Payments dispute.",
+    claim:
+      "The cardholder disputed the charge with their bank, and the bank didn't file it under a specific reason. Shopify's advice for this reason is to contact the customer and ask why. Until you know, the job is to show the whole order was legitimate, delivered and handled fairly.",
+    evidence: [
+      { item: "What the customer told you", why: "Check your support inbox for messages from them. If they complained about delivery, quality or a refund, answer that complaint directly, using the guide for that reason. StorePilot can't see your email, so add this yourself." },
+      { item: "Proof of delivery", why: "The most general proof that the customer got what they paid for." },
+      { item: "AVS and CVV results", why: "Shows the real cardholder placed the order." },
+      { item: "Customer history", why: "Earlier undisputed orders support a legitimate customer relationship." },
+      { item: "Your refund policy", why: "Shows the customer had a way to sort out a problem with you before going to their bank." },
+      { item: "What was sold", why: "Items, variants and SKUs, in case the real complaint is about the product." },
+    ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. If you know the complaint, answer it first. Otherwise a short account of the whole order: what was bought, that the payment checks passed, the delivery, and how the customer could have asked for a refund." },
+      { fields: ["accessActivityLog"], what: "The purchase IP address and the AVS and CVV results. StorePilot's template draft only fills this for fraud-type reasons; if it's empty, add it under “Show every evidence field”." },
+      { fields: ["refundPolicyDisclosure"], what: "Your refund policy as shown at checkout. Same as above: add it under “Show every evidence field” if the draft left it empty." },
+      { fields: ["shippingAddress"], what: "Where the order was delivered." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order." },
+    ],
+    accept:
+      "If the customer wrote to you before disputing and the complaint is fair, for example an order that never shipped or a refund you agreed to and didn't send, accept it. The same goes for an order with no tracking where you can't find out what went wrong: on small amounts, accepting is often the better use of your time.",
+    mistakes: [
+      "Not contacting the customer. A short, polite email asking what went wrong often explains the dispute, and they may ask their bank to withdraw it. Submit your evidence anyway.",
+      "Guessing at the complaint and arguing only that point. Without a message from the customer, cover the whole order.",
+      "Refunding after the chargeback opened. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["general-dispute", "product-not-received", "product-unacceptable"],
+  },
+  {
+    slug: "bank-cannot-process",
+    group: "reason",
+    reasons: ["BANK_CANNOT_PROCESS"],
+    title: "How to answer a “bank cannot process” chargeback on Shopify",
+    description:
+      "The customer's bank says it couldn't process the charge. What you can actually show, and when accepting a Shopify Payments dispute is the better call.",
+    claim:
+      "The customer's bank says it couldn't process the charge. This reason is rare for card payments and points to a problem on the bank's side, not with your goods. You can't fix the bank's problem, but you can show the payment went through normally at checkout and that the customer got what they paid for.",
+    evidence: [
+      { item: "The payment record", why: "Card brand, last four digits, amount and date. An order Shopify shows as paid means the card issuer approved the charge when the customer checked out." },
+      { item: "Refunds and other charges for the order", why: "Check whether the order was already refunded, or charged twice. A refund with its date and amount usually settles the dispute; a second charge is a different problem to fix." },
+      { item: "AVS and CVV results", why: "Show the cardholder's details were checked and accepted when they paid." },
+      { item: "Proof of delivery", why: "Shows the customer received what the charge paid for." },
+      { item: "Customer history", why: "Earlier orders that were paid without trouble suggest this one should have been too." },
+    ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. The order and amount, that the payment was approved at checkout, any refund, and the delivery. Keep it to the payment; the bank hasn't complained about the product." },
+      { fields: ["accessActivityLog"], what: "The AVS and CVV results and the card's last four digits. StorePilot's template draft doesn't fill this for this reason; add it under “Show every evidence field”." },
+      { fields: ["refundRefusalExplanation"], what: "Only if you already refunded the order: the amount and date." },
+      { fields: ["shippingAddress"], what: "Where the order was delivered." },
+    ],
+    accept:
+      "If the amount is small and the bank gives no detail, accepting often costs less than your time. The customer still has the order, so after accepting, contact them and ask them to pay another way, for example with an invoice from a draft order in Shopify.",
+    mistakes: [
+      "Missing an earlier refund or a second charge on the same order. Look at the order before you write anything.",
+      "Charging the customer again without asking them first.",
+      "Refunding while the dispute is open. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["incorrect-account-details", "insufficient-funds", "duplicate-charge"],
+  },
+  {
+    slug: "incorrect-account-details",
+    group: "reason",
+    reasons: ["INCORRECT_ACCOUNT_DETAILS"],
+    title: "How to answer an “incorrect account details” chargeback on Shopify",
+    description:
+      "The customer's bank says the account details used to pay were wrong. What a merchant can show, and when to accept a Shopify Payments dispute.",
+    claim:
+      "The customer's bank says the account details used for the payment were wrong, for example an account that doesn't belong to the customer. Like the other bank-side reasons it's rare for card payments and isn't about your goods. What you can show is that the payment was approved at checkout with the details the customer entered, and who the order belongs to.",
+    evidence: [
+      { item: "The payment record", why: "Card brand, last four digits, amount and date, and that the issuer approved the charge at checkout." },
+      { item: "Customer name, email and billing address", why: "The details the customer gave at checkout. If they match the account holder, the bank can see the order was theirs." },
+      { item: "AVS and CVV results", why: "A match shows the details entered belonged to the card that was charged." },
+      { item: "Proof of delivery", why: "Delivered to the billing address ties the order to the account holder." },
+      { item: "Customer history", why: "Earlier orders from this customer that were paid without trouble." },
+    ],
+    fields: [
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order, so the bank can compare it with the account holder." },
+      { fields: ["accessActivityLog"], what: "The AVS and CVV results, the card brand and last four digits, and the purchase IP address. StorePilot's template draft doesn't fill this for this reason; add it under “Show every evidence field”." },
+      { fields: ["shippingAddress"], what: "Where the order went, so the bank can compare it with the billing address." },
+      { fields: ["uncategorizedText"], what: "The letter. The order and amount, the details the customer entered, that the payment was approved at checkout, and the delivery." },
+    ],
+    accept:
+      "If the name and billing address on the order have nothing to do with the account holder, the details were probably someone else's and the order may be fraud: accept it, and look at your fraud settings. On small amounts, accepting and asking the customer to pay another way, for example with an invoice from a draft order in Shopify, is usually quicker than a dispute.",
+    mistakes: [
+      "Putting full card or account numbers in the response. The last four digits are enough.",
+      "Accusing the customer. A mistyped detail or a closed account is possible, and a polite email asking them to pay another way may sort it out faster.",
+      "Refunding while the dispute is open. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["bank-cannot-process", "debit-not-authorized", "insufficient-funds"],
+  },
+  {
+    slug: "insufficient-funds",
+    group: "reason",
+    reasons: ["INSUFFICIENT_FUNDS"],
+    title: "How to answer an “insufficient funds” chargeback on Shopify",
+    description:
+      "The customer's bank says the account didn't have enough money. What you can show, and why accepting is often the better call on small amounts.",
+    claim:
+      "The customer's bank says the account didn't have enough money to cover the payment. For a card payment the issuer approved at checkout this is unusual, and it says nothing about your goods. The useful things to show are that the payment was approved when the customer ordered and that they received what they paid for.",
+    evidence: [
+      { item: "The payment record", why: "Amount, date, card brand and last four digits. An order Shopify shows as paid means the issuer approved the charge at checkout." },
+      { item: "Proof of delivery", why: "Shows the customer has the goods the payment was for." },
+      { item: "Refunds and other charges for the order", why: "Check whether the order was already refunded or charged twice before you answer." },
+      { item: "Customer name, email and address", why: "Who placed the order, so the bank can match it to the account holder." },
+      { item: "AVS and CVV results", why: "Show the account holder's details were used and accepted at checkout." },
+    ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. The order and amount, that the payment was approved at checkout, and the delivery. Mention any refund." },
+      { fields: ["accessActivityLog"], what: "The AVS and CVV results and the card's last four digits. StorePilot's template draft doesn't fill this for this reason; add it under “Show every evidence field”." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order." },
+      { fields: ["shippingAddress"], what: "Where the order was delivered." },
+    ],
+    accept:
+      "On small amounts, accepting is usually cheaper than your time. The customer still owes you for the order, so contact them and ask them to pay another way, for example with an invoice from a draft order in Shopify. On larger amounts, answering with the payment record and the delivery takes a few minutes and is worth doing.",
+    mistakes: [
+      "Retrying the charge or charging the customer another way without asking them first.",
+      "Arguing about the product or the customer's honesty. The bank's claim is about the account balance; keep the letter to the payment and the delivery.",
+      "Refunding while the dispute is open. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["bank-cannot-process", "incorrect-account-details", "deadlines"],
   },
   {
     slug: "inquiry",
+    group: "process",
+    short: "Inquiries: before it becomes a chargeback",
     reasons: [],
     title: "How to answer a Shopify Payments inquiry before it becomes a chargeback",
     description:
@@ -181,12 +457,81 @@ export const GUIDES: Guide[] = [
       { item: "AVS and CVV results", why: "If fraud is suspected, shows the real cardholder's details were used." },
       { item: "How to reach you", why: "A support email and your refund policy show the customer can sort it out with you directly." },
     ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "A short letter: what was bought, when, the store name on the statement, and that it was delivered." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order, so the bank can match it to the cardholder." },
+    ],
     accept:
       "If the order really was a mistake or never shipped, refund it now. That usually closes the inquiry without a chargeback fee.",
     mistakes: [
       "Ignoring it because no money has moved yet. An unanswered inquiry often becomes a chargeback.",
       "Answering after the deadline: inquiries have one too.",
     ],
+    related: ["unrecognized-charge", "deadlines", "prevent-chargebacks"],
+  },
+  {
+    slug: "deadlines",
+    group: "process",
+    reasons: [],
+    title: "Shopify chargeback deadlines, and what happens after you submit",
+    short: "Deadlines, and what happens after you submit",
+    description:
+      "How long you have to answer a Shopify Payments chargeback, what happens to the money, and what to expect after you submit your evidence.",
+    claim:
+      "Every Shopify Payments dispute has an evidence deadline, shown on the dispute in your Shopify admin. It's usually 7 to 21 days after the dispute opens, and it comes from the cardholder's bank and card network, so Shopify can't extend it. Here is what happens from the day it opens to the bank's decision.",
+    headings: {
+      evidence: "From dispute to decision, step by step",
+      accept: "If you decide not to answer",
+    },
+    evidence: [
+      { item: "The dispute opens", why: "For a chargeback, Shopify takes the disputed amount and a chargeback fee from your balance straight away. For an inquiry, no money moves yet, but it has a deadline too." },
+      { item: "You gather the evidence", why: "What helps depends on the reason the bank gives, and each guide here lists it. Start early: tracking details and customer emails take time to find. StorePilot sorts disputes by deadline and, on paid plans, emails you 7, 3 and 1 day before it." },
+      { item: "You submit, once", why: "Shopify sends your response to the bank, and after that you can't change it or add to it. Saving without submitting keeps a draft in Shopify, so check every field before you submit." },
+      { item: "The bank reviews it", why: "The dispute shows as under review. Decisions often take weeks and can take a couple of months, depending on the bank and card network. There's nothing more to send in the meantime." },
+      { item: "The decision", why: "If you win, the disputed amount goes back into your Shopify balance. If you lose, the cardholder keeps it. Whether the chargeback fee comes back when you win depends on your country, so check Shopify's help center for yours. StorePilot picks up the outcome from Shopify automatically." },
+    ],
+    accept:
+      "If the evidence is thin or the amount is small, not answering is a fair choice: the dispute closes as lost when the deadline passes, which is the same result as answering and losing. Don't refund the order instead, because the money has already been taken back and a refund pays it twice. In StorePilot, “Accept the chargeback” records the decision so the dispute stops showing as needing a response.",
+    mistakes: [
+      "Waiting until the last day. Shopify won't take a response after the deadline, and the dispute closes as lost.",
+      "Submitting before the evidence is complete. There's no second chance to add a delivery scan or a customer email.",
+      "Refunding the order while the chargeback is open, which pays the customer twice.",
+      "Trying to contact the cardholder's bank directly. Everything goes through the response you submit in Shopify.",
+    ],
+    related: ["inquiry", "prevent-chargebacks", "general-dispute"],
+  },
+  {
+    slug: "prevent-chargebacks",
+    group: "process",
+    reasons: [],
+    title: "How to prevent chargebacks on Shopify",
+    short: "How to prevent chargebacks",
+    description:
+      "Practical ways to get fewer Shopify Payments chargebacks: a statement name customers recognize, tracking, visible policies, quick replies, and catching fraud.",
+    claim:
+      "Many chargebacks start with a customer who doesn't recognize a charge, can't see where their order is, or couldn't get an answer from you. Each of those has a fix you make once, and the same fixes give you better evidence when a dispute comes in anyway.",
+    headings: {
+      evidence: "What helps, most useful first",
+      accept: "When a dispute comes in anyway",
+    },
+    evidence: [
+      { item: "A statement name customers recognize", why: "Set the name that appears on card statements, in your Shopify Payments settings, to your store name or domain. It's the cheapest fix for “unrecognized” disputes." },
+      { item: "Tracking on every shipment", why: "Tracked shipping with a delivery scan heads off “not received” claims, and wins them when they happen. For expensive orders, consider a signature on delivery." },
+      { item: "Policies customers can find", why: "Publish refund, shipping and terms of service policies in Shopify's policy settings, and link them in your store's footer. Banks look for them when deciding, and StorePilot checks they're there." },
+      { item: "A support email that gets answered", why: "Customers who can reach you ask you for a refund instead of asking their bank. Put your contact details on the order confirmation and reply within a day or two." },
+      { item: "Refund before it becomes a chargeback", why: "If a complaint is fair, refund quickly. A refund before a chargeback opens costs you the order; a chargeback costs the order plus a fee." },
+      { item: "A look at risky orders before you ship", why: "Check orders Shopify's fraud analysis flags, and orders where AVS or CVV failed or the shipping address is far from the billing address. Cancelling and refunding before shipping costs less than a fraud chargeback." },
+      { item: "Clear subscription terms", why: "Say when renewals happen and how to cancel, and make cancelling easy. Customers who can't find the cancel button go to their bank." },
+      { item: "Answer inquiries", why: "An inquiry is the bank asking before a chargeback. A clear answer often stops it there." },
+    ],
+    accept:
+      "Some will still happen. Answer the ones you can win before the deadline, accept the ones you can't, and notice which reasons keep coming up: they tell you which of the fixes above matters most for your store.",
+    mistakes: [
+      "Shipping a risky order because the payment went through. An approved payment can still be fraud.",
+      "Hiding the refund policy or making returns hard. Customers who can't get a refund from you ask their bank instead.",
+      "Refunding after a chargeback has opened. Before it opens, a refund prevents it; after, it pays the customer twice.",
+    ],
+    related: ["unrecognized-charge", "fraudulent", "deadlines"],
   },
 ];
 
@@ -196,6 +541,16 @@ export function guideForReason(reason: string): Guide | undefined {
 
 export function guideBySlug(slug: string | undefined): Guide | undefined {
   return GUIDES.find((g) => g.slug === slug);
+}
+
+/** Short title for cards and link lists: "How to answer a “x” chargeback on Shopify" becomes "“x”". */
+export function cardTitle(guide: Guide): string {
+  return guide.short ?? guide.title.replace(/^How to answer an? /, "").replace(/ chargeback on Shopify$/, "");
+}
+
+/** The guide's related guides, in the order given, skipping slugs that don't exist. */
+export function relatedGuides(guide: Guide): Guide[] {
+  return (guide.related ?? []).map((slug) => guideBySlug(slug)).filter((g): g is Guide => !!g && g.slug !== guide.slug);
 }
 
 /** schema.org Article for a guide. "<" is escaped so the JSON can't close its script tag. */

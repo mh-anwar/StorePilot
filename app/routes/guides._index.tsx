@@ -1,11 +1,12 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
-import { GUIDES } from "../lib/guides";
+import { reasonLabel } from "../lib/disputes/evidence";
+import { cardTitle, GUIDE_GROUPS, GUIDES } from "../lib/guides";
 import { publicOrigin, socialImage } from "../lib/seo";
 import styles from "./_index/styles.module.css";
 
 const TITLE = "Shopify chargeback guides: what evidence wins each dispute | StorePilot";
 const DESCRIPTION =
-  "Plain guides to answering Shopify Payments chargebacks by reason: not received, fraudulent, not as described, credit not processed, subscriptions and duplicates.";
+  "Plain guides to every Shopify Payments chargeback reason, plus inquiries, deadlines, what happens after you submit, and how to prevent chargebacks.";
 
 export const loader = ({ request }: LoaderFunctionArgs) => ({ origin: publicOrigin(request) });
 
@@ -28,16 +29,29 @@ export default function Guides() {
           The deadline is usually 7 to 21 days, and a dispute with no response is closed as lost.
         </p>
       </section>
-      <section className={styles.band}>
-        <div className={styles.grid3}>
-          {GUIDES.map((g) => (
-            <a key={g.slug} href={`/guides/${g.slug}`} className={styles.card} style={{ textDecoration: "none", color: "inherit" }}>
-              <h3>{g.title.replace(/^How to answer an? /, "").replace(/ chargeback on Shopify$/, "")}</h3>
-              <p>{g.description}</p>
-            </a>
-          ))}
-        </div>
-      </section>
+      {GUIDE_GROUPS.map((group, i) => (
+        <section key={group.id} className={i % 2 ? styles.section : styles.band} aria-labelledby={`group-${group.id}`}>
+          <h2 id={`group-${group.id}`} className={styles.h2} style={{ textAlign: "center" }}>
+            {group.title}
+          </h2>
+          <p className={styles.small} style={{ marginBottom: 20 }}>
+            {group.intro}
+          </p>
+          <div className={styles.grid3}>
+            {GUIDES.filter((g) => g.group === group.id).map((g) => (
+              <a key={g.slug} href={`/guides/${g.slug}`} className={styles.card} style={{ textDecoration: "none", color: "inherit" }}>
+                <h3>{cardTitle(g)}</h3>
+                <p>{g.description}</p>
+                {g.reasons.length ? (
+                  <p className={styles.small} style={{ textAlign: "left", marginTop: 8 }}>
+                    Shopify reason: {g.reasons.map((r) => reasonLabel(r)).join(", ")}
+                  </p>
+                ) : null}
+              </a>
+            ))}
+          </div>
+        </section>
+      ))}
       <nav className={styles.nav} aria-label="Footer">
         <a className={styles.link} href="/">
           StorePilot
