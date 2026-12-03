@@ -396,12 +396,12 @@ function disputeOpenedFact(ctx: DraftContext): string | null {
 
 function refundPolicyFact(ctx: DraftContext): string | null {
   if (!hasRefundPolicyField(ctx)) return null;
-  return "Our refund policy is published on the store and linked from checkout. The full text is in the refund policy field of this response.";
+  return "Our refund policy applies to this order. The full text is in the refund policy field of this response.";
 }
 
 function termsFact(ctx: DraftContext): string | null {
   if (!hasCancellationPolicyField(ctx)) return null;
-  return "Our terms of service, including the cancellation terms, are published on the store and linked from checkout. The full text is in the cancellation policy field of this response.";
+  return "Our terms of service, including the cancellation terms, apply to this order. The full text is in the cancellation policy field of this response.";
 }
 
 function shippingPolicyFact(ctx: DraftContext): string | null {
@@ -778,7 +778,7 @@ export function draftFromTemplate(ctx: DraftContext): EvidenceFields {
 
   if (hasRefundPolicyField(ctx)) {
     fields.refundPolicyDisclosure = clip(
-      `Our refund policy is published on the store and linked from checkout:\n\n${plainText(s.policies.refund)}`,
+      `Our refund policy:\n\n${plainText(s.policies.refund)}`,
     );
   }
   if (d.reason === "PRODUCT_UNACCEPTABLE" || d.reason === "CREDIT_NOT_PROCESSED") {
@@ -787,7 +787,7 @@ export function draftFromTemplate(ctx: DraftContext): EvidenceFields {
   if (d.reason === "SUBSCRIPTION_CANCELLED") {
     if (hasCancellationPolicyField(ctx)) {
       fields.cancellationPolicyDisclosure = clip(
-        `Our cancellation terms, published on the store and linked from checkout:\n\n${plainText(s.policies.terms)}`,
+        `Our cancellation terms:\n\n${plainText(s.policies.terms)}`,
       );
     }
     fields.cancellationRebuttal = clip(cancellationRebuttal(ctx));

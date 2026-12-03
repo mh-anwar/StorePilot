@@ -385,3 +385,11 @@ it("counts days to the dispute from the carrier's delivered scan, like the shipm
   Object.assign(ctx.snapshot.fulfillments[0], { displayStatus: "DELIVERED", deliveredAt: null, events: [{ status: "DELIVERED", happenedAt: "2026-07-05T15:00:00Z", message: null, location: null }] });
   expect(draftFacts(ctx).join(" ")).toMatch(/opened this dispute on Jul 15, 2026, 9 days after delivery/);
 });
+it("doesn't claim where the policies are published", () => {
+  for (const reason of ["PRODUCT_UNACCEPTABLE", "SUBSCRIPTION_CANCELLED"] as DisputeReason[]) {
+    const ctx = context(reason);
+    ctx.snapshot.policies = { refund: "Returns within 30 days.", shipping: null, terms: "Cancel any time." };
+    const all = [...draftFacts(ctx), ...Object.values(draftFromTemplate(ctx))].join(" ");
+    expect(all).not.toMatch(/linked from checkout|published on the store/);
+  }
+});
