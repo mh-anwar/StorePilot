@@ -463,7 +463,7 @@ function OrderFacts({ s }: { s: OrderSnapshot }) {
         />
         {trackingUrl ? (
           <s-link href={trackingUrl} target="_blank">
-            {`Tracking ${fulfilment.trackingNumber ?? ""}`}
+            {`Tracking ${fulfilment?.trackingNumber ?? ""}`}
           </s-link>
         ) : null}
         {refunded ? <Row label="Refunded" value={formatMoney(refunded, s.currencyCode)} /> : null}
