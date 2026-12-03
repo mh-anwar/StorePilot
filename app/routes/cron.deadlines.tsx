@@ -1,12 +1,16 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { timingSafeEqual } from "node:crypto";
-import { runDeadlineAlerts } from "../lib/alerts/deadlines.server";
-import { runMonthlySummaries } from "../lib/alerts/summary.server";
+import { runEmailJobs } from "../lib/alerts/scheduler.server";
 
 // Runs deadline alerts (and the monthly summary, when due) on demand, for hosts that prefer an external scheduler
 // to the in-process hourly timer. Disabled unless CRON_SECRET is set; callers
 // send `Authorization: Bearer <CRON_SECRET>`. Safe to call often: each
 // dispute is emailed at most once per stage.
+//
+// The run takes the same lease as the hourly timer. If another run holds it,
+// this answers 200 with {"skipped":"locked"} and sends nothing: 200 because
+// nothing is wrong (the other run does the work), so schedulers don't retry
+// or page anyone.
 
 function authorized(request: Request): boolean {
   const secret = process.env.CRON_SECRET;
@@ -20,9 +24,7 @@ function authorized(request: Request): boolean {
 async function run(request: Request) {
   if (!process.env.CRON_SECRET) return new Response("Not found", { status: 404 });
   if (!authorized(request)) return new Response("Unauthorized", { status: 401 });
-  const alerts = await runDeadlineAlerts();
-  const summaries = await runMonthlySummaries();
-  return Response.json({ ...alerts, summaries });
+  return Response.json(await runEmailJobs());
 }
 
 export const loader = ({ request }: LoaderFunctionArgs) => run(request);

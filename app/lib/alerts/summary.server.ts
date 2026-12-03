@@ -6,11 +6,16 @@
 //
 // Shop.summaryMonth records the last month handled ("YYYY-MM"), so the hourly
 // run sends at most one email per store per month and retries failed sends.
+// Months are calendar months in UTC: the first run after 00:00 UTC on the 1st
+// covers the month before. Like the deadline alerts, each send carries an
+// idempotency key (shop + month), so a crash between sending and recording
+// summaryMonth doesn't email the store twice.
 
 import prisma from "../../db.server";
 import { planFor, periodKey } from "../billing/plans";
 import { logActivity } from "../context.server";
 import { formatMoney } from "../disputes/evidence";
+import type { Lease } from "../job-lock.server";
 import { adminAppUrl } from "./deadlines.server";
 import { emailConfigured, sendEmail } from "./email.server";
 
@@ -34,7 +39,13 @@ export interface MonthSummary {
   currencyCode: string;
 }
 
-export async function summarize(shopId: string, currencyCode: string, start: Date, end: Date): Promise<MonthSummary> {
+export async function summarize(
+  shopId: string,
+  currencyCode: string,
+  start: Date,
+  end: Date,
+  now = new Date(),
+): Promise<MonthSummary> {
   const inMonth = { gte: start, lt: end };
   const [opened, answered, finalized, openNow] = await Promise.all([
     prisma.dispute.findMany({ where: { shopId, initiatedAt: inMonth }, select: { amountCents: true } }),
@@ -43,7 +54,17 @@ export async function summarize(shopId: string, currencyCode: string, start: Dat
       where: { shopId, finalizedOn: inMonth, status: { in: ["WON", "LOST"] } },
       select: { status: true, amountCents: true, evidenceSentOn: true },
     }),
-    prisma.dispute.count({ where: { shopId, status: "NEEDS_RESPONSE" } }),
+    // Still answerable: not past its deadline, not sent, not accepted.
+    prisma.dispute.count({
+      where: {
+        shopId,
+        status: "NEEDS_RESPONSE",
+        evidenceSentOn: null,
+        redactedAt: null,
+        OR: [{ evidenceDueBy: null }, { evidenceDueBy: { gt: now } }],
+        AND: [{ OR: [{ decision: null }, { decision: { not: "ACCEPT" } }] }],
+      },
+    }),
   ]);
   const won = finalized.filter((d) => d.status === "WON");
   const lost = finalized.filter((d) => d.status === "LOST");
@@ -76,7 +97,9 @@ export function summaryEmail(shopName: string, shopDomain: string, month: string
       ? `${money(s.wonCents)} recovered`
       : s.answered > 0
         ? `${plural(s.answered, "dispute")} answered`
-        : `${plural(s.opened, "new dispute")}`;
+        : s.opened > 0
+          ? `${plural(s.opened, "new dispute")}`
+          : `${plural(s.lost, "dispute")} closed`;
   const subject = `StorePilot in ${month}: ${headline}`;
   const lines = [
     `Hi ${shopName},`,
@@ -111,7 +134,7 @@ export interface SummaryRunResult {
   failures: number;
 }
 
-export async function runMonthlySummaries(now = new Date()): Promise<SummaryRunResult> {
+export async function runMonthlySummaries(now = new Date(), opts: { lease?: Lease } = {}): Promise<SummaryRunResult> {
   const result: SummaryRunResult = { emails: 0, quiet: 0, failures: 0 };
   if (!emailConfigured()) return { ...result, skipped: "email not configured" };
   const month = previousMonth(now);
@@ -125,23 +148,40 @@ export async function runMonthlySummaries(now = new Date()): Promise<SummaryRunR
       OR: [{ summaryMonth: null }, { summaryMonth: { lt: month.key } }],
     },
   });
+  const markDone = (shopId: string) =>
+    // Conditional, so a slower overlapping run can't move it backwards.
+    prisma.shop.updateMany({
+      where: { id: shopId, OR: [{ summaryMonth: null }, { summaryMonth: { lt: month.key } }] },
+      data: { summaryMonth: month.key },
+    });
   for (const shop of shops) {
+    if (opts.lease && !(await opts.lease.extend({ ifOlderThanMs: 60_000 }))) {
+      result.skipped = "lease lost";
+      break;
+    }
     const to = (shop.alertEmail ?? shop.email ?? "").trim();
-    const s = await summarize(shop.id, shop.currencyCode, month.start, month.end);
+    const s = await summarize(shop.id, shop.currencyCode, month.start, month.end, now);
     if (!to || isQuiet(s)) {
       result.quiet++;
-      await prisma.shop.update({ where: { id: shop.id }, data: { summaryMonth: month.key } });
+      await markDone(shop.id);
       continue;
     }
     const { subject, text } = summaryEmail(shop.name ?? shop.domain, shop.domain, month.label, s, shop.plan);
-    const sent = await sendEmail({ to, subject, text });
+    const sent = await sendEmail({ to, subject, text, idempotencyKey: `summary/${shop.id}/${month.key}` });
     if (!sent.sent) {
       result.failures++;
       console.warn(`[summary] ${shop.domain}: ${sent.reason}`);
+      if (sent.permanent) {
+        // A rejected address won't start working by itself; don't retry it every hour all month.
+        await markDone(shop.id);
+        await logActivity(shop.id, "alerted", `Couldn't email the ${month.label} summary to ${to} (${sent.reason}).`, {
+          actor: "system",
+        });
+      }
       continue;
     }
     result.emails++;
-    await prisma.shop.update({ where: { id: shop.id }, data: { summaryMonth: month.key } });
+    await markDone(shop.id);
     await logActivity(shop.id, "alerted", `Emailed the ${month.label} summary to ${to}.`, { actor: "system" });
   }
   return result;

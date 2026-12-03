@@ -28,7 +28,7 @@ describe("alert stages", () => {
 
   it("words the deadline plainly", () => {
     expect(dueText(0)).toBe("due today");
-    expect(dueText(1)).toBe("due tomorrow");
+    expect(dueText(1)).toBe("due within 24 hours");
     expect(dueText(5)).toBe("due in 5 days");
   });
 });
@@ -60,7 +60,7 @@ describe("digest email", () => {
       item({ id: "a", orderName: "#1", days: 6 }),
       item({ id: "b", orderName: "#2", days: 1, recommendation: null }),
     ]);
-    expect(subject).toBe("2 chargebacks need a response, the first due tomorrow");
+    expect(subject).toBe("2 chargebacks need a response, the first due within 24 hours");
     expect(text.indexOf("#2")).toBeLessThan(text.indexOf("#1:"));
   });
 });

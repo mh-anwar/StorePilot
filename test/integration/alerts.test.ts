@@ -54,7 +54,7 @@ describe("deadline alerts", () => {
     await prisma.dispute.update({ where: { id: d.id }, data: { evidenceDueBy: new Date(NOW.getTime() + 20 * 3600_000) } });
     const again = await runDeadlineAlerts(NOW);
     expect(again).toMatchObject({ emails: 1, disputes: 1 });
-    expect(outbox[1].subject).toContain("due tomorrow");
+    expect(outbox[1].subject).toContain("due within 24 hours");
     expect((await prisma.activity.count({ where: { shopId: ctx.shop.id, kind: "alerted" } }))).toBe(2);
   });
 
