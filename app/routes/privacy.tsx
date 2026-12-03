@@ -54,7 +54,7 @@ export default function Privacy() {
       `}</style>
 
       <h1>StorePilot Privacy Policy</h1>
-      <p className="updated">Last updated: November 3, 2026</p>
+      <p className="updated">Last updated: December 3, 2026</p>
 
       <h2>Who we are</h2>
       <p>
@@ -110,8 +110,8 @@ export default function Privacy() {
           Evidence packs: an assembled snapshot of the disputed order, which
           includes the customer&apos;s name, email address, shipping and billing
           addresses, IP address, card brand and last four digits only, tracking
-          numbers and carrier scan locations, the order note and timeline
-          comments, a count of the customer&apos;s earlier orders, Shopify&apos;s
+          numbers and carrier scan locations, the order note, checkout
+          attributes and discount codes, timeline comments, a count of the customer&apos;s earlier orders, Shopify&apos;s
           fraud analysis, and where the customer came from before buying.
         </li>
         <li>
@@ -129,12 +129,21 @@ export default function Privacy() {
 
       <h2>AI drafting (Anthropic)</h2>
       <p>
-        If you have AI drafts enabled, the evidence pack for a dispute is sent
-        to Anthropic to have Claude draft a rebuttal. This happens only for the
-        evidence pack being drafted; per Anthropic&apos;s commercial terms the
+        If you have AI drafts enabled, the evidence pack for a dispute and any
+        notes you added to it are sent to Anthropic to have Claude draft a
+        rebuttal. Shopify&apos;s fraud analysis and staff timeline comments are
+        left out. This happens only for the dispute being drafted; per Anthropic&apos;s commercial terms the
         content is not used to train their models. When AI drafts are disabled,
         rebuttals are generated from templates on our own servers and nothing is
         sent to Anthropic.
+      </p>
+
+      <h2>Email (Resend)</h2>
+      <p>
+        If you turn on deadline alerts or the monthly summary, those emails are
+        sent through Resend to the address you set. They contain your shop
+        name, order numbers, amounts, dispute reasons and deadlines, and no
+        customer details.
       </p>
 
       <h2>Hosting</h2>
