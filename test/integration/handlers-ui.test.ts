@@ -90,6 +90,17 @@ describe("dispute actions", () => {
     expect((missing as Response).status).toBe(404);
   });
 
+  it("refuses an evidence field far past any real length without storing a version", async () => {
+    const { ctx, d } = await openDispute();
+    const before = await prisma.evidenceDraft.count({ where: { disputeId: d.id } });
+    expect(await detailAction(ctx, d.id, post({ intent: "save", uncategorizedText: "x".repeat(20_001) }))).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Rebuttal letter is too long"),
+    });
+    expect(await prisma.evidenceDraft.count({ where: { disputeId: d.id } })).toBe(before);
+    expect(await detailAction(ctx, d.id, post({ intent: "save", uncategorizedText: "x".repeat(6000) }))).toMatchObject({ ok: true });
+  });
+
   it("rejects an unknown intent", async () => {
     const { ctx, d } = await openDispute();
     expect(await detailAction(ctx, d.id, post({ intent: "delete_everything" }))).toMatchObject({ ok: false, error: "Unknown action." });

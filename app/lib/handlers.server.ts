@@ -5,7 +5,7 @@ import prisma from "../db.server";
 import { planFor } from "./billing/plans";
 import type { StoreContext } from "./context.server";
 import { buildPack, decide, draftEvidence, saveEdits, sendToShopify } from "./disputes/pack.server";
-import { fieldsFromForm } from "./disputes/evidence-input";
+import { FIELD_LABELS, fieldsFromForm, TEXT_FIELDS } from "./disputes/evidence-input";
 import { canBuildPack, draftView, latestDraft } from "./disputes/records.server";
 import { syncDisputes } from "./disputes/sync.server";
 import { dashboardStats, disputeDetail, listDisputes, lockedReason, recentActivity, type InboxTab } from "./disputes/views.server";
@@ -110,6 +110,13 @@ export async function detailLoader(ctx: StoreContext, id: string) {
  */
 const busyDisputes = new Set<string>();
 
+/**
+ * The editor stops typing at 2,000-4,500 characters, but drafts quoting a long
+ * policy can run past that, so this is only a ceiling against hand-made
+ * requests (every save stores a new version).
+ */
+const MAX_FIELD_CHARS = 20_000;
+
 export async function detailAction(ctx: StoreContext, id: string, request: Request): Promise<ActionResult> {
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "");
@@ -156,6 +163,10 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
         const current = await latestDraft(id);
         const base = current ? draftView(current).fields : {};
         const fields = fieldsFromForm(form, base);
+        const tooLong = TEXT_FIELDS.find((k) => (fields[k]?.length ?? 0) > MAX_FIELD_CHARS);
+        if (tooLong) {
+          return { ok: false, error: `${FIELD_LABELS[tooLong]} is too long (over ${MAX_FIELD_CHARS.toLocaleString("en-US")} characters).` };
+        }
         if (intent === "save") {
           const draft = await saveEdits(ctx, id, fields);
           return { ok: true, message: `Saved as v${draft.version}.` };
