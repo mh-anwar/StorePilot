@@ -72,8 +72,10 @@ export async function upsertDispute(ctx: StoreContext, remote: RemoteDispute, re
     data: {
       ...data,
       status: regressed ? existing.status : data.status,
-      // A dispute's start date never changes; the payload fallback guesses "now" when it's missing.
-      initiatedAt: existing.initiatedAt,
+      // A dispute's start date never changes, but a webhook without one is
+      // stored as "now". That guess is always later than the real date, so the
+      // earlier of the two is the right one (a later sync can correct it).
+      initiatedAt: data.initiatedAt < existing.initiatedAt ? data.initiatedAt : existing.initiatedAt,
       evidenceDueBy: data.evidenceDueBy ?? existing.evidenceDueBy,
       finalizedOn: regressed ? existing.finalizedOn : (data.finalizedOn ?? existing.finalizedOn),
       evidenceSentOn: data.evidenceSentOn ?? existing.evidenceSentOn,
