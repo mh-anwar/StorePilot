@@ -237,3 +237,29 @@ describe("response letter generator", () => {
     expect(sitemapXml("https://storepilot.example")).toContain("<loc>https://storepilot.example/tools/response-letter</loc>");
   });
 });
+
+describe("summary line only claims what was entered", () => {
+  const bare = (reason: LetterInput["reason"]) =>
+    generateLetter({ ...LETTER_DEFAULTS, reason, storeName: "Acme", orderNumber: "1" }).letter;
+
+  it("stays neutral with nothing filled in", () => {
+    for (const r of LETTER_REASONS.map((o) => o.reason)) {
+      const letter = bare(r);
+      expect(letter).not.toMatch(/matched its description/);
+      expect(letter).not.toMatch(/legitimate, delivered/);
+      expect(letter).not.toMatch(/No refund was due/);
+      expect(letter).not.toMatch(/before any cancellation took effect/);
+      expect(letter).not.toMatch(/shipped to the address the customer gave us/);
+      expect(letter).not.toMatch(/indicate the cardholder/);
+      expect(letter).not.toMatch(/separate orders/);
+    }
+  });
+
+  it("keeps the stronger summary when the facts back it", () => {
+    expect(generateLetter({ ...FULL, reason: "PRODUCT_NOT_RECEIVED" }).letter).toMatch(/carrier confirms it was delivered/);
+    expect(generateLetter({ ...FULL, reason: "FRAUDULENT" }).letter).toMatch(/indicate the cardholder placed this order/);
+    expect(generateLetter({ ...FULL, reason: "SUBSCRIPTION_CANCELLED", cancelStatus: "after_charge" }).letter).toMatch(
+      /before any cancellation took effect/,
+    );
+  });
+});
