@@ -72,19 +72,48 @@ Keep these in step with `app/lib/billing/plans.ts`.
 
 ## Screenshots (1600 x 900, in this order)
 
-1. Dispute inbox with the deadline banner and the stat row (`docs/screenshots/inbox.png`).
+1. Dispute inbox with the deadline banner and the stat row (`01-inbox.png`).
    Caption: "Every dispute, sorted by deadline, with what's at stake."
-2. Dispute detail with the evidence checklist and recommendation (`dispute.png`).
+2. Dispute detail with the evidence checklist and recommendation (`02-dispute.png`, order #1044).
    Caption: "The evidence the bank looks for, already gathered."
-3. An "accept" recommendation on a small, weak claim (`accept-recommendation.png`).
+3. An "accept" recommendation on a small, weak claim (`03-accept-recommendation.png`, order #1047:
+   a $38 mug, card checks failed, under the $40 minimum).
    Caption: "Straight advice, including when not to fight."
-4. The submit confirmation (`submit-confirm.png`).
+4. The submit confirmation (`04-submit-confirm.png`, order #1044 with its seeded draft).
    Caption: "You approve every response before it's sent."
-5. Settings with deadline alerts (`settings.png`).
+5. Settings with deadline alerts (`05-settings.png`).
    Caption: "Alerts before deadlines so nothing expires unanswered."
 
-The README screenshots are 2720 x 1800; export the listing set at 1600 x 900 from
-the demo (`pnpm walkthrough`) with the browser window at 1600 x 900.
+The shot list, captions and fixture choices live in `scripts/listing-shots.ts`;
+`test/unit/listing-shots.test.ts` checks the captions match this list and that
+the demo data shows what each caption claims.
+
+**Best source: the embedded app (owner step).** Shopify reviewers compare the
+screenshots with the installed app, so the listing set should ideally be taken
+inside Shopify admin on a development store with test disputes, with the
+browser window sized so the app frame is 1600 x 900 and the admin chrome
+cropped off. That needs a signed-in dev store, so it can't be scripted here.
+
+**Fallback: the demo, with one command.** The demo runs the same screens on a
+seeded store. `?listing=1` on any `/demo` page hides the demo bar, and the
+script captures each screen at exactly 1600 x 900 (1x) into
+`docs/screenshots/listing/`:
+
+```
+pnpm build
+RESEND_API_KEY=unused ALERTS_FROM_EMAIL=alerts@example.com PORT=3457 pnpm start &
+BASE_URL=http://127.0.0.1:3457 pnpm screenshots:listing
+```
+
+The two email variables only make Settings show alerts as switched on (without
+them it shows an "Emails aren't switched on" warning); no email is sent. The
+script resets the demo first and never submits anything. `ONLY=settings`
+captures one shot; `MOBILE=1` also writes phone-width shots (900 x 1600) to
+`docs/screenshots/listing/mobile/` for the listing's optional mobile
+screenshots (check the size the form asks for before uploading).
+
+The README screenshots (`docs/screenshots/*.png`, 2720 x 1800, with the demo
+bar) come from `pnpm walkthrough` and aren't meant for the listing.
 
 ## Demo store URL
 
@@ -105,5 +134,6 @@ the demo (`pnpm walkthrough`) with the browser window at 1600 x 900.
       cancelling drops back to Free.
 - [ ] Uninstall and reinstall: data is cleared on `shop/redact`, the app works again.
 - [ ] All three privacy webhooks answer 200 with a valid HMAC and 401 without.
-- [ ] Screenshots show the embedded app, not the demo bar.
+- [ ] Screenshots show the app's screens only: from the embedded app, or from
+      `pnpm screenshots:listing` (no demo bar). Each is 1600 x 900.
 - [ ] `BILLING_TEST_MODE=false` on the production server.
