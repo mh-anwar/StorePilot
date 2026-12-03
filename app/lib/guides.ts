@@ -469,6 +469,37 @@ export const GUIDES: Guide[] = [
     ],
     related: ["unrecognized-charge", "deadlines", "prevent-chargebacks"],
   },
+  {
+    slug: "deadlines",
+    group: "process",
+    reasons: [],
+    title: "Shopify chargeback deadlines, and what happens after you submit",
+    short: "Deadlines, and what happens after you submit",
+    description:
+      "How long you have to answer a Shopify Payments chargeback, what happens to the money, and what to expect after you submit your evidence.",
+    claim:
+      "Every Shopify Payments dispute has an evidence deadline, shown on the dispute in your Shopify admin. It's usually 7 to 21 days after the dispute opens, and it comes from the cardholder's bank and card network, so Shopify can't extend it. Here is what happens from the day it opens to the bank's decision.",
+    headings: {
+      evidence: "From dispute to decision, step by step",
+      accept: "If you decide not to answer",
+    },
+    evidence: [
+      { item: "The dispute opens", why: "For a chargeback, Shopify takes the disputed amount and a chargeback fee from your balance straight away. For an inquiry, no money moves yet, but it has a deadline too." },
+      { item: "You gather the evidence", why: "What helps depends on the reason the bank gives, and each guide here lists it. Start early: tracking details and customer emails take time to find. StorePilot sorts disputes by deadline and, on paid plans, emails you 7, 3 and 1 day before it." },
+      { item: "You submit, once", why: "Shopify sends your response to the bank, and after that you can't change it or add to it. Saving without submitting keeps a draft in Shopify, so check every field before you submit." },
+      { item: "The bank reviews it", why: "The dispute shows as under review. Decisions often take weeks and can take a couple of months, depending on the bank and card network. There's nothing more to send in the meantime." },
+      { item: "The decision", why: "If you win, the disputed amount goes back into your Shopify balance. If you lose, the cardholder keeps it. Whether the chargeback fee comes back when you win depends on your country, so check Shopify's help center for yours. StorePilot picks up the outcome from Shopify automatically." },
+    ],
+    accept:
+      "If the evidence is thin or the amount is small, not answering is a fair choice: the dispute closes as lost when the deadline passes, which is the same result as answering and losing. Don't refund the order instead, because the money has already been taken back and a refund pays it twice. In StorePilot, “Accept the chargeback” records the decision so the dispute stops showing as needing a response.",
+    mistakes: [
+      "Waiting until the last day. Shopify won't take a response after the deadline, and the dispute closes as lost.",
+      "Submitting before the evidence is complete. There's no second chance to add a delivery scan or a customer email.",
+      "Refunding the order while the chargeback is open, which pays the customer twice.",
+      "Trying to contact the cardholder's bank directly. Everything goes through the response you submit in Shopify.",
+    ],
+    related: ["inquiry", "prevent-chargebacks", "general-dispute"],
+  },
 ];
 
 export function guideForReason(reason: string): Guide | undefined {
