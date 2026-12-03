@@ -1,14 +1,14 @@
 // The public demo: the same screens as the embedded app, outside Shopify
 // admin, on a seeded store with a mocked Admin API.
-import type { MetaFunction } from "react-router";
-import { Form, Outlet, useLoaderData, useLocation } from "react-router";
-import { demoContext } from "../lib/demo/demo.server";
+import type { LoaderFunctionArgs, MetaFunction } from "react-router";
+import { data, Form, Outlet, useLoaderData, useLocation } from "react-router";
+import { demoContext, demoHeaders } from "../lib/demo/demo.server";
 
 export const meta: MetaFunction = () => [{ title: "StorePilot demo" }];
 
-export const loader = async () => {
-  const ctx = await demoContext();
-  return { shopName: ctx.shop.name ?? ctx.shop.domain, plan: ctx.shop.plan };
+export const loader = async ({ request }: LoaderFunctionArgs) => {
+  const ctx = await demoContext(request);
+  return data({ shopName: ctx.shop.name ?? "Demo store", plan: ctx.shop.plan }, { headers: demoHeaders(request) });
 };
 
 const NAV = [

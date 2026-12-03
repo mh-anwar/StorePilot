@@ -32,7 +32,7 @@ Evidence packs and drafted responses for every dispute. You review and submit. N
 ## App details
 
 <!-- listing:details max=500 -->
-Most small stores lose chargebacks because nobody answers in time. The evidence sits on five admin pages and the deadline is short. StorePilot gathers it for you the moment a dispute opens: payment checks, tracking and delivery, refunds, the customer's past orders and your policies. It tells you whether the dispute is worth fighting and drafts a response written for that reason code. You edit anything and press submit. Flat monthly price, so you keep what you win.
+Most small stores lose chargebacks because nobody answers in time. The evidence sits on five admin pages and the deadline is short. StorePilot gathers it for you the moment a dispute opens: payment checks, tracking and delivery scans, refunds, the customer's past orders and your policies. It tells you whether the dispute is worth fighting and drafts a response written for that reason code. You add your own notes, edit anything and press submit. Flat monthly price, so you keep what you win.
 <!-- /listing -->
 
 ## Feature list
@@ -106,8 +106,9 @@ BASE_URL=http://127.0.0.1:3457 pnpm screenshots:listing
 ```
 
 The two email variables only make Settings show alerts as switched on (without
-them it shows an "Emails aren't switched on" warning); no email is sent. The
-script resets the demo first and never submits anything. `ONLY=settings`
+them it shows an "Emails aren't switched on" warning); no email is sent. Each
+browser context gets its own freshly seeded demo store, and the script never
+submits anything. `ONLY=settings`
 captures one shot; `MOBILE=1` also writes phone-width shots (900 x 1600) to
 `docs/screenshots/listing/mobile/` for the listing's optional mobile
 screenshots (check the size the form asks for before uploading).
