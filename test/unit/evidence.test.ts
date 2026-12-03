@@ -70,3 +70,28 @@ it("scores weak evidence at 40 percent of its weight and rounds", () => {
   expect(scoreChecklist([])).toBe(0);
   expect(scoreChecklist([{ ...items[0], weight: 1 }, { ...items[2], weight: 2 }])).toBe(33);
 });
+
+// --- edge cases (bugs-evidence) ---
+type Fulfillment = ReturnType<typeof makeSnapshot>["fulfillments"][number];
+const shipment = (o: Partial<Fulfillment> = {}): Fulfillment => ({ status: "SUCCESS", displayStatus: "IN_TRANSIT", createdAt: "2026-07-02T12:00:00Z", deliveredAt: null, trackingCompany: "UPS", trackingNumber: "1ZNEXT", trackingUrl: null, ...o });
+const item = (r: ReturnType<typeof assess>, key: string) => r.checklist.find(i => i.key === key)!;
+it("does not present the ship date as a delivery date", () => {
+  const s = makeSnapshot({ fulfillments: [shipment({ displayStatus: "DELIVERED" })] });
+  const delivery = item(assess(makeDispute(), s, { now }), "delivery");
+  expect(delivery.status).toBe("strong");
+  expect(delivery.detail).toBe("UPS shows the order delivered.");
+});
+it("treats one delivered and one undelivered shipment as partial delivery", () => {
+  const s = makeSnapshot();
+  s.fulfillments.push(shipment());
+  const delivery = item(assess(makeDispute(), s, { now }), "delivery");
+  expect(delivery.status).toBe("weak");
+  expect(delivery.detail).toContain("1 of 2 shipments");
+  // a cancelled extra shipment doesn't count against it
+  s.fulfillments[1].status = "CANCELLED";
+  expect(item(assess(makeDispute(), s, { now }), "delivery").status).toBe("strong");
+});
+it("ignores tracking numbers on cancelled fulfillments", () => {
+  const s = makeSnapshot({ fulfillments: [shipment({ status: "CANCELLED" })] });
+  expect(item(assess(makeDispute(), s, { now }), "tracking").status).toBe("missing");
+});

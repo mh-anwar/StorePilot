@@ -89,18 +89,29 @@ const missing = (key: string, label: string, detail: string, weight: number): Ev
 
 // --- individual checks -------------------------------------------------------
 
+export function isDelivered(f: OrderSnapshot["fulfillments"][number]): boolean {
+  return f.displayStatus === "DELIVERED" || Boolean(f.deliveredAt);
+}
+
 function deliveryCheck(s: OrderSnapshot, weight: number): EvidenceItem {
   const label = "Delivery confirmation";
   const shipped = s.fulfillments.filter((f) => f.status !== "CANCELLED");
-  const delivered = shipped.find((f) => f.displayStatus === "DELIVERED" || f.deliveredAt);
-  if (delivered) {
-    const carrier = delivered.trackingCompany ?? "The carrier";
-    return strong(
-      "delivery",
-      label,
-      `${carrier} shows the order delivered on ${formatDate(delivered.deliveredAt ?? delivered.createdAt)}.`,
-      weight,
-    );
+  const delivered = shipped.filter(isDelivered);
+  if (delivered.length) {
+    const first = delivered[0];
+    const carrier = first.trackingCompany ?? "The carrier";
+    // Never use the fulfillment date as a delivery date: that would put a
+    // date in front of the bank that the carrier never reported.
+    const when = first.deliveredAt ? ` on ${formatDate(first.deliveredAt)}` : "";
+    if (delivered.length < shipped.length) {
+      return weak(
+        "delivery",
+        label,
+        `${delivered.length} of ${shipped.length} shipments confirmed delivered; the rest have no delivery scan.`,
+        weight,
+      );
+    }
+    return strong("delivery", label, `${carrier} shows the order delivered${when}.`, weight);
   }
   if (shipped.some((f) => f.trackingNumber)) {
     return weak("delivery", label, "Shipped with tracking, but the carrier has not confirmed delivery.", weight);
@@ -113,7 +124,8 @@ function deliveryCheck(s: OrderSnapshot, weight: number): EvidenceItem {
 
 function trackingCheck(s: OrderSnapshot, weight: number): EvidenceItem {
   const label = "Tracking number";
-  const tracked = s.fulfillments.find((f) => f.trackingNumber);
+  // A cancelled fulfillment's tracking number proves nothing was shipped on it.
+  const tracked = s.fulfillments.find((f) => f.status !== "CANCELLED" && f.trackingNumber);
   if (tracked) {
     return strong(
       "tracking",
