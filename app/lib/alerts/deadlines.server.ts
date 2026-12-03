@@ -5,15 +5,25 @@
 // and again as its deadline crosses 7, 3 and 1 days left. Each dispute
 // remembers the smallest threshold already emailed (Dispute.alertStage), so a
 // run can repeat every hour without sending duplicates.
+//
+// Exactly-once, as far as email allows: the run holds a database lease (see
+// scheduler.server.ts), so two runs never overlap. Within a run, the stages are
+// recorded after Resend accepts the email. A crash between the two would leave
+// the stages unrecorded and the next run would send again, so every digest
+// carries an idempotency key built from the shop and its dispute/stage pairs;
+// Resend drops the repeat (keys last 24 hours, runs are hourly). Recording
+// before sending would turn that crash into a silently skipped alert instead,
+// which costs the merchant more than a duplicate would.
 
+import { createHash } from "node:crypto";
 import prisma from "../../db.server";
 import { planFor } from "../billing/plans";
 import { logActivity } from "../context.server";
 import { formatMoney, reasonLabel } from "../disputes/evidence";
 import type { DisputeReason } from "../disputes/types";
 import { daysLeft } from "../disputes/views.server";
+import type { Lease } from "../job-lock.server";
 import { emailConfigured, sendEmail } from "./email.server";
-import { runMonthlySummaries } from "./summary.server";
 
 /** "New" stage: any open dispute we haven't emailed about yet. */
 export const STAGE_NEW = 99;
@@ -32,7 +42,8 @@ export function needsAlert(days: number, lastStage: number | null): boolean {
 
 export function dueText(days: number): string {
   if (days <= 0) return "due today";
-  if (days === 1) return "due tomorrow";
+  // daysLeft rounds up, so 1 means anywhere from a minute to 24 hours left.
+  if (days === 1) return "due within 24 hours";
   return `due in ${days} days`;
 }
 
@@ -88,6 +99,12 @@ export function digest(shopName: string, shopDomain: string, items: AlertItem[])
   return { subject, text };
 }
 
+/** Same disputes at the same stages, same key, so a retried send is dropped by Resend. */
+export function alertIdempotencyKey(shopId: string, items: Array<{ id: string; stage: number }>): string {
+  const parts = items.map((i) => `${i.id}:${i.stage}`).sort().join(",");
+  return `alert/${shopId}/${createHash("sha256").update(parts).digest("hex").slice(0, 32)}`;
+}
+
 export interface AlertRunResult {
   skipped?: string;
   shops: number;
@@ -96,7 +113,7 @@ export interface AlertRunResult {
   failures: number;
 }
 
-export async function runDeadlineAlerts(now = new Date()): Promise<AlertRunResult> {
+export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease } = {}): Promise<AlertRunResult> {
   const result: AlertRunResult = { shops: 0, emails: 0, disputes: 0, failures: 0 };
   if (!emailConfigured()) return { ...result, skipped: "email not configured" };
 
@@ -104,6 +121,11 @@ export async function runDeadlineAlerts(now = new Date()): Promise<AlertRunResul
     where: { uninstalledAt: null, isDemo: false, deadlineAlerts: true, plan: { not: "free" } },
   });
   for (const shop of shops) {
+    // Keep the lease alive on long runs; stop if another instance took it over.
+    if (opts.lease && !(await opts.lease.extend({ ifOlderThanMs: 60_000 }))) {
+      result.skipped = "lease lost";
+      break;
+    }
     if (!planFor(shop.plan).deadlineAlerts) continue;
     const to = (shop.alertEmail ?? shop.email ?? "").trim();
     if (!to) continue;
@@ -137,7 +159,7 @@ export async function runDeadlineAlerts(now = new Date()): Promise<AlertRunResul
     if (!items.length) continue;
 
     const { subject, text } = digest(shop.name ?? shop.domain, shop.domain, items);
-    const sent = await sendEmail({ to, subject, text });
+    const sent = await sendEmail({ to, subject, text, idempotencyKey: alertIdempotencyKey(shop.id, items) });
     if (!sent.sent) {
       result.failures++;
       console.warn(`[alerts] ${shop.domain}: ${sent.reason}`);
@@ -145,39 +167,14 @@ export async function runDeadlineAlerts(now = new Date()): Promise<AlertRunResul
     }
     result.emails++;
     result.disputes += items.length;
-    for (const item of items) {
-      await prisma.dispute.update({ where: { id: item.id }, data: { alertStage: item.stage } });
-    }
+    // All stages or none, so a crash here can't leave half the digest unrecorded.
+    await prisma.$transaction(
+      items.map((item) => prisma.dispute.update({ where: { id: item.id }, data: { alertStage: item.stage } })),
+    );
     await logActivity(shop.id, "alerted", `Emailed a deadline alert to ${to} about ${items.length} dispute${items.length === 1 ? "" : "s"}.`, {
       actor: "system",
       meta: { disputes: items.map((i) => i.id) },
     });
   }
   return result;
-}
-
-// In-process scheduler. StorePilot runs as a single instance (SQLite on one
-// disk), so an hourly timer is enough; /cron/deadlines can also trigger a run.
-const HOUR = 60 * 60 * 1000;
-declare global {
-  // eslint-disable-next-line no-var
-  var __storepilotAlertTimer: ReturnType<typeof setInterval> | undefined;
-}
-
-export function startAlertScheduler() {
-  if (globalThis.__storepilotAlertTimer) return;
-  if (process.env.NODE_ENV === "test" || process.env.VITEST || process.env.DEADLINE_ALERTS === "off") return;
-  const tick = async () => {
-    try {
-      const r = await runDeadlineAlerts();
-      if (r.emails || r.failures) console.log("[alerts]", JSON.stringify(r));
-      const m = await runMonthlySummaries();
-      if (m.emails || m.failures) console.log("[summary]", JSON.stringify(m));
-    } catch (error) {
-      console.error("[alerts] run failed", error);
-    }
-  };
-  globalThis.__storepilotAlertTimer = setInterval(tick, HOUR);
-  globalThis.__storepilotAlertTimer.unref?.();
-  setTimeout(tick, 60_000).unref?.();
 }

@@ -9,6 +9,7 @@ export async function resetDb() {
   await prisma.shop.deleteMany();
   await prisma.gdprRequest.deleteMany();
   await prisma.session.deleteMany();
+  await prisma.jobLock.deleteMany();
 }
 
 export { prisma };

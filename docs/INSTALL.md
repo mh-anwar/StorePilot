@@ -117,7 +117,7 @@ distributed; Shopify doesn't allow Billing API charges from custom-distribution 
 | `RESEND_API_KEY` | no | Sends deadline alerts (Growth and Pro) and monthly summaries through [Resend](https://resend.com). Without it alerts are skipped |
 | `ALERTS_FROM_EMAIL` | with Resend | Sender address on a domain verified in Resend, e.g. `StorePilot <alerts@yourdomain.com>` |
 | `DEADLINE_ALERTS` | no | `off` stops the built-in hourly alert run |
-| `CRON_SECRET` | no | Enables `GET/POST /cron/deadlines` (with `Authorization: Bearer <secret>`) to trigger an alert run from an outside scheduler |
+| `CRON_SECRET` | no | Enables `GET/POST /cron/deadlines` (with `Authorization: Bearer <secret>`) to trigger an alert run from an outside scheduler. If a run is already going it answers `200 {"skipped":"locked"}` and sends nothing |
 
 ### Deadline alerts
 
@@ -131,7 +131,19 @@ the store's email unless they set another one.
 The same hourly run sends a **monthly summary** (every plan) early each month:
 disputes opened, responses sent, won and lost, money recovered, and anything
 still open. Quiet months are skipped and each store gets at most one per month.
-Merchants can turn it off in Settings.
+Merchants can turn it off in Settings. Months are calendar months in UTC, so the
+summary for November goes out in the first hour after 00:00 UTC on December 1.
+
+Only one email run happens at a time. Each run takes a lease in the database
+(the `JobLock` table, 15 minutes, extended while the run works), so the hourly
+timer, `/cron/deadlines` and a second instance during a deploy never send the
+same email twice. A crashed run's lease expires on its own. Every email also
+carries a Resend idempotency key, so if the server dies after Resend accepted an
+email but before it was recorded, the retry an hour later is dropped by Resend
+instead of reaching the merchant twice. Resend rate limits and server errors are
+retried a couple of times; a rejected address stops that month's summary from
+being retried and is noted in the store's activity log. The "Send test email"
+button in Settings never sends from the public demo.
 
 ## Other ways to run it
 

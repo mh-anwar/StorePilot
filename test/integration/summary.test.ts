@@ -33,6 +33,11 @@ async function storeWithDecember(plan: string, domain = "test-store.myshopify.co
   await prisma.dispute.update({ where: { id: won.id }, data: { finalizedOn: dec(10) } });
   await prisma.dispute.update({ where: { id: lost.id }, data: { finalizedOn: dec(15), evidenceSentOn: null } });
   await prisma.dispute.update({ where: { id: open.id }, data: { initiatedAt: dec(12) } });
+  // Open disputes are still answerable on the run date (fixture deadlines follow the real clock).
+  await prisma.dispute.updateMany({
+    where: { shopId: ctx.shop.id, status: "NEEDS_RESPONSE" },
+    data: { evidenceDueBy: new Date(Date.UTC(2031, 0, 10)) },
+  });
   return { ctx, won, lost, open };
 }
 
