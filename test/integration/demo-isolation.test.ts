@@ -125,6 +125,29 @@ it("sends crawlers without cookies to one shared store", async () => {
   expect(await prisma.shop.count({ where: { isDemo: true } })).toBe(1);
 }, 120_000);
 
+it("refuses writes to the shared crawler store", async () => {
+  const ua = "curl-bot/1.0";
+  const crawler = await demoContext(get(undefined, { userAgent: ua }));
+  const write = new Request("http://app.test/demo/billing", {
+    method: "POST",
+    body: new URLSearchParams({ plan: "pro" }),
+    headers: { "User-Agent": ua },
+  });
+  const refused = await billing(args(write)).then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(refused).toBeInstanceOf(Response);
+  expect((refused as Response).status).toBe(403);
+  const reset = new Request("http://app.test/demo/simulate", {
+    method: "POST",
+    body: new URLSearchParams({ intent: "reset" }),
+    headers: { "User-Agent": ua },
+  });
+  await expect(simulate(args(reset))).rejects.toBeInstanceOf(Response);
+  expect((await prisma.shop.findUniqueOrThrow({ where: { id: crawler.shop.id } })).plan).toBe(crawler.shop.plan);
+}, 120_000);
+
 it("sweeps idle and orphaned demo stores, and never a real shop", async () => {
   const real = await ensureShop("juniper-trail.myshopify.com");
   const a = await demoContext(get(A));

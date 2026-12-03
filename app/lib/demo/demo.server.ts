@@ -119,10 +119,22 @@ export function demoHeaders(request: Request): Headers {
   return headers;
 }
 
+/**
+ * The shared crawler store is what search engines and link previews show, and
+ * anyone can claim it with a bot-like User-Agent. Crawlers only read, so it
+ * takes no writes.
+ */
+function refuseCrawlerWrite(request: Request, id: string) {
+  if (id === CRAWLER_DEMO_ID && request.method !== "GET" && request.method !== "HEAD") {
+    throw new Response("The demo needs cookies to save changes.", { status: 403 });
+  }
+}
+
 /** This visitor's demo store, created and seeded on first use. */
 export function demoContext(request: Request): Promise<StoreContext> {
   if (!demoEnabled()) throw new Response("Demo is disabled on this server", { status: 404 });
   const { id } = visitor(request);
+  refuseCrawlerWrite(request, id);
   const r = registry();
   const pending = r.inflight.get(id);
   if (pending) return pending;
@@ -241,6 +253,7 @@ export async function sweepDemoStores(now = Date.now(), keepId?: string): Promis
 /** Starts this visitor's store over. The next request seeds a fresh one. */
 export async function resetDemo(request: Request) {
   const { id } = visitor(request);
+  refuseCrawlerWrite(request, id);
   const pending = registry().inflight.get(id);
   if (pending) await pending.catch(() => undefined);
   await dropStore(id);
