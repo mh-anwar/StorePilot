@@ -61,3 +61,18 @@ export function timeAgo(iso: string, now = Date.now()): string {
   const d = Math.round(h / 24);
   return d === 1 ? "yesterday" : `${d} days ago`;
 }
+
+/**
+ * An http(s) URL from store data (a carrier's tracking link), or null. Shopify
+ * accepts any string there, and React 18 doesn't block `javascript:` hrefs, so
+ * anything else must never reach an href.
+ */
+export function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw.trim());
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}

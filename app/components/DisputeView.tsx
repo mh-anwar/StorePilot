@@ -16,6 +16,7 @@ import {
   formatMoney,
   RECOMMENDATION_LABEL,
   RECOMMENDATION_TONE,
+  safeHttpUrl,
   scoreTone,
   STATUS_LABEL,
   STATUS_TONE,
@@ -434,6 +435,7 @@ function OrderFacts({ s }: { s: OrderSnapshot }) {
   const name = [s.customer?.firstName, s.customer?.lastName].filter(Boolean).join(" ");
   const fulfilment = s.fulfillments.find((f) => f.status !== "CANCELLED");
   const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
+  const trackingUrl = safeHttpUrl(fulfilment?.trackingUrl);
   return (
     <s-section heading="Evidence pack">
       <s-stack gap="small-200">
@@ -459,8 +461,8 @@ function OrderFacts({ s }: { s: OrderSnapshot }) {
               : "Not fulfilled"
           }
         />
-        {fulfilment?.trackingUrl ? (
-          <s-link href={fulfilment.trackingUrl} target="_blank">
+        {trackingUrl ? (
+          <s-link href={trackingUrl} target="_blank">
             {`Tracking ${fulfilment.trackingNumber ?? ""}`}
           </s-link>
         ) : null}
