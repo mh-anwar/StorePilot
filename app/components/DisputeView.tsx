@@ -18,6 +18,7 @@ import {
   formatMoney,
   RECOMMENDATION_LABEL,
   RECOMMENDATION_TONE,
+  safeHttpUrl,
   scoreTone,
   STATUS_LABEL,
   STATUS_TONE,
@@ -273,7 +274,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     <s-badge tone={latest.source === "AI" ? "info" : "neutral"}>
                       {latest.source === "AI" ? "Written by Claude" : latest.source === "TEMPLATE" ? "Template draft" : "Edited by you"}
                     </s-badge>
-                    <s-text color="subdued">{`Version ${latest.version} · ${timeAgo(latest.createdAt)}`}</s-text>
+                    <s-text color="subdued"><span suppressHydrationWarning>{`Version ${latest.version} · ${timeAgo(latest.createdAt)}`}</span></s-text>
                     {latest.submittedAt ? <s-badge tone="success">Submitted</s-badge> : latest.savedToShopifyAt ? <s-badge>Saved in Shopify</s-badge> : null}
                   </s-stack>
                   {fields.uncategorizedText?.trim() ? (
@@ -434,9 +435,11 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     <s-stack gap="none">
                       <s-text type={e.milestone ? "strong" : undefined}>{e.text}</s-text>
                       <s-text color="subdued">
-                        {e.milestone
-                          ? `${formatDate(e.at)}${e.upcoming ? ` · ${due.text}` : ""}`
-                          : `${timeAgo(e.at)}${e.actor ? ` · ${e.actor}` : ""}`}
+                        <span suppressHydrationWarning>
+                          {e.milestone
+                            ? `${formatDate(e.at)}${e.upcoming ? ` · ${due.text}` : ""}`
+                            : `${timeAgo(e.at)}${e.actor ? ` · ${e.actor}` : ""}`}
+                        </span>
                       </s-text>
                     </s-stack>
                   </s-stack>
@@ -526,6 +529,7 @@ function OrderFacts({ s }: { s: OrderSnapshot }) {
   const name = [s.customer?.firstName, s.customer?.lastName].filter(Boolean).join(" ");
   const fulfilment = s.fulfillments.find((f) => f.status !== "CANCELLED");
   const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
+  const trackingUrl = safeHttpUrl(fulfilment?.trackingUrl);
   return (
     <s-section heading="Evidence pack">
       <s-stack gap="small-200">
@@ -551,9 +555,9 @@ function OrderFacts({ s }: { s: OrderSnapshot }) {
               : "Not fulfilled"
           }
         />
-        {fulfilment?.trackingUrl ? (
-          <s-link href={fulfilment.trackingUrl} target="_blank">
-            {`Tracking ${fulfilment.trackingNumber ?? ""}`}
+        {trackingUrl ? (
+          <s-link href={trackingUrl} target="_blank">
+            {`Tracking ${fulfilment?.trackingNumber ?? ""}`}
           </s-link>
         ) : null}
         {refunded ? <Row label="Refunded" value={formatMoney(refunded, s.currencyCode)} /> : null}

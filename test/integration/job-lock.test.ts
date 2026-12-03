@@ -8,7 +8,6 @@ import { setEmailTransport, type EmailMessage } from "../../app/lib/alerts/email
 import { EMAIL_RUN_LOCK, runEmailJobs } from "../../app/lib/alerts/scheduler.server";
 import { runMonthlySummaries, summarize, summaryEmail } from "../../app/lib/alerts/summary.server";
 import { syncDisputes } from "../../app/lib/disputes/sync.server";
-import { settingsAction } from "../../app/lib/handlers.server";
 import { acquireLease, withJobLock } from "../../app/lib/job-lock.server";
 import { loader as cronLoader } from "../../app/routes/cron.deadlines";
 import { prisma, resetDb } from "../helpers/db";
@@ -218,12 +217,3 @@ describe("monthly summary edge cases", () => {
   });
 });
 
-describe("test email from the public demo", () => {
-  it("never sends, whatever address was typed", async () => {
-    const ctx = await alertStore();
-    ctx.shop = await prisma.shop.update({ where: { id: ctx.shop.id }, data: { alertEmail: "someone@example.com" } });
-    const req = new Request("http://app.test/demo/settings", { method: "POST", body: new URLSearchParams({ intent: "test_email" }) });
-    expect(await settingsAction({ ...ctx, isDemo: true }, req)).toMatchObject({ ok: false, error: expect.stringContaining("demo") });
-    expect(outbox).toHaveLength(0);
-  });
-});

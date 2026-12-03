@@ -4,6 +4,7 @@
 import { useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import type { SetupGuide as Guide } from "../lib/onboarding";
+import { Flash } from "./Flash";
 
 export function SetupGuide({ guide }: { guide: Guide }) {
   const fetcher = useFetcher<ActionResult>();
@@ -13,6 +14,8 @@ export function SetupGuide({ guide }: { guide: Guide }) {
   return (
     <s-section accessibilityLabel="Setup guide">
       <s-stack gap="base">
+        {/* This fetcher is separate from the page's, so its result (a failed import) shows here. */}
+        <Flash result={fetcher.data} />
         <s-stack direction="inline" justifyContent="space-between" alignItems="center">
           <s-heading>Get ready for your next dispute</s-heading>
           <s-button

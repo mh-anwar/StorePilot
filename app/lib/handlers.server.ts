@@ -5,14 +5,14 @@ import prisma from "../db.server";
 import { planFor } from "./billing/plans";
 import type { StoreContext } from "./context.server";
 import { buildPack, decide, draftEvidence, saveEdits, sendToShopify } from "./disputes/pack.server";
-import { fieldsFromForm } from "./disputes/evidence-input";
+import { FIELD_LABELS, fieldsFromForm, TEXT_FIELDS } from "./disputes/evidence-input";
 import { canBuildPack, draftView, latestDraft } from "./disputes/records.server";
 import { syncDisputes } from "./disputes/sync.server";
 import { csvFilename, disputesCsv } from "./disputes/csv";
-import { dashboardStats, disputeDetail, exportDisputes, listDisputes, recentActivity } from "./disputes/views.server";
+import { dashboardStats, disputeDetail, exportDisputes, listDisputes, lockedReason, recentActivity } from "./disputes/views.server";
 import { parseInboxQuery } from "./disputes/inbox-query";
 import { aiAvailable } from "./disputes/draft/ai.server";
-import { messageOf, PlanLimitError } from "./errors";
+import { messageOf, PlanLimitError, UserFacingError } from "./errors";
 import { emailConfigured, sendEmail } from "./alerts/email.server";
 import { privacyRequests } from "./gdpr.server";
 import { shouldAskForReview } from "./onboarding";
@@ -22,6 +22,9 @@ import type { ActionResult } from "./action-result";
 export type { ActionResult };
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const isEmail = (s: string) => s.length <= 254 && EMAIL_RE.test(s);
+/** Far longer than any store's real policy; stops a pasted novel from going into every pack. */
+const MAX_POLICY_CHARS = 100_000;
 
 export async function inboxLoader(ctx: StoreContext, request: Request) {
   const { tab, q } = parseInboxQuery(new URL(request.url).searchParams);
@@ -94,7 +97,11 @@ export async function inboxAction(ctx: StoreContext, request: Request): Promise<
 }
 
 export async function detailLoader(ctx: StoreContext, id: string) {
-  const detail = await disputeDetail(ctx, id);
+  const detail = await disputeDetail(ctx, id).catch((error) => {
+    // Unknown id, or another store's: a 404, not a 500 and a logged error.
+    if (error instanceof UserFacingError) throw new Response("Dispute not found", { status: 404 });
+    throw error;
+  });
   const plan = planFor(ctx.shop.plan);
   const allowance = await canBuildPack(ctx.shop);
   return {
@@ -109,9 +116,71 @@ export async function detailLoader(ctx: StoreContext, id: string) {
   };
 }
 
+/**
+ * Every intent the dispute page can send, and whether a locked dispute
+ * (submitted, closed, past its deadline, or erased: see lockedReason) refuses
+ * it. Spelled out per intent so a new one has to choose; anything not listed
+ * is an unknown action. "build" is also the page's "Refresh evidence" button,
+ * which keeps working while the dispute is open.
+ */
+const DETAIL_INTENTS: Record<string, { refusedWhenLocked: boolean }> = {
+  build: { refusedWhenLocked: true },
+  draft: { refusedWhenLocked: true },
+  save: { refusedWhenLocked: true },
+  save_shopify: { refusedWhenLocked: true },
+  submit: { refusedWhenLocked: true },
+  accept: { refusedWhenLocked: true },
+  fight: { refusedWhenLocked: true },
+  undecide: { refusedWhenLocked: true },
+};
+
+/**
+ * Disputes with a write to Shopify in progress. A double-clicked Submit or two
+ * tabs would otherwise both pass the "not submitted yet" check and send
+ * evidence twice. The app runs as one process on SQLite, so an in-memory set is
+ * enough. Pack builds don't need it: buildPack claims the first build in the
+ * database (snapshotAt), so racing builds count one pack whichever path they
+ * come from, including a Pro auto-draft.
+ */
+const busyDisputes = new Set<string>();
+const SERIALIZED_INTENTS = new Set(["submit", "save_shopify"]);
+
+/**
+ * The editor stops typing at 2,000-4,500 characters, but drafts quoting a long
+ * policy can run past that, so this is only a ceiling against hand-made
+ * requests (every save stores a new version).
+ */
+const MAX_FIELD_CHARS = 20_000;
+
 export async function detailAction(ctx: StoreContext, id: string, request: Request): Promise<ActionResult> {
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "");
+  const rule = Object.hasOwn(DETAIL_INTENTS, intent) ? DETAIL_INTENTS[intent] : null;
+  if (!rule) return { ok: false, error: "Unknown action." };
+  const serialized = SERIALIZED_INTENTS.has(intent);
+  if (serialized && busyDisputes.has(id)) {
+    return { ok: false, error: "StorePilot is still sending this dispute to Shopify. Wait a moment and reload the page." };
+  }
+  if (serialized) busyDisputes.add(id);
+  try {
+    const row = await prisma.dispute.findFirst({
+      where: { id, shopId: ctx.shop.id },
+      select: { status: true, evidenceSentOn: true, redactedAt: true, evidenceDueBy: true },
+    });
+    if (!row) return { ok: false, error: "That dispute doesn't exist in this store." };
+    if (rule.refusedWhenLocked) {
+      const locked = lockedReason(row);
+      if (locked) return { ok: false, error: locked };
+    }
+    return await runDetailIntent(ctx, id, intent, form);
+  } catch (error) {
+    return { ok: false, error: messageOf(error) };
+  } finally {
+    if (serialized) busyDisputes.delete(id);
+  }
+}
+
+async function runDetailIntent(ctx: StoreContext, id: string, intent: string, form: FormData): Promise<ActionResult> {
   try {
     switch (intent) {
       case "build": {
@@ -130,11 +199,13 @@ export async function detailAction(ctx: StoreContext, id: string, request: Reque
       case "save":
       case "save_shopify":
       case "submit": {
-        const owned = await prisma.dispute.findFirst({ where: { id, shopId: ctx.shop.id }, select: { id: true } });
-        if (!owned) return { ok: false, error: "That dispute doesn't exist in this store." };
         const current = await latestDraft(id);
         const base = current ? draftView(current).fields : {};
         const fields = fieldsFromForm(form, base);
+        const tooLong = TEXT_FIELDS.find((k) => (fields[k]?.length ?? 0) > MAX_FIELD_CHARS);
+        if (tooLong) {
+          return { ok: false, error: `${FIELD_LABELS[tooLong]} is too long (over ${MAX_FIELD_CHARS.toLocaleString("en-US")} characters).` };
+        }
         if (intent === "save") {
           const draft = await saveEdits(ctx, id, fields);
           return { ok: true, message: `Saved as v${draft.version}.` };
@@ -195,7 +266,8 @@ export async function settingsAction(ctx: StoreContext, request: Request): Promi
   const intent = String(form.get("intent") ?? "save");
   try {
     if (intent === "test_email") {
-      // The public demo lets anyone type an address, so it must never send real mail.
+      // The public demo lets anyone type an address, so it must never send real
+      // mail. SettingsView also hides the button there; this covers a hand-made request.
       if (ctx.isDemo) return { ok: false, error: "The demo doesn't send email. In your store this sends a test to your alert address." };
       if (!emailConfigured()) return { ok: false, error: "Emails aren't switched on for this StorePilot server yet." };
       const to = (ctx.shop.alertEmail ?? ctx.shop.email ?? "").trim();
@@ -215,17 +287,24 @@ export async function settingsAction(ctx: StoreContext, request: Request): Promi
       ctx.shop = await refreshShopDetails(fresh, ctx.admin);
       return { ok: true, message: "Policies reloaded from your store." };
     }
+    // Anything else would fall through to a save of an empty form and wipe the settings.
+    if (intent !== "save") return { ok: false, error: "Unknown action." };
     const min = Number(form.get("minFightAmount") ?? 0);
     const email = String(form.get("supportEmail") ?? "").trim();
-    if (email && !EMAIL_RE.test(email)) {
+    if (email && !isEmail(email)) {
       return { ok: false, error: "Support email doesn't look like an email address." };
     }
     const alertEmail = String(form.get("alertEmail") ?? "").trim();
-    if (alertEmail && !EMAIL_RE.test(alertEmail)) {
+    if (alertEmail && !isEmail(alertEmail)) {
       return { ok: false, error: "Alert email doesn't look like an email address." };
     }
     if (!Number.isFinite(min) || min < 0 || min > 100000) {
       return { ok: false, error: "Minimum amount must be between 0 and 100,000." };
+    }
+    for (const [key, label] of [["refundPolicy", "Refund policy"], ["shippingPolicy", "Shipping policy"]] as const) {
+      if (String(form.get(key) ?? "").length > MAX_POLICY_CHARS) {
+        return { ok: false, error: `${label} is too long (over ${MAX_POLICY_CHARS.toLocaleString("en-US")} characters).` };
+      }
     }
     await prisma.shop.update({
       where: { id: ctx.shop.id },
