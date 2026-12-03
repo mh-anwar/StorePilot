@@ -12,7 +12,7 @@ beforeEach(async () => {
 
 const post = (url: string, fields: Record<string, string>) =>
   new Request(`http://app.test${url}`, { method: "POST", body: new URLSearchParams(fields) });
-const run = (fn: typeof simulate, url: string, fields: Record<string, string>) =>
+const run = <R,>(fn: (args: Parameters<typeof simulate>[0]) => Promise<R>, url: string, fields: Record<string, string>) =>
   fn({ request: post(url, fields), params: {}, context: {} } as Parameters<typeof simulate>[0]);
 
 it("starts the demo over instead of growing without limit", async () => {
@@ -26,8 +26,8 @@ it("starts the demo over instead of growing without limit", async () => {
 
 it("won't store an inherited property name as the demo's plan", async () => {
   for (const plan of ["constructor", "toString", "__proto__"]) {
-    expect(await run(billing as typeof simulate, "/demo/billing", { plan })).toMatchObject({ ok: false });
+    expect(await run(billing, "/demo/billing", { plan })).toMatchObject({ ok: false });
   }
   expect((await prisma.shop.findFirstOrThrow()).plan).toBe("growth");
-  expect(await run(billing as typeof simulate, "/demo/billing", { plan: "pro" })).toMatchObject({ ok: true });
+  expect(await run(billing, "/demo/billing", { plan: "pro" })).toMatchObject({ ok: true });
 }, 60_000);

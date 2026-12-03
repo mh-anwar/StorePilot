@@ -230,7 +230,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     <s-badge tone={latest.source === "AI" ? "info" : "neutral"}>
                       {latest.source === "AI" ? "Written by Claude" : latest.source === "TEMPLATE" ? "Template draft" : "Edited by you"}
                     </s-badge>
-                    <s-text color="subdued">{`Version ${latest.version} · ${timeAgo(latest.createdAt)}`}</s-text>
+                    <s-text color="subdued"><span suppressHydrationWarning>{`Version ${latest.version} · ${timeAgo(latest.createdAt)}`}</span></s-text>
                     {latest.submittedAt ? <s-badge tone="success">Submitted</s-badge> : latest.savedToShopifyAt ? <s-badge>Saved in Shopify</s-badge> : null}
                   </s-stack>
 
@@ -369,7 +369,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                   {data.activity.map((a) => (
                     <s-stack key={a.id} gap="none">
                       <s-text>{a.message}</s-text>
-                      <s-text color="subdued">{`${timeAgo(a.createdAt)}${a.actor && a.actor !== "system" ? ` · ${a.actor}` : ""}`}</s-text>
+                      <s-text color="subdued"><span suppressHydrationWarning>{`${timeAgo(a.createdAt)}${a.actor && a.actor !== "system" ? ` · ${a.actor}` : ""}`}</span></s-text>
                     </s-stack>
                   ))}
                 </s-stack>
