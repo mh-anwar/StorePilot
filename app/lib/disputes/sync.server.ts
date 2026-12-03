@@ -38,16 +38,24 @@ function toRow(remote: RemoteDispute) {
   };
 }
 
-export async function upsertDispute(ctx: StoreContext, remote: RemoteDispute): Promise<UpsertResult> {
+export async function upsertDispute(ctx: StoreContext, remote: RemoteDispute, retried = false): Promise<UpsertResult> {
   const existing = await prisma.dispute.findUnique({
     where: { shopId_shopifyId: { shopId: ctx.shop.id, shopifyId: remote.id } },
   });
   const data = toRow(remote);
   if (!existing) {
-    const row = await prisma.dispute.create({
-      data: { ...data, shopId: ctx.shop.id, shopifyId: remote.id },
-    });
-    return { row, created: true, statusChanged: false, previousStatus: null };
+    try {
+      const row = await prisma.dispute.create({
+        data: { ...data, shopId: ctx.shop.id, shopifyId: remote.id },
+      });
+      return { row, created: true, statusChanged: false, previousStatus: null };
+    } catch (error) {
+      // The same disputes/create often arrives twice at once (the webhook is
+      // registered in shopify.app.toml and over the API). The loser updates
+      // the row the winner just made instead of failing with a 500.
+      if (!retried && (error as { code?: string }).code === "P2002") return upsertDispute(ctx, remote, true);
+      throw error;
+    }
   }
   // Webhook payloads don't carry the evidence id or order name; never blank
   // out what an earlier GraphQL read filled in. Deliveries can also arrive

@@ -85,3 +85,16 @@ describe("pack usage", () => {
     expect(await packsUsed(ctx.shop.id)).toBe(1);
   });
 });
+
+describe("duplicate deliveries", () => {
+  it("two disputes/create deliveries at once both succeed and create one row", async () => {
+    const ctx = await makeStore();
+    const { dispute, order } = incomingDemoDispute(NOW, 13);
+    ctx.admin.addDispute(dispute, order);
+    const payload = webhookPayloadFor(dispute);
+    const results = await Promise.all([handleDisputeWebhook(ctx, payload), handleDisputeWebhook(ctx, payload)]);
+    expect(results.filter((r) => r.created)).toHaveLength(1);
+    expect(await prisma.dispute.count()).toBe(1);
+    expect(await prisma.activity.count({ where: { kind: "dispute_opened" } })).toBe(1);
+  });
+});
