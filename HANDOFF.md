@@ -211,8 +211,11 @@ No cross-shop data leak found (every dispute read/write and the export are shop-
 - Submit `/sitemap.xml` to Google Search Console.
 
 ## Development left
+- Whole-branch review agent running (branch `t3/ultra-dec3-review`): merge-introduced bugs; merge its fixes when done.
 - After all merges: `pnpm prisma generate` once on the merged schema (worktrees shared one client), and
   `pnpm prisma migrate deploy` before integration tests.
+- Owner decisions listed above: `read_returns` scope; `shop/redact` after reinstall guard; late `app/uninstalled`.
+- Known, not fixed: dashboard/results sum mixed currencies; letter dates in UTC; calculator label shows uncapped %.
 
 ---
 
