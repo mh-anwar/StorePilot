@@ -63,6 +63,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
   const cur = stats.currencyCode;
   const syncing = fetcher.state !== "idle" && fetcher.formData?.get("intent") === "sync";
   const guide = setupGuide(data.setup, base);
+  const csv = useCsvDownload(`${base}/disputes.csv`);
   useReviewRequest(data.askForReview);
   const noDisputesYet = stats.total === 0 && tab === "open" && !q;
 
@@ -79,6 +80,11 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
       <s-button slot="secondary-actions" href={`${base}/settings`}>
         Settings
       </s-button>
+      {stats.total > 0 ? (
+        <s-button slot="secondary-actions" icon="export" loading={csv.busy || undefined} onClick={csv.download}>
+          Export CSV
+        </s-button>
+      ) : null}
       {guide.restorable ? (
         <s-button slot="secondary-actions" onClick={() => fetcher.submit({ intent: "show_setup" }, { method: "post" })}>
           Setup guide
@@ -87,6 +93,11 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
 
       <s-stack gap="base">
         <Flash result={fetcher.data} />
+        {csv.error ? (
+          <s-banner tone="critical" heading="The export didn't download">
+            {csv.error}
+          </s-banner>
+        ) : null}
         {guide.visible ? <SetupGuide guide={guide} /> : null}
         {stats.unanswered > 0 && stats.open > 0 ? (
           <s-banner tone="info" heading={`${formatMoney(stats.unansweredCents, cur)} was lost to disputes nobody answered`}>
@@ -288,6 +299,39 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
       </s-stack>
     </s-page>
   );
+}
+
+/**
+ * Downloads every dispute as CSV. Fetched rather than linked so the request
+ * carries App Bridge's session token inside Shopify admin, then saved from a
+ * blob URL.
+ */
+function useCsvDownload(href: string) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const download = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(href, { headers: { Accept: "text/csv" } });
+      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+      const blob = await res.blob();
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "storepilot-disputes.csv";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      setError(`${e instanceof Error ? e.message : "Something went wrong."} Try again in a moment.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, download: () => void download() };
 }
 
 /**

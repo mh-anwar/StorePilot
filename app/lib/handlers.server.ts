@@ -8,7 +8,8 @@ import { buildPack, decide, draftEvidence, saveEdits, sendToShopify } from "./di
 import { fieldsFromForm } from "./disputes/evidence-input";
 import { canBuildPack, draftView, latestDraft } from "./disputes/records.server";
 import { syncDisputes } from "./disputes/sync.server";
-import { dashboardStats, disputeDetail, listDisputes, recentActivity } from "./disputes/views.server";
+import { csvFilename, disputesCsv } from "./disputes/csv";
+import { dashboardStats, disputeDetail, exportDisputes, listDisputes, recentActivity } from "./disputes/views.server";
 import { parseInboxQuery } from "./disputes/inbox-query";
 import { aiAvailable } from "./disputes/draft/ai.server";
 import { messageOf, PlanLimitError } from "./errors";
@@ -51,6 +52,20 @@ export async function inboxLoader(ctx: StoreContext, request: Request) {
     },
     isDemo: ctx.isDemo,
   };
+}
+
+/** CSV of this store's disputes, filtered like the inbox (?tab=…&q=…; default all). */
+export async function disputesCsvExport(ctx: StoreContext, request: Request) {
+  const params = new URL(request.url).searchParams;
+  const { tab, q } = parseInboxQuery(params);
+  const rows = await exportDisputes(ctx, params.has("tab") ? tab : "all", q);
+  return new Response(disputesCsv(rows), {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${csvFilename()}"`,
+      "Cache-Control": "private, no-store",
+    },
+  });
 }
 
 export async function inboxAction(ctx: StoreContext, request: Request): Promise<ActionResult> {

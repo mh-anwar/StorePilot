@@ -5,6 +5,7 @@ import prisma from "../../db.server";
 import { planFor, packsRemaining } from "../billing/plans";
 import type { StoreContext } from "../context.server";
 import { UserFacingError } from "../errors";
+import type { CsvDispute } from "./csv";
 import { countUrgent, hoursLeft } from "./deadline";
 import { reasonLabel } from "./evidence";
 import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
@@ -83,6 +84,51 @@ export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q 
     decision: r.decision,
     hasDraft: r._count.drafts > 0,
   }));
+}
+
+/**
+ * Every dispute in this store matching the inbox filters, for the CSV export.
+ * Scoped to ctx.shop like every other read here; capped well above any
+ * real store's volume.
+ */
+export async function exportDisputes(ctx: StoreContext, tab: InboxTab = "all", q = ""): Promise<CsvDispute[]> {
+  const rows = await prisma.dispute.findMany({
+    where: { shopId: ctx.shop.id, ...statusWhere(tab) },
+    orderBy: [{ initiatedAt: "desc" }],
+    take: 10_000,
+  });
+  const searching = q.trim() !== "";
+  return rows
+    .filter((r) => {
+      if (!searching) return true;
+      const customer = snapshotOf(r)?.customer;
+      return matchesSearch(
+        {
+          orderName: r.orderName,
+          customerName: [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
+          customerEmail: customer?.email,
+          shopifyId: r.shopifyId,
+        },
+        q,
+      );
+    })
+    .map((r) => ({
+      shopifyId: r.shopifyId,
+      orderName: r.orderName,
+      type: r.type,
+      reason: r.reason,
+      reasonLabel: reasonLabel(r.reason as DisputeReason),
+      networkReasonCode: r.networkReasonCode,
+      status: r.status,
+      amountCents: r.amountCents,
+      currencyCode: r.currencyCode,
+      initiatedAt: r.initiatedAt,
+      evidenceDueBy: r.evidenceDueBy,
+      evidenceSentOn: r.evidenceSentOn,
+      finalizedOn: r.finalizedOn,
+      decision: r.decision,
+      score: r.score,
+    }));
 }
 
 export interface DashboardStats {
