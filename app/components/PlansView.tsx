@@ -1,9 +1,9 @@
 import { useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import { PLANS, type PlanKey } from "../lib/billing/plans";
+import { totalParts, type CurrencyAmount } from "../lib/disputes/money";
 import type { PlansRecord } from "../lib/disputes/views.server";
 import { Flash } from "./Flash";
-import { formatMoney } from "./format";
 
 export interface PlansData {
   current: PlanKey;
@@ -16,11 +16,24 @@ export interface PlansData {
 /** One line in the store's own numbers on why a plan pays for itself, or null. */
 export function recordLine(r: PlansRecord | undefined): string | null {
   if (!r) return null;
-  const money = (c: number) => formatMoney(c, r.currencyCode);
+  // Amounts are in the shop's currency; other currencies are named, not added in.
+  const money = (cents: number, other: CurrencyAmount[] | undefined) => {
+    const t = totalParts(cents, r.currencyCode, other);
+    return { amount: t.amount, plus: t.plus ? ` (${t.plus})` : "" };
+  };
   const parts: string[] = [];
-  if (r.open) parts.push(`${money(r.atStakeCents)} is at stake in ${r.open} open dispute${r.open === 1 ? "" : "s"}`);
-  if (r.unanswered) parts.push(`${money(r.unansweredCents)} was lost to disputes nobody answered`);
-  if (r.won) parts.push(`you have won back ${money(r.recoveredCents)} in disputes`);
+  if (r.open) {
+    const m = money(r.atStakeCents, r.other?.atStake);
+    parts.push(`${m.amount} is at stake in ${r.open} open dispute${r.open === 1 ? "" : "s"}${m.plus}`);
+  }
+  if (r.unanswered) {
+    const m = money(r.unansweredCents, r.other?.unanswered);
+    parts.push(`${m.amount} was lost to disputes nobody answered${m.plus}`);
+  }
+  if (r.won) {
+    const m = money(r.recoveredCents, r.other?.recovered);
+    parts.push(`you have won back ${m.amount} in disputes${m.plus}`);
+  }
   if (!parts.length) return null;
   const line = parts.join("; ");
   return `${line.charAt(0).toUpperCase()}${line.slice(1)}.`;

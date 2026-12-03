@@ -9,6 +9,7 @@ import type { CsvDispute } from "./csv";
 import { countUrgent, daysLeft, hoursLeft, lockedReason } from "./deadline";
 import { reasonLabel } from "./evidence";
 import { outcomesByMonth, outcomesByReason, type MonthBucket, type ReasonBucket } from "./stats";
+import { addAmount, type CurrencyAmount, type MoneyTotal } from "./money";
 import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
 import { assessmentOf, draftView, packsUsed, snapshotOf } from "./records.server";
 import type { DisputeReason } from "./types";
@@ -135,6 +136,8 @@ export interface DashboardStats {
   dueToday: number;
   /** Open, not accepted or answered, deadline already passed (Shopify hasn't closed it yet). */
   overdue: number;
+  // Amounts are in the shop's currency only (currencyCode below); disputes in
+  // other currencies are in `other`, per currency, and never added in.
   atStakeCents: number; // open amount
   recoveredCents: number; // won amount
   lostCents: number;
@@ -145,6 +148,8 @@ export interface DashboardStats {
   lost: number;
   winRate: number | null; // 0..100, of decided disputes
   currencyCode: string;
+  /** Disputes in currencies other than the shop's, for the same four amounts. */
+  other: { atStake: CurrencyAmount[]; recovered: CurrencyAmount[]; lost: CurrencyAmount[]; unanswered: CurrencyAmount[] };
   plan: { key: string; label: string; packsUsed: number; packsLimit: number | null; packsLeft: number | null };
   lastSyncedAt: string | null;
   /** The last 6 months, oldest first: outcomes by the month they closed. */
@@ -153,12 +158,15 @@ export interface DashboardStats {
   byReason: Array<ReasonBucket & { label: string }>;
 }
 
+const zero = (): MoneyTotal => ({ cents: 0, other: [] });
+
 export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats> {
   const rows = await prisma.dispute.findMany({
     where: { shopId: ctx.shop.id },
     select: {
       status: true,
       amountCents: true,
+      currencyCode: true,
       evidenceDueBy: true,
       decision: true,
       evidenceSentOn: true,
@@ -168,21 +176,22 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
     },
   });
   const now = new Date();
-  let open = 0, atStake = 0, recovered = 0, lostCents = 0, won = 0, lost = 0;
-  let unanswered = 0, unansweredCents = 0;
+  const cur = ctx.shop.currencyCode;
+  const atStake = zero(), recovered = zero(), lostMoney = zero(), unansweredMoney = zero();
+  let open = 0, won = 0, lost = 0, unanswered = 0;
   for (const r of rows) {
     if (r.status === "NEEDS_RESPONSE") {
       open++;
-      atStake += r.amountCents;
+      addAmount(atStake, r.amountCents, r.currencyCode, cur);
     } else if (r.status === "WON") {
       won++;
-      recovered += r.amountCents;
+      addAmount(recovered, r.amountCents, r.currencyCode, cur);
     } else if (r.status === "LOST") {
       lost++;
-      lostCents += r.amountCents;
+      addAmount(lostMoney, r.amountCents, r.currencyCode, cur);
       if (!r.evidenceSentOn) {
         unanswered++;
-        unansweredCents += r.amountCents;
+        addAmount(unansweredMoney, r.amountCents, r.currencyCode, cur);
       }
     }
   }
@@ -196,15 +205,21 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
     dueSoon: urgent.dueSoon,
     dueToday: urgent.dueToday,
     overdue: urgent.overdue,
-    atStakeCents: atStake,
-    recoveredCents: recovered,
-    lostCents,
+    atStakeCents: atStake.cents,
+    recoveredCents: recovered.cents,
+    lostCents: lostMoney.cents,
     unanswered,
-    unansweredCents,
+    unansweredCents: unansweredMoney.cents,
     won,
     lost,
     winRate: won + lost ? Math.round((won / (won + lost)) * 100) : null,
-    currencyCode: ctx.shop.currencyCode,
+    currencyCode: cur,
+    other: {
+      atStake: atStake.other,
+      recovered: recovered.other,
+      lost: lostMoney.other,
+      unanswered: unansweredMoney.other,
+    },
     plan: {
       key: plan.key,
       label: plan.label,
@@ -213,8 +228,8 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
       packsLeft: unlimited ? null : packsRemaining(plan, used),
     },
     lastSyncedAt: ctx.shop.lastSyncedAt?.toISOString() ?? null,
-    byMonth: outcomesByMonth(rows, 6, now),
-    byReason: outcomesByReason(rows).map((b) => ({ ...b, label: reasonLabel(b.reason as DisputeReason) })),
+    byMonth: outcomesByMonth(rows, 6, now, cur),
+    byReason: outcomesByReason(rows, cur).map((b) => ({ ...b, label: reasonLabel(b.reason as DisputeReason) })),
   };
 }
 
@@ -228,6 +243,7 @@ export function plansRecord(stats: DashboardStats) {
     atStakeCents: stats.atStakeCents,
     open: stats.open,
     currencyCode: stats.currencyCode,
+    other: stats.other,
   };
 }
 export type PlansRecord = ReturnType<typeof plansRecord>;

@@ -7,6 +7,7 @@ import type { ActionResult } from "../lib/action-result";
 import { deadlineLabel } from "../lib/disputes/deadline";
 import { INBOX_TAB_LABEL, inboxHref, type InboxTab } from "../lib/disputes/inbox-query";
 import type { DashboardStats, InboxRow } from "../lib/disputes/views.server";
+import { moneyWithOthers } from "../lib/disputes/money";
 import { monthLabel } from "../lib/disputes/stats";
 import { setupGuide, type SetupInput } from "../lib/onboarding";
 import { Flash } from "./Flash";
@@ -101,7 +102,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
         ) : null}
         {guide.visible ? <SetupGuide guide={guide} /> : null}
         {stats.unanswered > 0 && stats.open > 0 ? (
-          <s-banner tone="info" heading={`${formatMoney(stats.unansweredCents, cur)} was lost to disputes nobody answered`}>
+          <s-banner tone="info" heading={`${moneyWithOthers(stats.unansweredCents, cur, stats.other.unanswered)} was lost to disputes nobody answered`}>
             {`${stats.unanswered} past dispute${stats.unanswered === 1 ? "" : "s"} closed as lost without a response. `}
             The open ones below each show their deadline and how strong your evidence is, so they don't have to go the same way.
           </s-banner>
@@ -132,14 +133,14 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
           <Stat
             label="Needs response"
             value={String(stats.open)}
-            detail={`${formatMoney(stats.atStakeCents, cur)} at stake`}
+            detail={`${moneyWithOthers(stats.atStakeCents, cur, stats.other.atStake)} at stake`}
             tone={stats.dueSoon ? "critical" : undefined}
           />
-          <Stat label="Recovered" value={formatMoney(stats.recoveredCents, cur)} detail={`${stats.won} won`} tone="success" />
+          <Stat label="Recovered" value={moneyWithOthers(stats.recoveredCents, cur, stats.other.recovered)} detail={`${stats.won} won`} tone="success" />
           {stats.unanswered > 0 ? (
             <Stat
               label="Lost without a response"
-              value={formatMoney(stats.unansweredCents, cur)}
+              value={moneyWithOthers(stats.unansweredCents, cur, stats.other.unanswered)}
               detail={`${stats.unanswered} dispute${stats.unanswered === 1 ? "" : "s"} expired unanswered`}
               tone="critical"
             />
@@ -309,12 +310,14 @@ function Results({ stats }: { stats: DashboardStats }) {
   const cur = stats.currencyCode;
   const rate = (r: number | null) => (r === null ? "–" : `${r}%`);
   const decided = stats.byReason.filter((b) => b.won + b.lost > 0);
+  const mixed = stats.byMonth.some((m) => m.recoveredOther.length) || stats.byReason.some((b) => b.recoveredOther.length);
   return (
     <s-section heading="Results">
       <s-stack gap="base">
         <s-paragraph color="subdued">
           Disputes the bank decided, counted in the month they closed. Win rate is won out of won plus lost; accepted
           and refunded disputes aren&apos;t counted.
+          {mixed ? ` Amounts are in ${cur}; disputes in other currencies are listed after a "+", not converted.` : ""}
         </s-paragraph>
         <s-table>
           <s-table-header-row>
@@ -333,7 +336,7 @@ function Results({ stats }: { stats: DashboardStats }) {
                 <s-table-cell>{String(m.won)}</s-table-cell>
                 <s-table-cell>{String(m.lost)}</s-table-cell>
                 <s-table-cell>{rate(m.winRate)}</s-table-cell>
-                <s-table-cell>{formatMoney(m.recoveredCents, cur)}</s-table-cell>
+                <s-table-cell>{moneyWithOthers(m.recoveredCents, cur, m.recoveredOther)}</s-table-cell>
               </s-table-row>
             ))}
           </s-table-body>
@@ -356,7 +359,7 @@ function Results({ stats }: { stats: DashboardStats }) {
                   <s-table-cell>{String(b.won)}</s-table-cell>
                   <s-table-cell>{String(b.lost)}</s-table-cell>
                   <s-table-cell>{rate(b.winRate)}</s-table-cell>
-                  <s-table-cell>{formatMoney(b.recoveredCents, cur)}</s-table-cell>
+                  <s-table-cell>{moneyWithOthers(b.recoveredCents, cur, b.recoveredOther)}</s-table-cell>
                 </s-table-row>
               ))}
             </s-table-body>

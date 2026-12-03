@@ -228,8 +228,8 @@ describe("monthly summary edge cases", () => {
 
   it("doesn't headline a month with only losses as '0 new disputes'", () => {
     const quietButLost = {
-      opened: 0, openedCents: 0, answered: 0, won: 0, wonCents: 0, lost: 2,
-      unanswered: 2, unansweredCents: 5000, openNow: 0, currencyCode: "USD",
+      opened: 0, openedCents: 0, openedOther: [], answered: 0, won: 0, wonCents: 0, wonOther: [], lost: 2,
+      unanswered: 2, unansweredCents: 5000, unansweredOther: [], openNow: 0, currencyCode: "USD",
     };
     expect(summaryEmail("Juniper", "j.myshopify.com", "December 2030", quietButLost, "free").subject).toBe(
       "StorePilot in December 2030: 2 disputes closed",

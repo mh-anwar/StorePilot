@@ -14,7 +14,7 @@
 import prisma from "../../db.server";
 import { planFor, periodKey } from "../billing/plans";
 import { logActivity } from "../context.server";
-import { formatMoney } from "../disputes/evidence";
+import { moneyWithOthers, sumByCurrency, totalParts, type CurrencyAmount } from "../disputes/money";
 import type { Lease } from "../job-lock.server";
 import { adminAppUrl, summaryIdempotencyKey } from "./deadlines.server";
 import { emailConfigured, sendEmail } from "./email.server";
@@ -26,15 +26,21 @@ export function previousMonth(now: Date): { start: Date; end: Date; key: string;
   return { start, end, key: periodKey(start), label };
 }
 
+// Amounts (…Cents) are in the shop's currency only; disputes in other
+// currencies are in the matching …Other list and named separately in the
+// email, never added to the total.
 export interface MonthSummary {
   opened: number;
   openedCents: number;
+  openedOther: CurrencyAmount[];
   answered: number;
   won: number;
   wonCents: number;
+  wonOther: CurrencyAmount[];
   lost: number;
   unanswered: number;
   unansweredCents: number;
+  unansweredOther: CurrencyAmount[];
   openNow: number;
   currencyCode: string;
 }
@@ -48,11 +54,11 @@ export async function summarize(
 ): Promise<MonthSummary> {
   const inMonth = { gte: start, lt: end };
   const [opened, answered, finalized, openNow] = await Promise.all([
-    prisma.dispute.findMany({ where: { shopId, initiatedAt: inMonth }, select: { amountCents: true } }),
+    prisma.dispute.findMany({ where: { shopId, initiatedAt: inMonth }, select: { amountCents: true, currencyCode: true } }),
     prisma.dispute.count({ where: { shopId, evidenceSentOn: inMonth } }),
     prisma.dispute.findMany({
       where: { shopId, finalizedOn: inMonth, status: { in: ["WON", "LOST"] } },
-      select: { status: true, amountCents: true, evidenceSentOn: true },
+      select: { status: true, amountCents: true, currencyCode: true, evidenceSentOn: true },
     }),
     // Still answerable: not past its deadline, not sent, not accepted.
     prisma.dispute.count({
@@ -69,16 +75,21 @@ export async function summarize(
   const won = finalized.filter((d) => d.status === "WON");
   const lost = finalized.filter((d) => d.status === "LOST");
   const unanswered = lost.filter((d) => !d.evidenceSentOn);
-  const sum = (rows: Array<{ amountCents: number }>) => rows.reduce((s, r) => s + r.amountCents, 0);
+  const openedSum = sumByCurrency(opened, currencyCode);
+  const wonSum = sumByCurrency(won, currencyCode);
+  const unansweredSum = sumByCurrency(unanswered, currencyCode);
   return {
     opened: opened.length,
-    openedCents: sum(opened),
+    openedCents: openedSum.cents,
+    openedOther: openedSum.other,
     answered,
     won: won.length,
-    wonCents: sum(won),
+    wonCents: wonSum.cents,
+    wonOther: wonSum.other,
     lost: lost.length,
     unanswered: unanswered.length,
-    unansweredCents: sum(unanswered),
+    unansweredCents: unansweredSum.cents,
+    unansweredOther: unansweredSum.other,
     openNow,
     currencyCode,
   };
@@ -91,10 +102,14 @@ export function isQuiet(s: MonthSummary): boolean {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function summaryEmail(shopName: string, shopDomain: string, month: string, s: MonthSummary, plan: string) {
-  const money = (c: number) => formatMoney(c, s.currencyCode);
+  // "$264.00" or "$264.00, plus 1 dispute in EUR: €140.00"; never one sum across currencies.
+  const money = (c: number, other: CurrencyAmount[] | undefined) => {
+    const t = totalParts(c, s.currencyCode, other);
+    return t.plus ? `${t.amount}, ${t.plus}` : t.amount;
+  };
   const headline =
-    s.wonCents > 0
-      ? `${money(s.wonCents)} recovered`
+    s.wonCents > 0 || s.wonOther?.length
+      ? `${moneyWithOthers(s.wonCents, s.currencyCode, s.wonOther)} recovered`
       : s.answered > 0
         ? `${plural(s.answered, "dispute")} answered`
         : s.opened > 0
@@ -106,15 +121,15 @@ export function summaryEmail(shopName: string, shopDomain: string, month: string
     "",
     `Here's what happened with your Shopify Payments disputes in ${month}.`,
     "",
-    `- New disputes: ${s.opened}${s.opened ? ` (${money(s.openedCents)})` : ""}`,
+    `- New disputes: ${s.opened}${s.opened ? ` (${money(s.openedCents, s.openedOther)})` : ""}`,
     `- Responses sent to the bank: ${s.answered}`,
-    `- Won: ${s.won}${s.won ? ` (${money(s.wonCents)} back in your account)` : ""}`,
+    `- Won: ${s.won}${s.won ? ` (${money(s.wonCents, s.wonOther)} back in your account)` : ""}`,
     `- Lost: ${s.lost}`,
   ];
   if (s.unanswered) {
     lines.push(
       "",
-      `${plural(s.unanswered, "dispute")} (${money(s.unansweredCents)}) closed as lost without a response.` +
+      `${plural(s.unanswered, "dispute")} (${money(s.unansweredCents, s.unansweredOther)}) closed as lost without a response.` +
         (planFor(plan).deadlineAlerts
           ? " Deadline alerts are on, so check that the alert address in Settings is one you read."
           : " Growth and Pro send an email when a dispute arrives and again before its deadline, so this doesn't happen again."),

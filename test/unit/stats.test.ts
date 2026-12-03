@@ -37,8 +37,8 @@ describe("outcomesByMonth", () => {
   it("keeps empty months with no win rate", () => {
     const m = outcomesByMonth([], 2, now);
     expect(m).toEqual([
-      { month: "2026-11", opened: 0, won: 0, lost: 0, recoveredCents: 0, lostCents: 0, winRate: null },
-      { month: "2026-12", opened: 0, won: 0, lost: 0, recoveredCents: 0, lostCents: 0, winRate: null },
+      { month: "2026-11", opened: 0, won: 0, lost: 0, recoveredCents: 0, lostCents: 0, recoveredOther: [], lostOther: [], winRate: null },
+      { month: "2026-12", opened: 0, won: 0, lost: 0, recoveredCents: 0, lostCents: 0, recoveredOther: [], lostOther: [], winRate: null },
     ]);
   });
 });
@@ -62,4 +62,38 @@ describe("outcomesByReason", () => {
 
 it("labels months", () => {
   expect(monthLabel("2026-11")).toBe("Nov 2026");
+});
+
+describe("mixed currencies", () => {
+  it("sums only the shop's currency and keeps others apart, per currency", () => {
+    const rows = [
+      row({ status: "WON", amountCents: 5000, currencyCode: "USD", finalizedOn: "2026-12-02T00:00:00Z" }),
+      row({ status: "WON", amountCents: 9000, currencyCode: "EUR", finalizedOn: "2026-12-02T00:00:00Z" }),
+      row({ status: "WON", amountCents: 5000, currencyCode: "eur", finalizedOn: "2026-12-02T00:00:00Z" }),
+      row({ status: "WON", amountCents: 2000, currencyCode: "GBP", finalizedOn: "2026-12-02T00:00:00Z" }),
+      row({ status: "LOST", amountCents: 700, currencyCode: "CAD", finalizedOn: "2026-12-02T00:00:00Z" }),
+      row({ status: "LOST", amountCents: 300, currencyCode: null, finalizedOn: "2026-12-02T00:00:00Z" }),
+    ];
+    const [dec] = outcomesByMonth(rows, 1, now, "USD");
+    expect(dec).toMatchObject({ won: 4, lost: 2, winRate: 67, recoveredCents: 5000, lostCents: 300 });
+    expect(dec.recoveredOther).toEqual([
+      { currencyCode: "EUR", count: 2, cents: 14000 },
+      { currencyCode: "GBP", count: 1, cents: 2000 },
+    ]);
+    expect(dec.lostOther).toEqual([{ currencyCode: "CAD", count: 1, cents: 700 }]);
+
+    const [fraud] = outcomesByReason(rows, "USD");
+    expect(fraud.recoveredCents).toBe(5000);
+    expect(fraud.recoveredOther.map((o) => o.currencyCode)).toEqual(["EUR", "GBP"]);
+  });
+
+  it("without a shop currency, counts every amount as the shop's (old behaviour)", () => {
+    const [dec] = outcomesByMonth(
+      [row({ status: "WON", amountCents: 100, currencyCode: "EUR", finalizedOn: "2026-12-02T00:00:00Z" })],
+      1,
+      now,
+    );
+    expect(dec.recoveredCents).toBe(100);
+    expect(dec.recoveredOther).toEqual([]);
+  });
 });

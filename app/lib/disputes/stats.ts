@@ -1,10 +1,16 @@
 // Win rate and money recovered, by month and by reason code, for the
-// dashboard. Pure: rows in, numbers out.
+// dashboard. Pure: rows in, numbers out. Money sums are in the shop's
+// currency only; disputes in other currencies go in recoveredOther/lostOther
+// (see money.ts) so amounts in different currencies are never added together.
+
+import { addOther, isShopCurrency, type CurrencyAmount } from "./money";
 
 export interface OutcomeRow {
   status: string;
   reason: string;
   amountCents: number;
+  /** Missing means the shop's currency. */
+  currencyCode?: string | null;
   initiatedAt: Date | string;
   finalizedOn: Date | string | null;
 }
@@ -12,8 +18,14 @@ export interface OutcomeRow {
 export interface OutcomeBucket {
   won: number;
   lost: number;
+  /** Won amount in the shop's currency. */
   recoveredCents: number;
+  /** Lost amount in the shop's currency. */
   lostCents: number;
+  /** Won disputes in other currencies, per currency. */
+  recoveredOther: CurrencyAmount[];
+  /** Lost disputes in other currencies, per currency. */
+  lostOther: CurrencyAmount[];
   /** 0..100 of won + lost, null when nothing was decided. */
   winRate: number | null;
 }
@@ -33,16 +45,18 @@ export interface ReasonBucket extends OutcomeBucket {
 const monthOf = (v: Date | string) => new Date(v).toISOString().slice(0, 7);
 
 function empty(): OutcomeBucket {
-  return { won: 0, lost: 0, recoveredCents: 0, lostCents: 0, winRate: null };
+  return { won: 0, lost: 0, recoveredCents: 0, lostCents: 0, recoveredOther: [], lostOther: [], winRate: null };
 }
 
-function add(b: OutcomeBucket, r: OutcomeRow) {
+function add(b: OutcomeBucket, r: OutcomeRow, currency: string) {
   if (r.status === "WON") {
     b.won++;
-    b.recoveredCents += r.amountCents;
+    if (isShopCurrency(r.currencyCode, currency)) b.recoveredCents += r.amountCents;
+    else addOther(b.recoveredOther, r.currencyCode ?? "", r.amountCents);
   } else if (r.status === "LOST") {
     b.lost++;
-    b.lostCents += r.amountCents;
+    if (isShopCurrency(r.currencyCode, currency)) b.lostCents += r.amountCents;
+    else addOther(b.lostOther, r.currencyCode ?? "", r.amountCents);
   }
 }
 
@@ -63,8 +77,9 @@ export function lastMonths(months: number, now = new Date()): string[] {
 /**
  * Outcomes counted in the month the dispute closed (finalizedOn, or the month
  * it opened if Shopify didn't say); "opened" counts by the month it opened.
+ * `currency` is the shop's currency; with none, every amount counts as its.
  */
-export function outcomesByMonth(rows: OutcomeRow[], months = 6, now = new Date()): MonthBucket[] {
+export function outcomesByMonth(rows: OutcomeRow[], months = 6, now = new Date(), currency = ""): MonthBucket[] {
   const keys = lastMonths(months, now);
   const byKey = new Map<string, MonthBucket>(keys.map((month) => [month, { month, opened: 0, ...empty() }]));
   for (const r of rows) {
@@ -72,7 +87,7 @@ export function outcomesByMonth(rows: OutcomeRow[], months = 6, now = new Date()
     if (opened) opened.opened++;
     if (r.status !== "WON" && r.status !== "LOST") continue;
     const closed = byKey.get(monthOf(r.finalizedOn ?? r.initiatedAt));
-    if (closed) add(closed, r);
+    if (closed) add(closed, r, currency);
   }
   const out = [...byKey.values()];
   out.forEach(rate);
@@ -80,7 +95,7 @@ export function outcomesByMonth(rows: OutcomeRow[], months = 6, now = new Date()
 }
 
 /** One row per reason code seen, most disputes first. */
-export function outcomesByReason(rows: OutcomeRow[]): ReasonBucket[] {
+export function outcomesByReason(rows: OutcomeRow[], currency = ""): ReasonBucket[] {
   const byReason = new Map<string, ReasonBucket>();
   for (const r of rows) {
     let b = byReason.get(r.reason);
@@ -89,7 +104,7 @@ export function outcomesByReason(rows: OutcomeRow[]): ReasonBucket[] {
       byReason.set(r.reason, b);
     }
     b.total++;
-    add(b, r);
+    add(b, r, currency);
   }
   const out = [...byReason.values()];
   out.forEach(rate);
