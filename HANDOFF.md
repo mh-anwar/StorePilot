@@ -188,7 +188,21 @@ No cross-shop data leak found (every dispute read/write and the export are shop-
 ### Docs (branch `t3/ultra-dec3-docs`)
 - af1271c README, 5980dae INSTALL "Updating" section, b155745 listing details (494/500), 2fc4dc6 GROWTH_PLAN §9,
   964e10b landing "How it works" steps. Test: `test/unit/listing.test.ts`, `test/unit/landing-jsonld.test.ts`; read them.
-- README says the demo is one shared store: update if the per-visitor demo branch is merged.
+
+### Per-visitor demo stores (branch `t3/ultra-dec3-demo-isolation`)
+- e3feb8e `sp_demo` cookie (128-bit, httpOnly, Lax, Path=/, 7 days, Secure over https) → own store
+  `demo-<id>.storepilot.local`, own mock admin, own simulate count; reset only yours; idle >24h swept (only `isDemo`);
+  cap 500 (LRU recycle), 120 new stores/min then 503; cookieless crawlers share one store; `ensureShop` refuses demo domains.
+  New `app/lib/demo/visitor.ts`, rewritten `demo.server.ts`, all `demo*.tsx` routes.
+- 808c3dd tests `test/unit/demo-visitor.test.ts`, `test/integration/demo-isolation.test.ts` (passed in its worktree).
+- d2c11a3 listing script no longer resets the demo from a separate context; privacy page mentions the cookie.
+- Test: those two + integration `demo.test.ts`, `demo-guards.test.ts`; then `pnpm walkthrough`, `pnpm screenshots:listing`.
+  Manual: two browsers (normal + private) on `/demo`: plan change, settings, simulate, submit in A; B sees none;
+  reset A, B unchanged; `Set-Cookie` only on first response; client-side navigation keeps the store; `/demo/settings`
+  shows `storepilot-demo.myshopify.com`.
+- Risks: in-memory state assumes one process per DB (two machines would sweep each other's stores); stores lost on
+  restart; memory at 500 stores unmeasured; Secure flag behind Fly/Render proxy untested; shared dispute links land on inbox.
+- Owner: confirm the privacy page wording about the cookie.
 
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
