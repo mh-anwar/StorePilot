@@ -13,6 +13,8 @@ import { chromium, type Page } from "playwright-core";
 const BASE = process.env.BASE_URL ?? "http://127.0.0.1:3457";
 const OUT = "docs/screenshots";
 const SHOTS = process.env.SCREENSHOTS !== "off";
+// Rows of the disputes table only (the Results tables have rows too).
+const DISPUTE_ROW = "s-table-row[clickdelegate^=\"dispute-\"]";
 
 function check(condition: unknown, message: string) {
   if (!condition) throw new Error(`walkthrough: ${message}`);
@@ -57,8 +59,8 @@ async function main() {
     await settle(page);
     check(await page.getByText("Needs response").filter({ visible: true }).first().isVisible(), "inbox renders");
     // The reset reloads the inbox; wait for the rows rather than counting mid-render.
-    await page.locator("s-table-row").nth(7).waitFor({ timeout: 15_000 });
-    check((await page.locator("s-table-row").count()) === 8, "eight disputes need a response");
+    await page.locator(DISPUTE_ROW).nth(7).waitFor({ timeout: 15_000 });
+    check((await page.locator(DISPUTE_ROW).count()) === 8, "eight disputes need a response");
     check(
       await page.getByText("Lost without a response").filter({ visible: true }).first().isVisible(),
       "home shows money lost to unanswered disputes",
@@ -108,7 +110,7 @@ async function main() {
     await page.getByRole("button", { name: "Simulate bank decisions" }).click();
     await page.waitForURL(/tab=closed/);
     await settle(page);
-    check((await page.locator("s-table-row").count()) === 3, "closed tab now holds three disputes");
+    check((await page.locator(DISPUTE_ROW).count()) === 3, "closed tab now holds three disputes");
 
     await page.goto(`${BASE}/demo/billing`);
     await settle(page);

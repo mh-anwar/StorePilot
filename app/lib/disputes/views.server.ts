@@ -5,18 +5,15 @@ import prisma from "../../db.server";
 import { planFor, packsRemaining } from "../billing/plans";
 import type { StoreContext } from "../context.server";
 import { UserFacingError } from "../errors";
+import type { CsvDispute } from "./csv";
+import { countUrgent, hoursLeft } from "./deadline";
 import { reasonLabel } from "./evidence";
+import { outcomesByMonth, outcomesByReason, type MonthBucket, type ReasonBucket } from "./stats";
+import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
 import { assessmentOf, draftView, packsUsed, snapshotOf } from "./records.server";
 import type { DisputeReason } from "./types";
 
-export type InboxTab = "open" | "submitted" | "closed" | "all";
-
-const TAB_WHERE: Record<InboxTab, object> = {
-  open: { status: "NEEDS_RESPONSE" },
-  submitted: { status: "UNDER_REVIEW" },
-  closed: { status: { in: ["WON", "LOST", "ACCEPTED", "CHARGE_REFUNDED"] } },
-  all: {},
-};
+export type { InboxTab };
 
 export interface InboxRow {
   id: string;
@@ -30,6 +27,8 @@ export interface InboxRow {
   initiatedAt: string;
   evidenceDueBy: string | null;
   daysLeft: number | null;
+  /** Whole hours to the deadline (negative once passed); null unless the dispute needs a response. */
+  hoursLeft: number | null;
   score: number | null;
   recommendation: string | null;
   decision: string | null;
@@ -47,13 +46,32 @@ export function daysLeft(due: Date | null, now = new Date()): number | null {
   return Math.floor((due.getTime() - now.getTime()) / 86_400_000);
 }
 
-export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open"): Promise<InboxRow[]> {
-  const rows = await prisma.dispute.findMany({
-    where: { shopId: ctx.shop.id, ...TAB_WHERE[tab] },
+export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q = ""): Promise<InboxRow[]> {
+  const searching = q.trim() !== "";
+  const found = await prisma.dispute.findMany({
+    where: { shopId: ctx.shop.id, ...statusWhere(tab) },
     orderBy: tab === "open" ? [{ evidenceDueBy: "asc" }] : [{ initiatedAt: "desc" }],
     include: { _count: { select: { drafts: true } } },
-    take: 200,
+    // Customer names live in the evidence pack JSON, so search filters in memory
+    // over a wider window than the plain list shows.
+    take: searching ? 2000 : 200,
   });
+  const rows = searching
+    ? found
+        .filter((r) => {
+          const customer = snapshotOf(r)?.customer;
+          return matchesSearch(
+            {
+              orderName: r.orderName,
+              customerName: [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
+              customerEmail: customer?.email,
+              shopifyId: r.shopifyId,
+            },
+            q,
+          );
+        })
+        .slice(0, 200)
+    : found;
   const now = new Date();
   return rows.map((r) => ({
     id: r.id,
@@ -67,6 +85,7 @@ export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open"): P
     initiatedAt: r.initiatedAt.toISOString(),
     evidenceDueBy: r.evidenceDueBy?.toISOString() ?? null,
     daysLeft: r.status === "NEEDS_RESPONSE" ? daysLeft(r.evidenceDueBy, now) : null,
+    hoursLeft: r.status === "NEEDS_RESPONSE" ? hoursLeft(r.evidenceDueBy, now) : null,
     score: r.score,
     recommendation: r.recommendation,
     decision: r.decision,
@@ -74,10 +93,59 @@ export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open"): P
   }));
 }
 
+/**
+ * Every dispute in this store matching the inbox filters, for the CSV export.
+ * Scoped to ctx.shop like every other read here; capped well above any
+ * real store's volume.
+ */
+export async function exportDisputes(ctx: StoreContext, tab: InboxTab = "all", q = ""): Promise<CsvDispute[]> {
+  const rows = await prisma.dispute.findMany({
+    where: { shopId: ctx.shop.id, ...statusWhere(tab) },
+    orderBy: [{ initiatedAt: "desc" }],
+    take: 10_000,
+  });
+  const searching = q.trim() !== "";
+  return rows
+    .filter((r) => {
+      if (!searching) return true;
+      const customer = snapshotOf(r)?.customer;
+      return matchesSearch(
+        {
+          orderName: r.orderName,
+          customerName: [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
+          customerEmail: customer?.email,
+          shopifyId: r.shopifyId,
+        },
+        q,
+      );
+    })
+    .map((r) => ({
+      shopifyId: r.shopifyId,
+      orderName: r.orderName,
+      type: r.type,
+      reason: r.reason,
+      reasonLabel: reasonLabel(r.reason as DisputeReason),
+      networkReasonCode: r.networkReasonCode,
+      status: r.status,
+      amountCents: r.amountCents,
+      currencyCode: r.currencyCode,
+      initiatedAt: r.initiatedAt,
+      evidenceDueBy: r.evidenceDueBy,
+      evidenceSentOn: r.evidenceSentOn,
+      finalizedOn: r.finalizedOn,
+      decision: r.decision,
+      score: r.score,
+    }));
+}
+
 export interface DashboardStats {
   total: number; // every dispute on record, any status
   open: number;
   dueSoon: number; // open, due within 3 days
+  /** Open, not accepted or answered, due within the next 24 hours. */
+  dueToday: number;
+  /** Open, not accepted or answered, deadline already passed (Shopify hasn't closed it yet). */
+  overdue: number;
   atStakeCents: number; // open amount
   recoveredCents: number; // won amount
   lostCents: number;
@@ -90,12 +158,25 @@ export interface DashboardStats {
   currencyCode: string;
   plan: { key: string; label: string; packsUsed: number; packsLimit: number | null; packsLeft: number | null };
   lastSyncedAt: string | null;
+  /** The last 6 months, oldest first: outcomes by the month they closed. */
+  byMonth: MonthBucket[];
+  /** Every reason code seen, most disputes first. */
+  byReason: Array<ReasonBucket & { label: string }>;
 }
 
 export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats> {
   const rows = await prisma.dispute.findMany({
     where: { shopId: ctx.shop.id },
-    select: { status: true, amountCents: true, evidenceDueBy: true, decision: true, evidenceSentOn: true },
+    select: {
+      status: true,
+      amountCents: true,
+      evidenceDueBy: true,
+      decision: true,
+      evidenceSentOn: true,
+      reason: true,
+      initiatedAt: true,
+      finalizedOn: true,
+    },
   });
   const now = new Date();
   let open = 0, dueSoon = 0, atStake = 0, recovered = 0, lostCents = 0, won = 0, lost = 0;
@@ -118,6 +199,7 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
       }
     }
   }
+  const urgent = countUrgent(rows, now);
   const plan = planFor(ctx.shop.plan);
   const used = await packsUsed(ctx.shop.id);
   const unlimited = !Number.isFinite(plan.packsPerMonth);
@@ -125,6 +207,8 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
     total: rows.length,
     open,
     dueSoon,
+    dueToday: urgent.dueToday,
+    overdue: urgent.overdue,
     atStakeCents: atStake,
     recoveredCents: recovered,
     lostCents,
@@ -142,6 +226,8 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
       packsLeft: unlimited ? null : packsRemaining(plan, used),
     },
     lastSyncedAt: ctx.shop.lastSyncedAt?.toISOString() ?? null,
+    byMonth: outcomesByMonth(rows, 6, now),
+    byReason: outcomesByReason(rows).map((b) => ({ ...b, label: reasonLabel(b.reason as DisputeReason) })),
   };
 }
 
@@ -191,6 +277,7 @@ export async function disputeDetail(ctx: StoreContext, disputeId: string) {
       evidenceSentOn: row.evidenceSentOn?.toISOString() ?? null,
       finalizedOn: row.finalizedOn?.toISOString() ?? null,
       daysLeft: row.status === "NEEDS_RESPONSE" ? daysLeft(row.evidenceDueBy) : null,
+      hoursLeft: row.status === "NEEDS_RESPONSE" ? hoursLeft(row.evidenceDueBy) : null,
       decision: row.decision,
       redactedAt: row.redactedAt?.toISOString() ?? null,
       snapshotAt: row.snapshotAt?.toISOString() ?? null,

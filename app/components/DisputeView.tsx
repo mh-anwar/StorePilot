@@ -5,13 +5,15 @@ import { useMemo, useState } from "react";
 import { useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import { FIELD_LABELS, TEXT_FIELDS } from "../lib/disputes/evidence-input";
+import { evidenceProgress, fixHint } from "../lib/disputes/fix-hints";
+import { disputeTimeline } from "../lib/disputes/timeline";
 import type { DraftView } from "../lib/disputes/records.server";
 import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disputes/types";
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { Flash } from "./Flash";
 import { capitalize } from "./Inbox";
+import { deadlineLabel } from "../lib/disputes/deadline";
 import {
-  dueLabel,
   formatDate,
   formatMoney,
   RECOMMENDATION_LABEL,
@@ -40,6 +42,7 @@ export interface DetailData {
     evidenceSentOn: string | null;
     finalizedOn: string | null;
     daysLeft: number | null;
+    hoursLeft: number | null;
     decision: string | null;
     redactedAt: string | null;
     snapshotAt: string | null;
@@ -97,6 +100,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   const [showAll, setShowAll] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmRedraft, setConfirmRedraft] = useState(false);
+  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   const busy = fetcher.state !== "idle";
   const pending = fetcher.formData?.get("intent");
 
@@ -121,7 +125,9 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   const run = (intent: string, withFields = false) =>
     fetcher.submit({ intent, ...(withFields ? normalizeForSubmit(fields) : {}) }, { method: "post" });
 
-  const due = dueLabel(d.daysLeft);
+  const due = deadlineLabel(d.hoursLeft);
+  const progress = assessment ? evidenceProgress(assessment.checklist) : null;
+  const timeline = useMemo(() => disputeTimeline(d, data.activity), [d, data.activity]);
   const heading = `${d.orderName ?? "Dispute"} · ${capitalize(d.reasonLabel)}`;
 
   return (
@@ -185,17 +191,55 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                       </s-link>
                     ) : null}
                   </s-stack>
+                  {progress ? (
+                    <s-stack gap="small-200">
+                      <s-progress
+                        value={progress.strong}
+                        max={progress.total}
+                        tone={progress.strong === progress.total ? "success" : progress.missing > progress.strong ? "critical" : "caution"}
+                        accessibilityLabel="Evidence completeness"
+                      />
+                      <s-text color="subdued">
+                        {`${progress.strong} of ${progress.total} strong` +
+                          (progress.weak ? ` · ${progress.weak} weak` : "") +
+                          (progress.missing ? ` · ${progress.missing} missing` : "")}
+                      </s-text>
+                    </s-stack>
+                  ) : null}
                   <s-stack gap="small-200">
-                    {assessment.checklist.map((item) => (
-                      <s-stack key={item.key} direction="inline" gap="small-200" alignItems="start">
-                        <s-icon type={STATUS_ICON[item.status]} tone={STATUS_TONE_ITEM[item.status]} />
-                        <s-stack gap="none">
-                          <s-text type="strong">{item.label}</s-text>
-                          <s-text color="subdued">{item.detail}</s-text>
+                    {assessment.checklist.map((item) => {
+                      const hint = editable ? fixHint(item) : null;
+                      return (
+                        <s-stack key={item.key} direction="inline" gap="small-200" alignItems="start">
+                          <s-icon type={STATUS_ICON[item.status]} tone={STATUS_TONE_ITEM[item.status]} />
+                          <s-stack gap="none">
+                            <s-text type="strong">{item.label}</s-text>
+                            <s-text color="subdued">{item.detail}</s-text>
+                            {hint ? (
+                              <s-text>
+                                {`How to fix: ${hint.text} `}
+                                {hint.kind === "settings" ? <s-link href={`${base}/settings`}>Open settings</s-link> : null}
+                              </s-text>
+                            ) : null}
+                          </s-stack>
                         </s-stack>
-                      </s-stack>
-                    ))}
+                      );
+                    })}
                   </s-stack>
+                  {editable && progress && progress.fixable > 0 ? (
+                    <s-box padding="base" background="subdued" borderRadius="base">
+                      <s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between">
+                        <s-text>
+                          {`Fixed something in Shopify? Refresh to read the order again. It's free and doesn't use a pack.${
+                            d.snapshotAt ? ` Last read ${timeAgo(d.snapshotAt)}.` : ""
+                          }`}
+                        </s-text>
+                        <s-button icon="refresh" loading={(busy && pending === "build") || undefined} onClick={() => run("build")}>
+                          Refresh evidence
+                        </s-button>
+                      </s-stack>
+                    </s-box>
+                  ) : null}
                 </s-stack>
               ) : (
                 <s-paragraph color="subdued">
@@ -232,6 +276,26 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     <s-text color="subdued">{`Version ${latest.version} · ${timeAgo(latest.createdAt)}`}</s-text>
                     {latest.submittedAt ? <s-badge tone="success">Submitted</s-badge> : latest.savedToShopifyAt ? <s-badge>Saved in Shopify</s-badge> : null}
                   </s-stack>
+                  {fields.uncategorizedText?.trim() ? (
+                    <s-stack direction="inline" gap="small-200" alignItems="center">
+                      <s-button
+                        variant="tertiary"
+                        icon="clipboard"
+                        onClick={() => {
+                          void copyText(fields.uncategorizedText ?? "").then((ok) => {
+                            setCopied(ok ? "ok" : "failed");
+                            if (ok && typeof shopify !== "undefined") shopify.toast?.show("Letter copied");
+                          });
+                        }}
+                      >
+                        Copy letter
+                      </s-button>
+                      {copied === "ok" ? <s-text color="subdued">Copied to the clipboard.</s-text> : null}
+                      {copied === "failed" ? (
+                        <s-text tone="critical">Your browser blocked copying. Select the text below and copy it instead.</s-text>
+                      ) : null}
+                    </s-stack>
+                  ) : null}
 
                   {latest.notes.length ? (
                     <s-banner tone="info" heading="Before you submit">
@@ -362,24 +426,52 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
 
             {snapshot ? <OrderFacts s={snapshot} /> : null}
 
-            {data.activity.length ? (
-              <s-section heading="History">
-                <s-stack gap="small-200">
-                  {data.activity.map((a) => (
-                    <s-stack key={a.id} gap="none">
-                      <s-text>{a.message}</s-text>
-                      <s-text color="subdued">{`${timeAgo(a.createdAt)}${a.actor && a.actor !== "system" ? ` · ${a.actor}` : ""}`}</s-text>
+            <s-section heading="Timeline">
+              <s-stack gap="small-200">
+                {timeline.map((e) => (
+                  <s-stack key={e.id} direction="inline" gap="small-200" alignItems="start">
+                    <s-icon type={e.icon} tone={e.tone === "neutral" ? undefined : e.tone} />
+                    <s-stack gap="none">
+                      <s-text type={e.milestone ? "strong" : undefined}>{e.text}</s-text>
+                      <s-text color="subdued">
+                        {e.milestone
+                          ? `${formatDate(e.at)}${e.upcoming ? ` · ${due.text}` : ""}`
+                          : `${timeAgo(e.at)}${e.actor ? ` · ${e.actor}` : ""}`}
+                      </s-text>
                     </s-stack>
-                  ))}
-                </s-stack>
-              </s-section>
-            ) : null}
+                  </s-stack>
+                ))}
+              </s-stack>
+            </s-section>
           </s-stack>
         </s-grid>
         </s-query-container>
       </s-stack>
     </s-page>
   );
+}
+
+/** Clipboard API first; the hidden-textarea fallback covers iframes without clipboard permission. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
 }
 
 /** Empty fields must be sent too, so clearing a field actually clears it. */
@@ -399,7 +491,7 @@ function StatusBanner({ data }: { data: DetailData }) {
         {`Sent ${formatDate(d.evidenceSentOn)}. Banks usually decide within 60-75 days; StorePilot updates this page when Shopify does.`}
       </s-banner>
     );
-  if (d.status === "NEEDS_RESPONSE" && d.daysLeft !== null && d.daysLeft < 0)
+  if (d.status === "NEEDS_RESPONSE" && d.hoursLeft !== null && d.hoursLeft < 0)
     return <s-banner tone="critical" heading="The evidence deadline has passed">Shopify no longer accepts a response for this dispute.</s-banner>;
   if (d.decision === "ACCEPT")
     return <s-banner tone="info" heading="You chose not to fight this one">It will close when the deadline passes. You can change your mind until then.</s-banner>;

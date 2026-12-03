@@ -83,10 +83,22 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
           <s-stack gap="base">
             <s-paragraph color="subdued">
               Loaded from your store&apos;s published policies. Edit them here if the bank should see a shorter or more
-              specific version.
+              specific version. Your store itself doesn&apos;t change.
             </s-paragraph>
-            <s-text-area label="Refund policy" rows={5} value={form.refundPolicy} onInput={set("refundPolicy")} />
-            <s-text-area label="Shipping policy" rows={5} value={form.shippingPolicy} onInput={set("shippingPolicy")} />
+            <s-text-area
+              label="Refund policy"
+              details="Quoted in responses to 'not as described', 'credit not processed' and subscription disputes. Evidence packs built after you save use this text; press Refresh evidence on an open dispute to use it there."
+              rows={5}
+              value={form.refundPolicy}
+              onInput={set("refundPolicy")}
+            />
+            <s-text-area
+              label="Shipping policy"
+              details="Quoted in responses to 'item not received' disputes, where the bank checks what you promised about delivery."
+              rows={5}
+              value={form.shippingPolicy}
+              onInput={set("shippingPolicy")}
+            />
             <s-button
               variant="tertiary"
               loading={(busy && fetcher.formData?.get("intent") === "reload_policies") || undefined}
@@ -101,19 +113,20 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
           <s-stack gap="base">
             <s-email-field
               label="Support email"
-              details="Shown in responses as the address the customer could have used to reach you."
+              details="Shown in responses as the address the customer could have used to reach you. Banks look for proof the customer could have asked you first."
               value={form.supportEmail}
               onInput={set("supportEmail")}
             />
             <s-number-field
               label={`Don't recommend fighting disputes under (${data.shop.currencyCode})`}
-              details="Below this amount StorePilot recommends accepting unless the evidence is very strong."
+              details="Below this amount StorePilot recommends accepting unless the evidence is very strong. It only changes the recommendation: you can still fight any dispute."
               min={0}
               value={form.minFightAmount}
               onInput={set("minFightAmount")}
             />
             <s-checkbox
               label="Draft a response as soon as a dispute arrives (Pro)"
+              details="StorePilot builds the evidence pack and writes a draft when Shopify reports a new dispute. Nothing is sent to the bank until you press Submit."
               checked={(form.autoDraft) || undefined}
               disabled={(data.plan !== "pro") || undefined}
               onChange={(e) => {
@@ -148,6 +161,7 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
             ) : null}
             <s-checkbox
               label="Email me about dispute deadlines"
+              details="One email when a dispute arrives, then reminders 7, 3 and 1 day before its deadline."
               checked={(form.deadlineAlerts) || undefined}
               disabled={(!data.planHasAlerts) || undefined}
               onChange={(e) => {
@@ -157,6 +171,7 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
             />
             <s-checkbox
               label="Monthly summary: disputes, responses and money recovered last month"
+              details="Sent early each month when last month had any dispute activity."
               checked={(form.monthlySummary) || undefined}
               onChange={(e) => {
                 const checked = e.currentTarget.checked;
