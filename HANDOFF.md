@@ -18,6 +18,19 @@ BASE_URL=http://127.0.0.1:3457 pnpm walkthrough
 ## Changes to test (merged into `t3/ultra-dec3`)
 _(filled in as each track is merged)_
 
+### Listing screenshots (branch `t3/ultra-dec3-listing-shots`, merged 00e52a7)
+- c023cc1 `/demo?listing=1` hides the demo bar (`app/routes/demo.tsx`); plain `/demo` unchanged.
+- 389c412 `scripts/listing-shots.ts` (shot list + helpers), `scripts/listing-screenshots.ts`
+  (`pnpm screenshots:listing`), `test/unit/listing-shots.test.ts`, APP_STORE_LISTING.md updated.
+  Shots: 01 inbox, 02 dispute #1044 (fight 94), 03 #1047 (accept 16), 04 submit confirm on #1044, 05 settings.
+- Test: `pnpm exec vitest run test/unit/listing-shots.test.ts`; then `pnpm build`,
+  `RESEND_API_KEY=unused ALERTS_FROM_EMAIL=alerts@example.com PORT=3457 pnpm start`,
+  `BASE_URL=http://127.0.0.1:3457 pnpm screenshots:listing` (`MOBILE=1` for 900x1600, `ONLY=<slug>` for one).
+  By hand: `/demo?listing=1`, `/demo/settings?listing=1` (no bar), `/demo` (bar).
+- Unverified: script never run; framing of the confirm dialog and Emails section at 900px tall;
+  the `s-link[href*="/disputes/"]` locator; mobile size guess. Resets the demo store, so not against a live demo.
+- Done-check: the 5 PNGs exist at exactly 1600x900; look at each one.
+
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
   (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
