@@ -185,6 +185,11 @@ No cross-shop data leak found (every dispute read/write and the export are shop-
 - **Owner decision:** returns need the `read_returns` scope (merchants re-approve; 8 places to change). Until then
   returns are never read, in the demo too.
 
+### Docs (branch `t3/ultra-dec3-docs`)
+- af1271c README, 5980dae INSTALL "Updating" section, b155745 listing details (494/500), 2fc4dc6 GROWTH_PLAN §9,
+  964e10b landing "How it works" steps. Test: `test/unit/listing.test.ts`, `test/unit/landing-jsonld.test.ts`; read them.
+- README says the demo is one shared store: update if the per-visitor demo branch is merged.
+
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
   (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
