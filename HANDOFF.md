@@ -139,6 +139,28 @@ Tests: `test/unit/normalize.test.ts`, `test/unit/admin-client.test.ts`, `test/in
   Browser: switch reasons, `<script>` in store name shows as text, edit then change form → notice + "Start over",
   copy over http, print preview, `?reason=product-not-received&type=inquiry`, footers at 375px, dark mode.
 
+### UI/routes/demo bug fixes + deadline unification (branches `t3/ultra-dec3-bugs-ui`, `t3/ultra-dec3-ui-merge`, head 6c57edb)
+No cross-shop data leak found (every dispute read/write and the export are shop-scoped).
+- ed5ab66 locked disputes (submitted/closed/past deadline/erased) refuse writes server side; `DETAIL_INTENTS` table in
+  handlers.server.ts lists every intent (unknown → refused); in-process lock on `submit` and `save_shopify` stops a
+  double-clicked Submit sending twice. Pack double-charge is handled by the DB claim (14f37b7) only.
+- 3cfe378/db44132 demo test email: button hidden, server refuses (one test in `handlers-ui.test.ts`).
+- 0721b3e settings: unknown intent no longer falls through to "save" and wipes settings; caps on email/policy length.
+- 308a760 `isPlanKey` own-key check (`plan=constructor` broke the demo). b9f3046 simulated disputes capped at 25.
+- fd82da9/a913ff0 tracking URLs linked only if http(s) (`safeHttpUrl`; stored `javascript:` was clickable).
+- 8173627 relative times `suppressHydrationWarning`. 9d4b186 unknown dispute id → 404 (demo → redirect `/demo`).
+- da5e7c9 setup guide "Import disputes" shows its result (no test). 24f2919 mock call log capped at 1000. 0750fad 20k field cap.
+- 6c57edb `app/lib/disputes/deadline.ts` owns hours/days left, label, urgency, email wording, alert stage, `lockedReason`,
+  dashboard counts. Fixed a real bug from combining branches: the 1-day alert fired up to 47h out. Stages from exact
+  hours (7d/3d/1d, boundary inclusive); emails "due within 24 hours" / "due in N days".
+- Test: `pnpm exec vitest run test/unit/{days-left,deadline,alerts,format,plan-keys,hydration-time,mock-admin-calls}.test.ts`;
+  integration `handlers-ui`, `demo-guards`, `alerts`, `job-lock`, `sync-edge-cases` (edited, not run on the merged branch).
+  Manual: `/demo/disputes/nope` → `/demo`; no test-email button on `/demo/settings`; submit twice fast → one send.
+- Risks: a deadline exactly 72h out is labelled "3 days left" and gets the 3-day alert; "due in 3 days" banner now means
+  <72h and excludes already-answered; Save/Generate draft not serialized (two quick clicks can make two draft versions).
+- Not fixed (bigger change): demo is one shared store for all visitors (needs per-visitor demo store by cookie);
+  sitemap/OG host from request if `SHOPIFY_APP_URL` unset; calculator label shows uncapped %.
+
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
   (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
