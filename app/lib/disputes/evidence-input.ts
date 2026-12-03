@@ -1,6 +1,7 @@
 // Maps our EvidenceFields onto ShopifyPaymentsDisputeEvidenceUpdateInput.
 // Pure, so the exact payload we send to Shopify is covered by tests.
 
+import { clip, FIELD_LIMIT, LETTER_LIMIT } from "./draft/template";
 import type { Address, EvidenceFields, EvidenceTextField } from "./types";
 
 export const TEXT_FIELDS: EvidenceTextField[] = [
@@ -26,6 +27,11 @@ export const FIELD_LABELS: Record<EvidenceTextField, string> = {
   refundRefusalExplanation: "Refund refusal explanation",
   uncategorizedText: "Rebuttal letter",
 };
+
+/** Same limits the editor's textareas enforce (maxLength in DisputeView). */
+export function fieldLimit(key: EvidenceTextField): number {
+  return key === "uncategorizedText" ? LETTER_LIMIT : FIELD_LIMIT;
+}
 
 export interface MailingAddressInput {
   address1?: string;
@@ -54,7 +60,8 @@ export function mailingAddress(a: Address): MailingAddressInput {
  */
 export function evidenceUpdateInput(fields: EvidenceFields, submit: boolean) {
   const input: Record<string, unknown> = {};
-  for (const key of TEXT_FIELDS) input[key] = fields[key]?.trim() ?? "";
+  // maxLength only binds the browser; a stored draft longer than the limit is clipped here too.
+  for (const key of TEXT_FIELDS) input[key] = clip(fields[key] ?? "", fieldLimit(key));
   if (fields.shippingAddress) {
     const addr = mailingAddress(fields.shippingAddress);
     if (Object.keys(addr).length) input.shippingAddress = addr;
@@ -68,7 +75,9 @@ export function fieldsFromForm(form: FormData, base: EvidenceFields): EvidenceFi
   const next: EvidenceFields = { ...base };
   for (const key of TEXT_FIELDS) {
     if (!form.has(key)) continue;
-    const value = String(form.get(key) ?? "").trim();
+    // Browsers submit textarea newlines as CRLF, but maxLength counts them as
+    // one character: normalize first so a full-length letter isn't clipped.
+    const value = clip(String(form.get(key) ?? "").replace(/\r\n?/g, "\n"), fieldLimit(key));
     if (value) next[key] = value;
     else delete next[key];
   }
