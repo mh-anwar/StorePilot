@@ -33,3 +33,10 @@ it("extracts and trims shop policies with null for blank or absent policies", ()
   expect(policiesFromShop({ name: "Store", email: null, currencyCode: "USD", shopPolicies: [{ type: "REFUND_POLICY", body: " refund " }, { type: "SHIPPING_POLICY", body: "   " }, { type: "TERMS_OF_SERVICE", body: " terms " }] })).toEqual({ refund: "refund", shipping: null, terms: "terms" });
   expect(policiesFromShop(null)).toEqual({ refund: null, shipping: null, terms: null });
 });
+it("turns HTML policy bodies into plain text for the bank", async () => {
+  const { policyText } = await import("../../app/lib/shopify/normalize");
+  expect(policyText("<h2>Returns</h2><p>Returns within <strong>30&nbsp;days</strong> &amp; free.<br>Contact us.</p><ul><li>Unused</li><li>Tagged</li></ul>"))
+    .toBe("Returns\nReturns within 30 days & free.\nContact us.\n- Unused\n- Tagged");
+  expect(policyText("Plain text stays &#39;as is&#39; &#x2014; ok")).toBe("Plain text stays 'as is' — ok");
+  expect(policiesFromShop({ name: "S", email: null, currencyCode: "USD", shopPolicies: [{ type: "REFUND_POLICY", body: "<p> </p>" }] }).refund).toBeNull();
+});

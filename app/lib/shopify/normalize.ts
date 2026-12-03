@@ -198,9 +198,37 @@ function address(raw: Maybe<RawAddress>): Address | null {
   };
 }
 
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', ndash: "-", mdash: "-", hellip: "..." };
+
+/**
+ * ShopPolicy.body is HTML. The evidence quotes it to a bank as plain text,
+ * and the checklist judges its length, so tags and entities come out here.
+ */
+export function policyText(html: string): string {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "- ")
+    .replace(/<\/(p|div|li|h[1-6]|ul|ol|tr|blockquote)>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+      if (e[0] === "#") {
+        const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+      }
+      return ENTITIES[e.toLowerCase()] ?? m;
+    })
+    .replace(/[ \t\u00a0]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function policiesFromShop(shop: Maybe<RawShop>): OrderSnapshot["policies"] {
-  const find = (type: string) =>
-    shop?.shopPolicies.find((p) => p.type === type)?.body?.trim() || null;
+  const find = (type: string) => {
+    const body = shop?.shopPolicies.find((p) => p.type === type)?.body;
+    return body ? policyText(body) || null : null;
+  };
   return {
     refund: find("REFUND_POLICY"),
     shipping: find("SHIPPING_POLICY"),
