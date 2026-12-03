@@ -51,6 +51,8 @@ it("guide structured data is an Article that can't break out of its script tag",
 
 it("maps dispute reasons to their guide, and leaves rare bank-side reasons without one", () => {
   expect(guideForReason("UNRECOGNIZED")?.slug).toBe("unrecognized-charge");
+  expect(guideForReason("DEBIT_NOT_AUTHORIZED")?.slug).toBe("debit-not-authorized");
+  expect(guideForReason("FRAUDULENT")?.slug).toBe("fraudulent");
   expect(guideForReason("CUSTOMER_INITIATED")?.slug).toBe("general-dispute");
   expect(guideForReason("INSUFFICIENT_FUNDS")).toBeUndefined();
 });

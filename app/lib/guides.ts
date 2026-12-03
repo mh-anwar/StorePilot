@@ -81,7 +81,7 @@ export const GUIDES: Guide[] = [
   {
     slug: "fraudulent",
     group: "reason",
-    reasons: ["FRAUDULENT", "DEBIT_NOT_AUTHORIZED"],
+    reasons: ["FRAUDULENT"],
     title: "How to answer a “fraudulent” chargeback on Shopify",
     description:
       "The cardholder says they didn't make the purchase. Which payment checks and order details win a Shopify Payments fraud dispute.",
@@ -142,6 +142,38 @@ export const GUIDES: Guide[] = [
       "Refunding after the chargeback opened. The money has already been taken back, so a refund pays it twice.",
     ],
     related: ["fraudulent", "inquiry", "prevent-chargebacks"],
+  },
+  {
+    slug: "debit-not-authorized",
+    group: "reason",
+    reasons: ["DEBIT_NOT_AUTHORIZED"],
+    title: "How to answer a “debit not authorized” chargeback on Shopify",
+    description:
+      "The bank says the account holder didn't authorize the payment. What shows the real customer paid, and when to accept a Shopify Payments debit dispute.",
+    claim:
+      "The customer's bank says money was taken from the account without the account holder's permission. It's rarer than a “fraudulent” claim, but the question is the same: did the account holder place this order? The bank wants to see that they did.",
+    evidence: [
+      { item: "Address verification (AVS) result", why: "A full match means whoever paid knew the account holder's billing street and postal code." },
+      { item: "Security code (CVV) result", why: "A match shows the person had the card or its full details." },
+      { item: "Proof of delivery", why: "Delivered to the account holder's billing address ties the order to them." },
+      { item: "Customer history", why: "Earlier orders from the same customer that were paid and never disputed make an unauthorized payment unlikely." },
+      { item: "Customer name and email", why: "A name that matches the account holder, and an email address they've used with you before, link the order to them." },
+      { item: "IP address", why: "An IP in the account holder's region supports that they placed the order." },
+    ],
+    fields: [
+      { fields: ["accessActivityLog"], what: "The purchase IP address, the AVS and CVV results, the card brand and last four digits, and the customer account's order count. StorePilot writes this from the order's payment details." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order, so the bank can compare it with the account holder." },
+      { fields: ["shippingAddress"], what: "Where the order went, so the bank can compare it with the billing address." },
+      { fields: ["uncategorizedText"], what: "The letter. State that the account holder placed the order, then the checks that passed, earlier orders and the delivery." },
+    ],
+    accept:
+      "If the payment checks didn't pass, the name and address on the order have nothing to do with the account holder, and the customer is new, there is nothing that ties them to the order. Accept it, and look at your fraud settings: the same signs usually mean fraud.",
+    mistakes: [
+      "Treating it as a bank error. This reason says the account holder didn't give permission, so answer it the way you would a fraud claim.",
+      "Sending Shopify's fraud analysis result instead of the checks underneath it.",
+      "Refunding after the chargeback opened. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["fraudulent", "unrecognized-charge", "incorrect-account-details"],
   },
   {
     slug: "product-unacceptable",
