@@ -1,0 +1,33 @@
+// The demo is one store shared by every visitor: keep what one visitor can do to it bounded.
+import { beforeEach, expect, it } from "vitest";
+import { MAX_SIMULATED_DISPUTES, resetDemo } from "../../app/lib/demo/demo.server";
+import { action as simulate } from "../../app/routes/demo.simulate";
+import { action as billing } from "../../app/routes/demo.billing";
+import { prisma, resetDb } from "../helpers/db";
+
+beforeEach(async () => {
+  await resetDb();
+  await resetDemo();
+});
+
+const post = (url: string, fields: Record<string, string>) =>
+  new Request(`http://app.test${url}`, { method: "POST", body: new URLSearchParams(fields) });
+const run = (fn: typeof simulate, url: string, fields: Record<string, string>) =>
+  fn({ request: post(url, fields), params: {}, context: {} } as Parameters<typeof simulate>[0]);
+
+it("starts the demo over instead of growing without limit", async () => {
+  for (let i = 0; i < MAX_SIMULATED_DISPUTES; i++) await run(simulate, "/demo/simulate", { intent: "new_dispute" });
+  expect(await prisma.dispute.count()).toBe(10 + MAX_SIMULATED_DISPUTES);
+  const res = (await run(simulate, "/demo/simulate", { intent: "new_dispute" })) as Response;
+  expect(res.status).toBe(302);
+  expect(await prisma.dispute.count()).toBe(11);
+  expect(await prisma.shop.count()).toBe(1);
+}, 120_000);
+
+it("won't store an inherited property name as the demo's plan", async () => {
+  for (const plan of ["constructor", "toString", "__proto__"]) {
+    expect(await run(billing as typeof simulate, "/demo/billing", { plan })).toMatchObject({ ok: false });
+  }
+  expect((await prisma.shop.findFirstOrThrow()).plan).toBe("growth");
+  expect(await run(billing as typeof simulate, "/demo/billing", { plan: "pro" })).toMatchObject({ ok: true });
+}, 60_000);
