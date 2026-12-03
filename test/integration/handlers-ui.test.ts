@@ -89,6 +89,26 @@ describe("dispute actions", () => {
 describe("settings", () => {
   const settingsPost = (fields: Record<string, string>) => post(fields);
 
+  it("doesn't treat an unknown intent as a save of an empty form", async () => {
+    const ctx = await makeStore();
+    expect(await settingsAction(ctx, settingsPost({ intent: "reload_policiez" }))).toMatchObject({ ok: false, error: "Unknown action." });
+    const shop = await prisma.shop.findUniqueOrThrow({ where: { id: ctx.shop.id } });
+    expect(shop.supportEmail).toBe("help@junipertrail.example.com");
+    expect(shop.minFightAmountCents).toBe(2000);
+  });
+
+  it("rejects bad amounts, overlong addresses and oversized policies", async () => {
+    const ctx = await makeStore();
+    const save = (f: Record<string, string>) => settingsAction(ctx, settingsPost({ intent: "save", ...f }));
+    for (const minFightAmount of ["-1", "abc", "1e9", "Infinity"]) {
+      expect(await save({ minFightAmount })).toMatchObject({ ok: false });
+    }
+    expect(await save({ supportEmail: `${"a".repeat(250)}@example.com` })).toMatchObject({ ok: false });
+    expect(await save({ refundPolicy: "x".repeat(100_001) })).toMatchObject({ ok: false, error: expect.stringContaining("too long") });
+    expect(await save({ minFightAmount: "12.345", supportEmail: "care@example.com" })).toMatchObject({ ok: true });
+    expect((await prisma.shop.findUniqueOrThrow({ where: { id: ctx.shop.id } })).minFightAmountCents).toBe(1235);
+  });
+
   it("never sends a test email from the shared demo store", async () => {
     const ctx = await makeStore();
     const sent: string[] = [];

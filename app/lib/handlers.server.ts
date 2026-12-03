@@ -20,6 +20,9 @@ import type { ActionResult } from "./action-result";
 export type { ActionResult };
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const isEmail = (s: string) => s.length <= 254 && EMAIL_RE.test(s);
+/** Far longer than any store's real policy; stops a pasted novel from going into every pack. */
+const MAX_POLICY_CHARS = 100_000;
 const TABS: InboxTab[] = ["open", "submitted", "closed", "all"];
 
 export async function inboxLoader(ctx: StoreContext, request: Request) {
@@ -229,17 +232,24 @@ export async function settingsAction(ctx: StoreContext, request: Request): Promi
       ctx.shop = await refreshShopDetails(fresh, ctx.admin);
       return { ok: true, message: "Policies reloaded from your store." };
     }
+    // Anything else would fall through to a save of an empty form and wipe the settings.
+    if (intent !== "save") return { ok: false, error: "Unknown action." };
     const min = Number(form.get("minFightAmount") ?? 0);
     const email = String(form.get("supportEmail") ?? "").trim();
-    if (email && !EMAIL_RE.test(email)) {
+    if (email && !isEmail(email)) {
       return { ok: false, error: "Support email doesn't look like an email address." };
     }
     const alertEmail = String(form.get("alertEmail") ?? "").trim();
-    if (alertEmail && !EMAIL_RE.test(alertEmail)) {
+    if (alertEmail && !isEmail(alertEmail)) {
       return { ok: false, error: "Alert email doesn't look like an email address." };
     }
     if (!Number.isFinite(min) || min < 0 || min > 100000) {
       return { ok: false, error: "Minimum amount must be between 0 and 100,000." };
+    }
+    for (const [key, label] of [["refundPolicy", "Refund policy"], ["shippingPolicy", "Shipping policy"]] as const) {
+      if (String(form.get(key) ?? "").length > MAX_POLICY_CHARS) {
+        return { ok: false, error: `${label} is too long (over ${MAX_POLICY_CHARS.toLocaleString("en-US")} characters).` };
+      }
     }
     await prisma.shop.update({
       where: { id: ctx.shop.id },
