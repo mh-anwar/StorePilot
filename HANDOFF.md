@@ -116,6 +116,29 @@ Tests: `test/unit/normalize.test.ts`, `test/unit/admin-client.test.ts`, `test/in
 - Integration tests: the config's relative SQLite path resolved to the shared node_modules' worktree; run them
   from `~/storepilot-ultra` only.
 
+### Better drafts (branches `t3/ultra-dec3-better-drafts` + `t3/ultra-dec3-drafts-merge`, merged ed97022)
+- 7bc02a1 template letters: short summary → numbered "Facts:" (cited pack values: carrier, tracking, dates, address,
+  AVS/CVV, IP, card, history, refunds, policy excerpts) → request. Claims the pack can't back ("items matched
+  their listing", "no cancellation request", ...) moved to `templateNotes()` shown in the "Before you submit" banner,
+  now on Free-plan template drafts too.
+- 464d3ed AI drafts: per-reason system prompt, `<evidence_pack>` with `<`/`>` escaped as `\u003c`/`\u003e`,
+  `draftProblems()` rejects amounts not in the pack/policies, placeholders, empty letter → template fallback.
+  Models unchanged (`claude-haiku-5-5` Growth, `claude-sonnet-5-5` Pro).
+- 233498c conflict resolution with the evidence bug fixes; every bug-fix behavior kept (see the agent's checklist in
+  the commit), one HTML stripper (`policyText` in normalize.ts).
+- Test: `pnpm exec vitest run test/unit/template.test.ts test/unit/ai-draft.test.ts test/unit/evidence.test.ts`
+  (83 / 26 / 46 passed). Demo: draft on `/demo/disputes/<id>` for each reason and an inquiry; read the letter.
+- **Owner (API key):** one real Haiku and Sonnet draft per reason code; watch for `[draft] ... draft rejected`
+  logs (the amount check is strict and may push drafts to the template).
+
+### Free response letter tool (branch `t3/ultra-dec3-letter-tool`)
+- d0b5492 `app/lib/letter-tool.ts` (pure, all 13 reasons → 8 letter kinds, chargeback/inquiry), 11c3b32 page
+  `/tools/response-letter` (no form submit, editable letter, copy, print CSS, guide link, CTA),
+  0380435 links from sitemap, landing/calculator/guides footers, guides index line (footer nav now wraps: affects all public pages).
+- Test: `pnpm exec vitest run test/unit/letter-tool.test.ts test/unit/guides.test.ts` (55 passed after merge).
+  Browser: switch reasons, `<script>` in store name shows as text, edit then change form → notice + "Start over",
+  copy over http, print preview, `?reason=product-not-received&type=inquiry`, footers at 375px, dark mode.
+
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
   (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
