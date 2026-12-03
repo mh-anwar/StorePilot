@@ -95,3 +95,29 @@ it("ignores tracking numbers on cancelled fulfillments", () => {
   const s = makeSnapshot({ fulfillments: [shipment({ status: "CANCELLED" })] });
   expect(item(assess(makeDispute(), s, { now }), "tracking").status).toBe("missing");
 });
+it("a full refund is a clear win for any reason, even under the minimum amount", () => {
+  const refunds = [{ amountCents: 12500, createdAt: "2026-07-08", note: null }];
+  // CREDIT_NOT_PROCESSED without a refund policy scores 65: FIGHT, but under 80
+  const cnp = assess(makeDispute({ reason: "CREDIT_NOT_PROCESSED" }), makeSnapshot({ refunds, policies: { refund: null, shipping: null, terms: null } }), { now, minFightAmountCents: 50000 });
+  expect(cnp.recommendation).toBe("FIGHT");
+  const pnr = assess(makeDispute(), makeSnapshot({ refunds, fulfillments: [] }), { now });
+  expect(pnr.recommendation).toBe("FIGHT");
+  expect(pnr.reasons[0]).toContain("already refunded $125.00");
+  // a partial refund is not
+  const partial = assess(makeDispute(), makeSnapshot({ refunds: [{ ...refunds[0], amountCents: 2000 }], fulfillments: [] }), { now });
+  expect(partial.recommendation).toBe("ACCEPT");
+});
+it("doesn't compare refunds or the minimum across currencies", () => {
+  const d = makeDispute({ reason: "CREDIT_NOT_PROCESSED", currencyCode: "EUR" });
+  const s = makeSnapshot({ refunds: [{ amountCents: 12500, createdAt: "2026-07-08", note: null }], currencyCode: "USD" });
+  expect(item(assess(d, s, { now }), "refund").status).toBe("weak");
+  const mixed = makeDispute({ reason: "CREDIT_NOT_PROCESSED" });
+  expect(assess(mixed, makeSnapshot(), { now, minFightAmountCents: 20000, shopCurrencyCode: "USD" }).recommendation).toBe("ACCEPT");
+  expect(assess({ ...mixed, currencyCode: "JPY", amountCents: 1250000 }, makeSnapshot({ currencyCode: "JPY" }), { now, minFightAmountCents: 20000, shopCurrencyCode: "USD" }).recommendation).toBe("REVIEW");
+});
+it("formats zero-decimal currencies from Shopify's x100 amounts", () => {
+  const r = assess(makeDispute({ reason: "CREDIT_NOT_PROCESSED", currencyCode: "JPY", amountCents: 1250000 }), makeSnapshot({ currencyCode: "JPY" }), { now, minFightAmountCents: 2000000, shopCurrencyCode: "JPY" });
+  expect(r.recommendation).toBe("ACCEPT");
+  expect(r.reasons.join(" ")).toContain("¥12,500");
+  expect(r.reasons.join(" ")).toContain("¥20,000");
+});

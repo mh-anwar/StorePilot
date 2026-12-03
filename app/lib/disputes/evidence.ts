@@ -218,10 +218,20 @@ function policyCheck(
   return missing(key, labels[key], "Not published in Shopify settings.", weight);
 }
 
+export function refundedCents(s: OrderSnapshot): number {
+  return s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
+}
+
+/** Refunds are in the order's currency; only compare them with the dispute when the currencies agree. */
+export function fullyRefunded(s: OrderSnapshot, d: RemoteDispute): boolean {
+  const refunded = refundedCents(s);
+  return refunded > 0 && refunded >= d.amountCents && s.currencyCode === d.currencyCode;
+}
+
 function refundCheck(s: OrderSnapshot, d: RemoteDispute, weight: number): EvidenceItem {
   const label = "Refund issued";
-  const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
-  if (refunded >= d.amountCents && refunded > 0) {
+  const refunded = refundedCents(s);
+  if (fullyRefunded(s, d)) {
     return strong(
       "refund",
       label,
@@ -323,6 +333,8 @@ export const ACCEPT_THRESHOLD = 35;
 export interface AssessOptions {
   /** Below this amount, only clearly winnable disputes are worth the merchant's time. */
   minFightAmountCents?: number;
+  /** Currency the minimum is set in (the shop's). A dispute in another currency is not compared with it. */
+  shopCurrencyCode?: string;
   now?: Date;
 }
 
@@ -360,19 +372,25 @@ export function assess(
   const missingItems = checklist.filter((i) => i.status === "missing");
   const now = opts.now ?? new Date();
   const pastDue = d.evidenceDueBy ? new Date(d.evidenceDueBy) < now : false;
-  const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
+  // A clear win is not downgraded by the merchant's minimum amount.
+  let clearWin = false;
 
   const neverShipped =
     s.lineItems.some((li) => li.requiresShipping) && !s.fulfillments.some((f) => f.status !== "CANCELLED");
 
-  if (d.reason === "PRODUCT_NOT_RECEIVED" && neverShipped) {
+  if (fullyRefunded(s, d)) {
+    recommendation = "FIGHT";
+    clearWin = true;
+    reasons.push(
+      d.reason === "CREDIT_NOT_PROCESSED"
+        ? "You already refunded this order, which is exactly what the cardholder says didn't happen."
+        : `You already refunded ${formatMoney(refundedCents(s), s.currencyCode)}; if the chargeback stands, the cardholder is paid twice.`,
+    );
+  } else if (d.reason === "PRODUCT_NOT_RECEIVED" && neverShipped) {
     recommendation = "ACCEPT";
     reasons.push(
       "The order was never fulfilled, so there is no delivery to prove. Banks side with the cardholder here; ship it or refund instead.",
     );
-  } else if (d.reason === "CREDIT_NOT_PROCESSED" && refunded >= d.amountCents && refunded > 0) {
-    recommendation = "FIGHT";
-    reasons.push("You already refunded this order, which is exactly what the cardholder says didn't happen.");
   } else if (score >= FIGHT_THRESHOLD) {
     recommendation = "FIGHT";
     reasons.push(`Evidence is strong for a "${reasonLabel(d.reason)}" dispute (${score}/100).`);
@@ -386,7 +404,9 @@ export function assess(
 
   if (
     recommendation !== "ACCEPT" &&
+    !clearWin &&
     opts.minFightAmountCents &&
+    (!opts.shopCurrencyCode || opts.shopCurrencyCode === d.currencyCode) &&
     d.amountCents < opts.minFightAmountCents &&
     score < FIGHT_THRESHOLD + 15
   ) {
