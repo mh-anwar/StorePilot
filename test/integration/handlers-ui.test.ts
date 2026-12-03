@@ -1,0 +1,86 @@
+// Request-level checks on the shared loaders/actions in handlers.server.ts:
+// what a hand-made or repeated request can and can't do.
+import { beforeEach, describe, expect, it } from "vitest";
+import { draftEvidence } from "../../app/lib/disputes/pack.server";
+import { syncDisputes } from "../../app/lib/disputes/sync.server";
+import { detailAction } from "../../app/lib/handlers.server";
+import { prisma, resetDb } from "../helpers/db";
+import { makeStore } from "../helpers/store";
+
+beforeEach(resetDb);
+
+const post = (fields: Record<string, string>) =>
+  new Request("http://app.test/x", { method: "POST", body: new URLSearchParams(fields) });
+
+async function openDispute() {
+  const ctx = await makeStore({ plan: "pro" });
+  await syncDisputes(ctx);
+  const d = await prisma.dispute.findFirstOrThrow({ where: { shopId: ctx.shop.id, orderName: "#1044" } });
+  await draftEvidence(ctx, d.id);
+  return { ctx, d };
+}
+
+const submitCalls = (ctx: Awaited<ReturnType<typeof openDispute>>["ctx"]) =>
+  ctx.admin.calls.filter((c) => c.operation === "StorePilotEvidenceUpdate" && (c.variables.input as { submitEvidence?: boolean })?.submitEvidence).length;
+
+describe("dispute actions", () => {
+  it("can't touch another store's dispute", async () => {
+    const { d } = await openDispute();
+    const other = await makeStore({ domain: "other.myshopify.com" });
+    for (const intent of ["build", "draft", "save", "save_shopify", "submit", "accept", "fight", "undecide"]) {
+      expect(await detailAction(other, d.id, post({ intent, uncategorizedText: "hijacked" }))).toMatchObject({ ok: false });
+    }
+    const row = await prisma.dispute.findUniqueOrThrow({ where: { id: d.id }, include: { drafts: true } });
+    expect(row.decision).toBeNull();
+    expect(row.evidenceSentOn).toBeNull();
+    expect(row.drafts).toHaveLength(1);
+  }, 30_000);
+
+  it("sends evidence once when Submit is pressed twice at the same time", async () => {
+    const { ctx, d } = await openDispute();
+    const results = await Promise.all([
+      detailAction(ctx, d.id, post({ intent: "submit", uncategorizedText: "Letter" })),
+      detailAction(ctx, d.id, post({ intent: "submit", uncategorizedText: "Letter" })),
+    ]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(submitCalls(ctx)).toBe(1);
+  });
+
+  it("counts a first pack build once when it's requested twice at the same time", async () => {
+    const ctx = await makeStore({ plan: "free" });
+    await syncDisputes(ctx);
+    const d = await prisma.dispute.findFirstOrThrow({ where: { shopId: ctx.shop.id, status: "NEEDS_RESPONSE" } });
+    await Promise.all([detailAction(ctx, d.id, post({ intent: "build" })), detailAction(ctx, d.id, post({ intent: "build" }))]);
+    expect((await prisma.usageCounter.findFirstOrThrow({ where: { shopId: ctx.shop.id } })).packs).toBe(1);
+  });
+
+  it("refuses edits, redrafts and decisions once evidence was submitted", async () => {
+    const { ctx, d } = await openDispute();
+    expect(await detailAction(ctx, d.id, post({ intent: "submit", uncategorizedText: "Letter" }))).toMatchObject({ ok: true });
+    const versions = await prisma.evidenceDraft.count({ where: { disputeId: d.id } });
+    for (const intent of ["save", "draft", "build", "accept", "undecide"]) {
+      expect(await detailAction(ctx, d.id, post({ intent, uncategorizedText: "Changed afterwards" }))).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("already submitted"),
+      });
+    }
+    expect(await prisma.evidenceDraft.count({ where: { disputeId: d.id } })).toBe(versions);
+    expect((await prisma.dispute.findUniqueOrThrow({ where: { id: d.id } })).decision).toBe("FIGHT");
+  });
+
+  it("refuses changes to a closed dispute and after the deadline", async () => {
+    const { ctx, d } = await openDispute();
+    await prisma.dispute.update({ where: { id: d.id }, data: { evidenceDueBy: new Date(Date.now() - 3600_000) } });
+    expect(await detailAction(ctx, d.id, post({ intent: "save", uncategorizedText: "Late" }))).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("deadline has passed"),
+    });
+    await prisma.dispute.update({ where: { id: d.id }, data: { status: "LOST", evidenceDueBy: null } });
+    expect(await detailAction(ctx, d.id, post({ intent: "accept" }))).toMatchObject({ ok: false });
+  });
+
+  it("rejects an unknown intent", async () => {
+    const { ctx, d } = await openDispute();
+    expect(await detailAction(ctx, d.id, post({ intent: "delete_everything" }))).toMatchObject({ ok: false, error: "Unknown action." });
+  });
+});

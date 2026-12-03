@@ -8,7 +8,7 @@ import { buildPack, decide, draftEvidence, saveEdits, sendToShopify } from "./di
 import { fieldsFromForm } from "./disputes/evidence-input";
 import { canBuildPack, draftView, latestDraft } from "./disputes/records.server";
 import { syncDisputes } from "./disputes/sync.server";
-import { dashboardStats, disputeDetail, listDisputes, recentActivity, type InboxTab } from "./disputes/views.server";
+import { dashboardStats, disputeDetail, listDisputes, lockedReason, recentActivity, type InboxTab } from "./disputes/views.server";
 import { aiAvailable } from "./disputes/draft/ai.server";
 import { messageOf, PlanLimitError } from "./errors";
 import { emailConfigured, sendEmail } from "./alerts/email.server";
@@ -95,9 +95,39 @@ export async function detailLoader(ctx: StoreContext, id: string) {
   };
 }
 
+/**
+ * Disputes with an action in progress. A double-clicked Submit or two tabs
+ * would otherwise both pass the "not submitted yet" check and send evidence
+ * twice, or both count a first pack build against the monthly allowance. The
+ * app runs as one process on SQLite, so an in-memory set is enough.
+ */
+const busyDisputes = new Set<string>();
+
 export async function detailAction(ctx: StoreContext, id: string, request: Request): Promise<ActionResult> {
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "");
+  if (busyDisputes.has(id)) {
+    return { ok: false, error: "StorePilot is still working on this dispute. Wait a moment and reload the page." };
+  }
+  busyDisputes.add(id);
+  try {
+    const row = await prisma.dispute.findFirst({
+      where: { id, shopId: ctx.shop.id },
+      select: { status: true, evidenceSentOn: true, redactedAt: true, evidenceDueBy: true },
+    });
+    if (!row) return { ok: false, error: "That dispute doesn't exist in this store." };
+    // Every action here changes the dispute; once it's locked the page offers none of them.
+    const locked = lockedReason(row);
+    if (locked) return { ok: false, error: locked };
+    return await runDetailIntent(ctx, id, intent, form);
+  } catch (error) {
+    return { ok: false, error: messageOf(error) };
+  } finally {
+    busyDisputes.delete(id);
+  }
+}
+
+async function runDetailIntent(ctx: StoreContext, id: string, intent: string, form: FormData): Promise<ActionResult> {
   try {
     switch (intent) {
       case "build": {
@@ -116,8 +146,6 @@ export async function detailAction(ctx: StoreContext, id: string, request: Reque
       case "save":
       case "save_shopify":
       case "submit": {
-        const owned = await prisma.dispute.findFirst({ where: { id, shopId: ctx.shop.id }, select: { id: true } });
-        if (!owned) return { ok: false, error: "That dispute doesn't exist in this store." };
         const current = await latestDraft(id);
         const base = current ? draftView(current).fields : {};
         const fields = fieldsFromForm(form, base);

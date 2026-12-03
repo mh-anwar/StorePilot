@@ -159,6 +159,23 @@ export function plansRecord(stats: DashboardStats) {
 }
 export type PlansRecord = ReturnType<typeof plansRecord>;
 
+/**
+ * Why a dispute can't take changes any more (a new draft, an edit, a decision,
+ * a pack), or null while it still can. The detail page's `editable` and the
+ * write actions both use this, so a hand-made request can't do what the page
+ * no longer offers.
+ */
+export function lockedReason(
+  row: { status: string; evidenceSentOn: Date | null; redactedAt: Date | null; evidenceDueBy: Date | null },
+  now = new Date(),
+): string | null {
+  if (row.redactedAt) return "The customer's data on this dispute was erased at their request.";
+  if (row.evidenceSentOn) return "Evidence for this dispute was already submitted.";
+  if (row.status !== "NEEDS_RESPONSE") return "This dispute no longer accepts a response.";
+  if (row.evidenceDueBy && row.evidenceDueBy < now) return "The evidence deadline has passed.";
+  return null;
+}
+
 export async function disputeDetail(ctx: StoreContext, disputeId: string) {
   const row = await prisma.dispute.findFirst({
     where: { id: disputeId, shopId: ctx.shop.id },
@@ -168,11 +185,7 @@ export async function disputeDetail(ctx: StoreContext, disputeId: string) {
     },
   });
   if (!row) throw new UserFacingError("Dispute not found.");
-  const editable =
-    row.status === "NEEDS_RESPONSE" &&
-    !row.evidenceSentOn &&
-    !row.redactedAt &&
-    !(row.evidenceDueBy && row.evidenceDueBy < new Date());
+  const editable = lockedReason(row) === null;
   return {
     dispute: {
       id: row.id,
