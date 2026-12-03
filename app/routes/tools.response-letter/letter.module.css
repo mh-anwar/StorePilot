@@ -1,0 +1,223 @@
+/* The response-letter tool. Colours come from the landing page's .page tokens. */
+
+.fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0 0 28px;
+  min-width: 0;
+}
+
+.legend {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  padding: 0;
+  margin: 0 0 12px;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+.hint {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  margin: 0;
+}
+
+.textarea {
+  min-height: 84px;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.45;
+}
+
+.output {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 24px;
+  align-items: start;
+}
+
+@media (max-width: 800px) {
+  .output {
+    grid-template-columns: 1fr;
+  }
+}
+
+.letter {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 560px;
+  padding: 16px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  resize: vertical;
+}
+
+.letter:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+
+.toolbar .secondaryButton {
+  font: inherit;
+}
+
+.secondaryButton {
+  display: inline-block;
+  padding: 12px 20px;
+  font-size: 1rem;
+  font-weight: 600;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.status {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.notice {
+  font-size: 0.875rem;
+  color: var(--ink);
+  background: var(--band);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+}
+
+.linkButton {
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.checklist {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.checklist li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.badge {
+  grid-row: span 2;
+  align-self: start;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.badgeHave {
+  color: #0a6b3d;
+  border-color: #0a6b3d;
+}
+
+.badgeMissing {
+  color: #8a5300;
+  border-color: #8a5300;
+}
+
+@media (prefers-color-scheme: dark) {
+  .badgeHave {
+    color: #5fd39a;
+    border-color: #5fd39a;
+  }
+
+  .badgeMissing {
+    color: #f0b660;
+    border-color: #f0b660;
+  }
+}
+
+.itemName {
+  font-weight: 600;
+}
+
+.itemWhy {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.tips {
+  margin: 16px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.printOnly {
+  display: none;
+}
+
+@media print {
+  .noPrint {
+    display: none !important;
+  }
+
+  .printOnly {
+    display: block;
+  }
+
+  .printLetter {
+    white-space: pre-wrap;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 11pt;
+    line-height: 1.5;
+    color: #000;
+    margin: 0;
+  }
+
+  .printChecklist {
+    break-before: page;
+    color: #000;
+    font-size: 10pt;
+  }
+
+  .printChecklist h2 {
+    font-size: 13pt;
+  }
+}

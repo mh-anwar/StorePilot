@@ -29,6 +29,12 @@ export default function Guides() {
           The deadline is usually 7 to 21 days, and a dispute with no response is closed as lost.
         </p>
       </section>
+      <p className={styles.small} style={{ marginTop: 24 }}>
+        Need the words, not just the checklist?{" "}
+        <a className={styles.link} href="/tools/response-letter">
+          Write a response letter for free
+        </a>
+      </p>
       {GUIDE_GROUPS.map((group, i) => (
         <section key={group.id} className={i % 2 ? styles.section : styles.band} aria-labelledby={`group-${group.id}`}>
           <h2 id={`group-${group.id}`} className={styles.h2} style={{ textAlign: "center" }}>
@@ -58,6 +64,9 @@ export default function Guides() {
         </a>
         <a className={styles.link} href="/demo">
           Demo
+        </a>
+        <a className={styles.link} href="/tools/response-letter">
+          Letter generator
         </a>
         <a className={styles.link} href="/privacy">
           Privacy

@@ -117,6 +117,9 @@ export default function Calculator() {
         <a className={styles.link} href="/guides">
           Chargeback guides
         </a>
+        <a className={styles.link} href="/tools/response-letter">
+          Letter generator
+        </a>
         <a className={styles.link} href="/privacy">
           Privacy
         </a>
