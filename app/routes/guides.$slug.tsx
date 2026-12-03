@@ -1,7 +1,7 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { reasonLabel } from "../lib/disputes/evidence";
-import { cardTitle, FIELD_NAMES, guideBySlug, guideJsonLd, GUIDES, relatedGuides } from "../lib/guides";
+import { FIELD_NAMES, guideBySlug, guideJsonLd, GUIDES, relatedGuides } from "../lib/guides";
 import { publicOrigin, socialImage } from "../lib/seo";
 import styles from "./_index/styles.module.css";
 
@@ -16,7 +16,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     related: relatedGuides(guide).map((g) => ({ slug: g.slug, title: g.title })),
     others: GUIDES.filter((g) => g.slug !== guide.slug && !guide.related?.includes(g.slug)).map((g) => ({
       slug: g.slug,
-      title: cardTitle(g),
+      title: g.title,
     })),
   };
 };
@@ -108,7 +108,8 @@ export default function GuidePage() {
           <h3>Let StorePilot put this together for you</h3>
           <p>
             StorePilot reads the order, payment checks, tracking, refunds and your policies from Shopify, scores them
-            against this checklist, tells you whether to fight, and drafts the response. You review it and press submit.
+            against {guide.reasons.length ? "this checklist" : "the checklist for the dispute's reason"}, tells you
+            whether to fight, and drafts the response. You review it and press submit.
           </p>
           <div className={styles.ctas} style={{ justifyContent: "flex-start", marginTop: 16 }}>
             <a className={styles.primary} href="/demo">

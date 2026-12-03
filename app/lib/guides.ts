@@ -500,6 +500,39 @@ export const GUIDES: Guide[] = [
     ],
     related: ["inquiry", "prevent-chargebacks", "general-dispute"],
   },
+  {
+    slug: "prevent-chargebacks",
+    group: "process",
+    reasons: [],
+    title: "How to prevent chargebacks on Shopify",
+    short: "How to prevent chargebacks",
+    description:
+      "Practical ways to get fewer Shopify Payments chargebacks: a statement name customers recognize, tracking, visible policies, quick replies, and catching fraud.",
+    claim:
+      "Many chargebacks start with a customer who doesn't recognize a charge, can't see where their order is, or couldn't get an answer from you. Each of those has a fix you make once, and the same fixes give you better evidence when a dispute comes in anyway.",
+    headings: {
+      evidence: "What helps, most useful first",
+      accept: "When a dispute comes in anyway",
+    },
+    evidence: [
+      { item: "A statement name customers recognize", why: "Set the name that appears on card statements, in your Shopify Payments settings, to your store name or domain. It's the cheapest fix for “unrecognized” disputes." },
+      { item: "Tracking on every shipment", why: "Tracked shipping with a delivery scan heads off “not received” claims, and wins them when they happen. For expensive orders, consider a signature on delivery." },
+      { item: "Policies customers can find", why: "Publish refund, shipping and terms of service policies in Shopify's policy settings, and link them in your store's footer. Banks look for them when deciding, and StorePilot checks they're there." },
+      { item: "A support email that gets answered", why: "Customers who can reach you ask you for a refund instead of asking their bank. Put your contact details on the order confirmation and reply within a day or two." },
+      { item: "Refund before it becomes a chargeback", why: "If a complaint is fair, refund quickly. A refund before a chargeback opens costs you the order; a chargeback costs the order plus a fee." },
+      { item: "A look at risky orders before you ship", why: "Check orders Shopify's fraud analysis flags, and orders where AVS or CVV failed or the shipping address is far from the billing address. Cancelling and refunding before shipping costs less than a fraud chargeback." },
+      { item: "Clear subscription terms", why: "Say when renewals happen and how to cancel, and make cancelling easy. Customers who can't find the cancel button go to their bank." },
+      { item: "Answer inquiries", why: "An inquiry is the bank asking before a chargeback. A clear answer often stops it there." },
+    ],
+    accept:
+      "Some will still happen. Answer the ones you can win before the deadline, accept the ones you can't, and notice which reasons keep coming up: they tell you which of the fixes above matters most for your store.",
+    mistakes: [
+      "Shipping a risky order because the payment went through. An approved payment can still be fraud.",
+      "Hiding the refund policy or making returns hard. Customers who can't get a refund from you ask their bank instead.",
+      "Refunding after a chargeback has opened. Before it opens, a refund prevents it; after, it pays the customer twice.",
+    ],
+    related: ["unrecognized-charge", "fraudulent", "deadlines"],
+  },
 ];
 
 export function guideForReason(reason: string): Guide | undefined {

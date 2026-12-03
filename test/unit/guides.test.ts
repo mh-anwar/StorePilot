@@ -85,6 +85,24 @@ describe("guide structure", () => {
     }
   });
 
+  it("link only to guides that exist", () => {
+    for (const g of GUIDES) {
+      for (const slug of g.related ?? []) {
+        expect(guideBySlug(slug), `${g.slug} -> ${slug}`).toBeDefined();
+        expect(slug, g.slug).not.toBe(g.slug);
+      }
+      expect(relatedGuides(g).length, g.slug).toBe(g.related?.length ?? 0);
+    }
+  });
+
+  it("include process guides for deadlines and prevention, linked from the inquiry guide", () => {
+    for (const slug of ["inquiry", "deadlines", "prevent-chargebacks"]) {
+      expect(guideBySlug(slug)?.group, slug).toBe("process");
+      expect(guideBySlug(slug)?.reasons, slug).toEqual([]);
+    }
+    expect(guideBySlug("inquiry")?.related).toEqual(expect.arrayContaining(["deadlines", "prevent-chargebacks"]));
+  });
+
   it("shortens titles for cards", () => {
     expect(cardTitle(guideBySlug("product-not-received")!)).toBe("“product not received”");
     expect(cardTitle(guideBySlug("inquiry")!)).toBe(guideBySlug("inquiry")!.short);
