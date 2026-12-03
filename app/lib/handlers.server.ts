@@ -203,11 +203,13 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
       case "submit": {
         const current = await latestDraft(id);
         const base = current ? draftView(current).fields : {};
-        const fields = fieldsFromForm(form, base);
-        const tooLong = TEXT_FIELDS.find((k) => (fields[k]?.length ?? 0) > MAX_FIELD_CHARS);
+        // Check the raw form: fieldsFromForm clips to the editor limits, which would
+        // silently accept a hand-made 1 MB post.
+        const tooLong = TEXT_FIELDS.find((k) => String(form.get(k) ?? "").length > MAX_FIELD_CHARS);
         if (tooLong) {
           return { ok: false, error: `${FIELD_LABELS[tooLong]} is too long (over ${MAX_FIELD_CHARS.toLocaleString("en-US")} characters).` };
         }
+        const fields = fieldsFromForm(form, base);
         if (intent === "save") {
           const draft = await saveEdits(ctx, id, fields);
           return { ok: true, message: `Saved as v${draft.version}.` };
