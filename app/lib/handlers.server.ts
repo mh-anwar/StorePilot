@@ -209,6 +209,8 @@ export async function settingsAction(ctx: StoreContext, request: Request): Promi
   const intent = String(form.get("intent") ?? "save");
   try {
     if (intent === "test_email") {
+      // The demo store is shared and anyone can set its address: it must not send mail.
+      if (ctx.isDemo) return { ok: false, error: "The demo store doesn't send emails." };
       if (!emailConfigured()) return { ok: false, error: "Emails aren't switched on for this StorePilot server yet." };
       const to = (ctx.shop.alertEmail ?? ctx.shop.email ?? "").trim();
       if (!to) return { ok: false, error: "Add an address under Emails and save first." };

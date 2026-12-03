@@ -1,9 +1,10 @@
 // Request-level checks on the shared loaders/actions in handlers.server.ts:
 // what a hand-made or repeated request can and can't do.
 import { beforeEach, describe, expect, it } from "vitest";
+import { setEmailTransport } from "../../app/lib/alerts/email.server";
 import { draftEvidence } from "../../app/lib/disputes/pack.server";
 import { syncDisputes } from "../../app/lib/disputes/sync.server";
-import { detailAction } from "../../app/lib/handlers.server";
+import { detailAction, settingsAction } from "../../app/lib/handlers.server";
 import { prisma, resetDb } from "../helpers/db";
 import { makeStore } from "../helpers/store";
 
@@ -82,5 +83,25 @@ describe("dispute actions", () => {
   it("rejects an unknown intent", async () => {
     const { ctx, d } = await openDispute();
     expect(await detailAction(ctx, d.id, post({ intent: "delete_everything" }))).toMatchObject({ ok: false, error: "Unknown action." });
+  });
+});
+
+describe("settings", () => {
+  const settingsPost = (fields: Record<string, string>) => post(fields);
+
+  it("never sends a test email from the shared demo store", async () => {
+    const ctx = await makeStore();
+    const sent: string[] = [];
+    setEmailTransport(async (m) => {
+      sent.push(m.to);
+      return { sent: true };
+    });
+    try {
+      const r = await settingsAction({ ...ctx, isDemo: true, shop: { ...ctx.shop, alertEmail: "victim@example.com" } }, settingsPost({ intent: "test_email" }));
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining("demo") });
+      expect(sent).toEqual([]);
+    } finally {
+      setEmailTransport(null);
+    }
   });
 });

@@ -174,7 +174,7 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
               value={form.alertEmail}
               onInput={set("alertEmail")}
             />
-            {data.emailConfigured ? (
+            {data.emailConfigured && !data.isDemo ? (
               <s-stack direction="inline">
                 <s-button
                   variant="tertiary"
