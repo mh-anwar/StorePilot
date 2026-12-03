@@ -324,7 +324,7 @@ export const GUIDES: Guide[] = [
     claim:
       "The cardholder disputed the charge with their bank, and the bank didn't file it under a specific reason. Shopify's advice for this reason is to contact the customer and ask why. Until you know, the job is to show the whole order was legitimate, delivered and handled fairly.",
     evidence: [
-      { item: "What the customer told you", why: "Check your inbox and the order's timeline in Shopify. If they complained about delivery, quality or a refund, answer that complaint directly, using the guide for that reason. StorePilot can't see your email, so add this yourself." },
+      { item: "What the customer told you", why: "Check your support inbox for messages from them. If they complained about delivery, quality or a refund, answer that complaint directly, using the guide for that reason. StorePilot can't see your email, so add this yourself." },
       { item: "Proof of delivery", why: "The most general proof that the customer got what they paid for." },
       { item: "AVS and CVV results", why: "Shows the real cardholder placed the order." },
       { item: "Customer history", why: "Earlier undisputed orders support a legitimate customer relationship." },
@@ -346,6 +346,37 @@ export const GUIDES: Guide[] = [
       "Refunding after the chargeback opened. The money has already been taken back, so a refund pays it twice.",
     ],
     related: ["general-dispute", "product-not-received", "product-unacceptable"],
+  },
+  {
+    slug: "bank-cannot-process",
+    group: "reason",
+    reasons: ["BANK_CANNOT_PROCESS"],
+    title: "How to answer a “bank cannot process” chargeback on Shopify",
+    description:
+      "The customer's bank says it couldn't process the charge. What you can actually show, and when accepting a Shopify Payments dispute is the better call.",
+    claim:
+      "The customer's bank says it couldn't process the charge. This reason is rare for card payments and points to a problem on the bank's side, not with your goods. You can't fix the bank's problem, but you can show the payment went through normally at checkout and that the customer got what they paid for.",
+    evidence: [
+      { item: "The payment record", why: "Card brand, last four digits, amount and date. An order Shopify shows as paid means the card issuer approved the charge when the customer checked out." },
+      { item: "Refunds and other charges for the order", why: "Check whether the order was already refunded, or charged twice. A refund with its date and amount usually settles the dispute; a second charge is a different problem to fix." },
+      { item: "AVS and CVV results", why: "Show the cardholder's details were checked and accepted when they paid." },
+      { item: "Proof of delivery", why: "Shows the customer received what the charge paid for." },
+      { item: "Customer history", why: "Earlier orders that were paid without trouble suggest this one should have been too." },
+    ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. The order and amount, that the payment was approved at checkout, any refund, and the delivery. Keep it to the payment; the bank hasn't complained about the product." },
+      { fields: ["accessActivityLog"], what: "The AVS and CVV results and the card's last four digits. StorePilot's template draft doesn't fill this for this reason; add it under “Show every evidence field”." },
+      { fields: ["refundRefusalExplanation"], what: "Only if you already refunded the order: the amount and date." },
+      { fields: ["shippingAddress"], what: "Where the order was delivered." },
+    ],
+    accept:
+      "If the amount is small and the bank gives no detail, accepting often costs less than your time. The customer still has the order, so after accepting, contact them and ask them to pay another way, for example with an invoice from a draft order in Shopify.",
+    mistakes: [
+      "Missing an earlier refund or a second charge on the same order. Look at the order before you write anything.",
+      "Charging the customer again without asking them first.",
+      "Refunding while the dispute is open. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["incorrect-account-details", "insufficient-funds", "duplicate-charge"],
   },
   {
     slug: "inquiry",
