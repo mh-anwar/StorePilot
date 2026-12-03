@@ -28,7 +28,7 @@ describe("dispute actions", () => {
   it("can't touch another store's dispute", async () => {
     const { d } = await openDispute();
     const other = await makeStore({ domain: "other.myshopify.com" });
-    for (const intent of ["build", "draft", "save", "save_shopify", "submit", "accept", "fight", "undecide"]) {
+    for (const intent of ["build", "draft", "save", "save_shopify", "submit", "accept", "fight", "undecide", "save_notes"]) {
       expect(await detailAction(other, d.id, post({ intent, uncategorizedText: "hijacked" }))).toMatchObject({ ok: false });
     }
     const row = await prisma.dispute.findUniqueOrThrow({ where: { id: d.id }, include: { drafts: true } });
@@ -59,7 +59,7 @@ describe("dispute actions", () => {
     const { ctx, d } = await openDispute();
     expect(await detailAction(ctx, d.id, post({ intent: "submit", uncategorizedText: "Letter" }))).toMatchObject({ ok: true });
     const versions = await prisma.evidenceDraft.count({ where: { disputeId: d.id } });
-    for (const intent of ["save", "draft", "build", "accept", "undecide"]) {
+    for (const intent of ["save", "draft", "build", "accept", "undecide", "save_notes"]) {
       expect(await detailAction(ctx, d.id, post({ intent, uncategorizedText: "Changed afterwards" }))).toMatchObject({
         ok: false,
         error: expect.stringContaining("already submitted"),
