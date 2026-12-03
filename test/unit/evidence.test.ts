@@ -121,3 +121,16 @@ it("formats zero-decimal currencies from Shopify's x100 amounts", () => {
   expect(r.reasons.join(" ")).toContain("¥12,500");
   expect(r.reasons.join(" ")).toContain("¥20,000");
 });
+it("describes AVS codes the issuer couldn't check, and normalizes code case", () => {
+  const avs = (code: string | null) => { const s = makeSnapshot(); s.payment.avsResultCode = code; return item(assess(makeDispute({ reason: "FRAUDULENT" }), s, { now }), "avs"); };
+  expect(avs("U")).toMatchObject({ status: "missing", detail: "The card issuer did not verify the address (AVS U)." });
+  expect(avs(null).detail).toBe("No AVS result on the payment.");
+  expect(avs("  ").detail).toBe("No AVS result on the payment.");
+  expect(avs(" z ")).toMatchObject({ status: "weak", detail: expect.stringContaining("(AVS Z)") });
+});
+it("formats bad or missing dates as unknown instead of Invalid Date", async () => {
+  const { formatDate } = await import("../../app/lib/disputes/evidence");
+  expect(formatDate("not a date")).toBe("unknown date");
+  expect(formatDate(null)).toBe("unknown date");
+  expect(formatDate("2026-07-05T23:30:00Z")).toBe("Jul 5, 2026");
+});

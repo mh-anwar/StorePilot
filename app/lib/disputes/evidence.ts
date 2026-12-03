@@ -53,7 +53,9 @@ export function sameAddress(a: Address | null, b: Address | null): boolean {
 
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "unknown date";
-  return new Date(iso).toLocaleDateString("en-US", {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "unknown date";
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -150,7 +152,7 @@ function shippingMatchesBilling(s: OrderSnapshot, weight: number): EvidenceItem 
 
 function avsCheck(s: OrderSnapshot, weight: number): EvidenceItem {
   const label = "Address verification (AVS)";
-  const code = s.payment.avsResultCode;
+  const code = s.payment.avsResultCode?.trim().toUpperCase() || null;
   switch (avsMatch(code)) {
     case "full":
       return strong("avs", label, `The card issuer matched the billing street and postal code (AVS ${code}).`, weight);
@@ -159,7 +161,13 @@ function avsCheck(s: OrderSnapshot, weight: number): EvidenceItem {
     case "none":
       return missing("avs", label, `The billing address did not match the card (AVS ${code}).`, weight);
     default:
-      return missing("avs", label, "No AVS result on the payment.", weight);
+      // U, R, S, G…: the issuer couldn't or didn't check the address.
+      return missing(
+        "avs",
+        label,
+        code ? `The card issuer did not verify the address (AVS ${code}).` : "No AVS result on the payment.",
+        weight,
+      );
   }
 }
 
