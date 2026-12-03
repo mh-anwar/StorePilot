@@ -1,12 +1,24 @@
 // Deterministic evidence writer. Used on the Free plan, when no Anthropic key
 // is configured, and as the fallback when the model call fails. It fills the
 // same fields the AI drafter does, from the same facts, in plain sentences.
+//
+// The letter follows the shape bank analysts read fastest: a short summary,
+// numbered facts with dates and amounts, then the request. Every sentence is
+// built from a value in the evidence pack; when a value is missing the
+// sentence is left out rather than guessed. Things only the merchant knows
+// (customer emails, return dates) go into merchant notes, not the letter.
 
-import { avsMatch, cvvMatch, formatDate, formatMoney, reasonLabel } from "../evidence";
-import type { Assessment, EvidenceFields, OrderSnapshot, RemoteDispute } from "../types";
+import { avsMatch, cvvMatch, formatDate, formatMoney, reasonLabel, sameAddress } from "../evidence";
+import type { Address, Assessment, DisputeReason, EvidenceFields, OrderSnapshot, RemoteDispute } from "../types";
 
+// Shopify Payments evidence text fields. The admin form uses the same caps
+// (DisputeView maxLength), so a draft never arrives longer than the merchant
+// could type it.
 export const FIELD_LIMIT = 2000;
 export const LETTER_LIMIT = 4500;
+/** Longest single fact line before it is clipped, so one huge title can't crowd out the rest. */
+const FACT_LIMIT = 600;
+const MAX_NOTES = 4;
 
 export function clip(text: string, limit = FIELD_LIMIT): string {
   const t = text.trim();
@@ -22,31 +34,395 @@ export interface DraftContext {
   supportEmail?: string | null;
 }
 
-function lineItemsSentence(s: OrderSnapshot): string {
-  return s.lineItems
-    .map((li) => `${li.quantity} × ${li.title}${li.variantTitle ? ` (${li.variantTitle})` : ""}`)
-    .join(", ");
+const FRAUD_REASONS: DisputeReason[] = ["FRAUDULENT", "UNRECOGNIZED", "DEBIT_NOT_AUTHORIZED"];
+const ACTIVITY_LOG_REASONS: DisputeReason[] = [...FRAUD_REASONS, "GENERAL"];
+const REFUND_POLICY_REASONS: DisputeReason[] = [
+  "PRODUCT_UNACCEPTABLE",
+  "CREDIT_NOT_PROCESSED",
+  "GENERAL",
+  "SUBSCRIPTION_CANCELLED",
+  "CUSTOMER_INITIATED",
+];
+
+// --- small helpers -----------------------------------------------------------
+
+const HTML_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+  ndash: "–",
+  mdash: "—",
+};
+
+/** Shopify stores policy bodies as HTML; the bank gets plain text. */
+export function plainText(html: string | null | undefined): string {
+  if (!html) return "";
+  return html
+    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+    .replace(/<\s*br\s*\/?>/gi, "\n")
+    .replace(/<\s*li[^>]*>/gi, "\n- ")
+    .replace(/<\s*\/\s*(p|div|h[1-6]|ul|ol|tr)\s*>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&([a-z]+);/gi, (m, name: string) => HTML_ENTITIES[name.toLowerCase()] ?? m)
+    .replace(/[ \t ]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{2,}(?=- )/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
-function deliverySentence(s: OrderSnapshot): string | null {
-  const shipped = s.fulfillments.filter((f) => f.status !== "CANCELLED");
-  if (!shipped.length) return null;
-  const f = shipped.find((x) => x.displayStatus === "DELIVERED" || x.deliveredAt) ?? shipped[0];
-  const where = s.shippingAddress
-    ? ` to ${[s.shippingAddress.address1, s.shippingAddress.city, s.shippingAddress.zip].filter(Boolean).join(", ")}`
-    : "";
-  const tracking = f.trackingNumber
-    ? ` via ${f.trackingCompany ?? "the carrier"} (tracking ${f.trackingNumber})`
-    : "";
-  if (f.displayStatus === "DELIVERED" || f.deliveredAt) {
-    return `The order shipped on ${formatDate(f.createdAt)}${tracking} and was delivered${where} on ${formatDate(f.deliveredAt ?? f.createdAt)}.`;
-  }
-  return `The order shipped on ${formatDate(f.createdAt)}${tracking}${where}.`;
+function money(ctx: DraftContext, cents: number, currency = ctx.snapshot.currencyCode): string {
+  return formatMoney(cents, currency || ctx.dispute.currencyCode || "USD");
 }
+
+function disputedAmount(ctx: DraftContext): string {
+  return formatMoney(ctx.dispute.amountCents, ctx.dispute.currencyCode || ctx.snapshot.currencyCode || "USD");
+}
+
+/** Customer's name from the account, else the billing address. Null when neither has one. */
+function customerName(s: OrderSnapshot): string | null {
+  const fromAccount = [s.customer?.firstName, s.customer?.lastName].filter(Boolean).join(" ").trim();
+  if (fromAccount) return fromAccount;
+  return s.billingAddress?.name?.trim() || null;
+}
+
+export function addressLine(a: Address | null | undefined): string | null {
+  if (!a) return null;
+  const cityLine = [a.city, a.provinceCode ?? a.province].filter(Boolean).join(", ");
+  const parts = [a.address1, a.address2, [cityLine, a.zip].filter(Boolean).join(" "), a.countryCode ?? a.country]
+    .map((p) => (p ?? "").trim())
+    .filter(Boolean);
+  return parts.length ? parts.join(", ") : null;
+}
+
+function itemsSentence(s: OrderSnapshot): string | null {
+  if (!s.lineItems.length) return null;
+  const shown = s.lineItems.slice(0, 5).map((li) => {
+    const variant = li.variantTitle ? ` (${li.variantTitle})` : "";
+    const sku = li.sku ? `, SKU ${li.sku}` : "";
+    return `${li.quantity} × ${li.title}${variant}${sku}`;
+  });
+  const more = s.lineItems.length > 5 ? `, and ${s.lineItems.length - 5} more item(s)` : "";
+  return shown.join("; ") + more;
+}
+
+function needsShipping(s: OrderSnapshot): boolean {
+  return s.lineItems.some((li) => li.requiresShipping);
+}
+
+function activeFulfillments(s: OrderSnapshot) {
+  return s.fulfillments.filter((f) => f.status !== "CANCELLED");
+}
+
+function deliveredFulfillment(s: OrderSnapshot) {
+  return activeFulfillments(s).find((f) => f.displayStatus === "DELIVERED" || f.deliveredAt) ?? null;
+}
+
+function totalRefunded(s: OrderSnapshot): number {
+  return s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
+}
+
+function lastRefundDate(s: OrderSnapshot): string | null {
+  const dated = s.refunds.map((r) => r.createdAt).filter(Boolean).sort();
+  return dated.length ? dated[dated.length - 1] : null;
+}
+
+function daysBetween(fromIso: string | null | undefined, toIso: string | null | undefined): number | null {
+  if (!fromIso || !toIso) return null;
+  const ms = new Date(toIso).getTime() - new Date(fromIso).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  return Math.floor(ms / 86_400_000);
+}
+
+function carrierName(f: { trackingCompany: string | null }): string {
+  return f.trackingCompany?.trim() || "the carrier";
+}
+
+function listJoin(items: string[]): string {
+  if (items.length < 2) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+function capitalize(s: string): string {
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
+}
+
+function isInquiry(ctx: DraftContext): boolean {
+  return ctx.dispute.type === "INQUIRY";
+}
+
+function hasRefundPolicyField(ctx: DraftContext): boolean {
+  return Boolean(plainText(ctx.snapshot.policies.refund)) && REFUND_POLICY_REASONS.includes(ctx.dispute.reason);
+}
+
+function hasCancellationPolicyField(ctx: DraftContext): boolean {
+  return Boolean(plainText(ctx.snapshot.policies.terms)) && ctx.dispute.reason === "SUBSCRIPTION_CANCELLED";
+}
+
+// --- facts -------------------------------------------------------------------
+// Each returns one sentence built only from pack values, or null.
+
+function orderFact(ctx: DraftContext): string {
+  const s = ctx.snapshot;
+  const who = customerName(s);
+  const email = s.customer?.email;
+  const by = who ? ` by ${who}${email ? ` (${email})` : ""}` : email ? ` by ${email}` : "";
+  const items = itemsSentence(s);
+  const channel = s.sourceName && s.sourceName !== "web" ? ` through ${s.sourceName}` : " on our online store";
+  return `Order ${s.orderName} was placed${channel}${by} on ${formatDate(s.createdAt)}${items ? ` for ${items}` : ""}. Order total: ${money(ctx, s.totalCents)}.`;
+}
+
+function paymentFact(ctx: DraftContext): string | null {
+  const p = ctx.snapshot.payment;
+  const parts: string[] = [];
+  if (p.cardBrand || p.last4) {
+    parts.push(`Paid with ${p.cardBrand ?? "a card"}${p.last4 ? ` ending ${p.last4}` : ""}.`);
+  }
+  const avs = avsMatch(p.avsResultCode);
+  if (avs === "full") parts.push(`The card issuer's address check matched the billing street address and postal code (AVS ${p.avsResultCode}).`);
+  else if (avs === "partial") parts.push(`The card issuer's address check matched part of the billing address (AVS ${p.avsResultCode}).`);
+  const cvv = cvvMatch(p.cvvResultCode);
+  if (cvv === "match") parts.push(`The card's security code was entered correctly (CVV ${p.cvvResultCode}).`);
+  return parts.length ? parts.join(" ") : null;
+}
+
+function ipFact(ctx: DraftContext): string | null {
+  const ip = ctx.snapshot.payment.browserIp;
+  return ip ? `The order was placed from IP address ${ip}.` : null;
+}
+
+function addressMatchFact(ctx: DraftContext): string | null {
+  const s = ctx.snapshot;
+  if (!needsShipping(s) || !sameAddress(s.shippingAddress, s.billingAddress)) return null;
+  const verified = avsMatch(s.payment.avsResultCode) === "full" ? ", which the card issuer verified" : "";
+  return `The order shipped to the cardholder's billing address${verified}.`;
+}
+
+/** Shipment and delivery sentences, one per active fulfillment (max 3). */
+function shipmentFacts(ctx: DraftContext): string[] {
+  const s = ctx.snapshot;
+  if (!needsShipping(s)) {
+    return s.lineItems.length ? ["The order contains no items that need shipping (digital goods or services)."] : [];
+  }
+  const out: string[] = [];
+  const where = addressLine(s.shippingAddress);
+  for (const f of activeFulfillments(s).slice(0, 3)) {
+    const tracking = f.trackingNumber ? `, tracking number ${f.trackingNumber}` : "";
+    const via = f.trackingCompany || f.trackingNumber ? ` via ${carrierName(f)}${tracking}` : "";
+    const link = f.trackingUrl ? ` (${f.trackingUrl})` : "";
+    out.push(`Shipped on ${formatDate(f.createdAt)}${via}${link}.`);
+    if (f.deliveredAt || f.displayStatus === "DELIVERED") {
+      const when = f.deliveredAt ? ` on ${formatDate(f.deliveredAt)}` : "";
+      out.push(`${capitalize(carrierName(f))} recorded the package as delivered${when}${where ? ` to ${where}` : ""}.`);
+    } else if (f.displayStatus === "IN_TRANSIT" || f.displayStatus === "OUT_FOR_DELIVERY") {
+      out.push(`${capitalize(carrierName(f))} shows the package as ${f.displayStatus === "IN_TRANSIT" ? "in transit" : "out for delivery"}.`);
+    }
+  }
+  return out;
+}
+
+function historyFact(ctx: DraftContext): string | null {
+  const c = ctx.snapshot.customer;
+  if (!c || c.ordersCount < 2) return null;
+  const since = c.createdAt ? ` since ${formatDate(c.createdAt)}` : "";
+  return `The same customer account has ${c.ordersCount} orders in total (${c.ordersCount - 1} besides this one), with ${money(ctx, c.totalSpentCents)} spent${since}.`;
+}
+
+function refundFact(ctx: DraftContext): string {
+  const s = ctx.snapshot;
+  if (!s.refunds.length || totalRefunded(s) <= 0) return `Shopify shows no refund issued on order ${s.orderName}.`;
+  const list = s.refunds
+    .filter((r) => r.amountCents > 0)
+    .slice(0, 5)
+    .map((r) => `${money(ctx, r.amountCents)} on ${formatDate(r.createdAt)}`);
+  const total = s.refunds.length > 1 ? ` (total ${money(ctx, totalRefunded(s))})` : "";
+  return `Refund${list.length > 1 ? "s" : ""} issued on order ${s.orderName}: ${list.join("; ")}${total}.`;
+}
+
+function disputeOpenedFact(ctx: DraftContext): string | null {
+  const d = ctx.dispute;
+  if (!d.initiatedAt) return null;
+  const delivered = deliveredFulfillment(ctx.snapshot);
+  const afterDelivery = daysBetween(delivered?.deliveredAt, d.initiatedAt);
+  const afterOrder = daysBetween(ctx.snapshot.createdAt, d.initiatedAt);
+  const gap =
+    afterDelivery !== null
+      ? `, ${afterDelivery} day${afterDelivery === 1 ? "" : "s"} after delivery`
+      : afterOrder !== null
+        ? `, ${afterOrder} day${afterOrder === 1 ? "" : "s"} after the order`
+        : "";
+  return `The cardholder opened this ${isInquiry(ctx) ? "inquiry" : "dispute"} on ${formatDate(d.initiatedAt)}${gap}.`;
+}
+
+function refundPolicyFact(ctx: DraftContext): string | null {
+  if (!hasRefundPolicyField(ctx)) return null;
+  return "Our refund policy is published on the store and linked from checkout. The full text is in the refund policy field of this response.";
+}
+
+function termsFact(ctx: DraftContext): string | null {
+  if (!hasCancellationPolicyField(ctx)) return null;
+  return "Our terms of service, including the cancellation terms, are published on the store and linked from checkout. The full text is in the cancellation policy field of this response.";
+}
+
+function shippingPolicyFact(ctx: DraftContext): string | null {
+  const text = plainText(ctx.snapshot.policies.shipping);
+  if (!text) return null;
+  return `Our published shipping policy says: "${clip(text.replace(/\s*\n+\s*/g, " "), 300)}"`;
+}
+
+// --- summary and request per reason ------------------------------------------
+
+function summary(ctx: DraftContext): string {
+  const { dispute: d, snapshot: s, shopName } = ctx;
+  const amount = disputedAmount(ctx);
+  const opener = isInquiry(ctx)
+    ? `${shopName} is responding to the ${amount} inquiry on order ${s.orderName} (reason: ${reasonLabel(d.reason)}).`
+    : `${shopName} disputes the ${amount} chargeback on order ${s.orderName} (reason: ${reasonLabel(d.reason)}).`;
+
+  const delivered = deliveredFulfillment(s);
+  const tracked = activeFulfillments(s).find((f) => f.trackingNumber) ?? null;
+  const refunded = totalRefunded(s);
+  let point: string | null = null;
+
+  switch (d.reason) {
+    case "PRODUCT_NOT_RECEIVED":
+      if (!needsShipping(s)) {
+        point = "The order was for items that do not ship (digital goods or services).";
+      } else if (delivered) {
+        const tn = delivered.trackingNumber ? ` (tracking ${delivered.trackingNumber})` : "";
+        const when = delivered.deliveredAt ? ` on ${formatDate(delivered.deliveredAt)}` : "";
+        point = `${capitalize(carrierName(delivered))}${tn} recorded the order as delivered to the cardholder's shipping address${when}.`;
+      } else if (tracked) {
+        point = `The order shipped on ${formatDate(tracked.createdAt)} via ${carrierName(tracked)} with tracking number ${tracked.trackingNumber}.`;
+      } else if (activeFulfillments(s).length) {
+        point = `The order was fulfilled on ${formatDate(activeFulfillments(s)[0].createdAt)}.`;
+      }
+      break;
+    case "FRAUDULENT":
+    case "UNRECOGNIZED":
+    case "DEBIT_NOT_AUTHORIZED": {
+      const signals: string[] = [];
+      if (avsMatch(s.payment.avsResultCode) === "full") signals.push("the card issuer matched the billing address");
+      if (cvvMatch(s.payment.cvvResultCode) === "match") signals.push("the correct security code was entered");
+      if (addressMatchFact(ctx)) signals.push("the order shipped to the billing address");
+      if (s.customer && s.customer.ordersCount > 1) signals.push(`the same customer account has ${s.customer.ordersCount - 1} other order(s) with us`);
+      if (signals.length) {
+        point = `The facts below show the cardholder made this purchase: ${listJoin(signals)}.`;
+      } else {
+        point = "The order and payment details below show who placed this order.";
+      }
+      if (d.reason === "UNRECOGNIZED") point = `This charge is from ${shopName} for order ${s.orderName}. ${point}`;
+      break;
+    }
+    case "PRODUCT_UNACCEPTABLE":
+      point = delivered
+        ? `The order was delivered${delivered.deliveredAt ? ` on ${formatDate(delivered.deliveredAt)}` : ""}${refunded > 0 ? "" : ", and Shopify shows no refund on it"}.`
+        : refunded > 0
+          ? null
+          : "Shopify shows no refund on this order.";
+      if (hasRefundPolicyField(ctx)) point = `${point ? `${point} ` : ""}Our refund policy, included in this response, sets out how to return an item.`;
+      break;
+    case "CREDIT_NOT_PROCESSED":
+      if (refunded >= d.amountCents && refunded > 0) {
+        point = `A refund of ${money(ctx, refunded)} was already issued on ${formatDate(lastRefundDate(s))}, covering the disputed amount.`;
+      } else if (refunded > 0) {
+        point = `A partial refund of ${money(ctx, refunded)} was issued on ${formatDate(lastRefundDate(s))}.`;
+      } else {
+        point = `Shopify shows no refund on this order${hasRefundPolicyField(ctx) ? "; our refund policy, included in this response, sets out when one is due" : ""}.`;
+      }
+      break;
+    case "SUBSCRIPTION_CANCELLED":
+      point = `The charge is for order ${s.orderName}, placed on ${formatDate(s.createdAt)}${hasCancellationPolicyField(ctx) ? " under the cancellation terms included in this response" : ""}.`;
+      break;
+    case "DUPLICATE":
+      point = `This charge is for order ${s.orderName} only, placed on ${formatDate(s.createdAt)} for ${money(ctx, s.totalCents)}.`;
+      break;
+    default:
+      if (delivered) {
+        point = `The order was delivered${delivered.deliveredAt ? ` on ${formatDate(delivered.deliveredAt)}` : ""}.`;
+      } else if (activeFulfillments(s).length) {
+        point = `The order was fulfilled on ${formatDate(activeFulfillments(s)[0].createdAt)}.`;
+      }
+  }
+  return point ? `${opener} ${point}` : opener;
+}
+
+function request(ctx: DraftContext): string {
+  const amount = disputedAmount(ctx);
+  const s = ctx.snapshot;
+  const refunded = totalRefunded(s);
+  if (isInquiry(ctx)) {
+    return "We ask that this inquiry be closed without a chargeback.";
+  }
+  if (ctx.dispute.reason === "CREDIT_NOT_PROCESSED" && refunded >= ctx.dispute.amountCents && refunded > 0) {
+    return `The cardholder has already been refunded, so we ask that the chargeback be reversed and ${amount} returned to ${ctx.shopName} to avoid a double refund.`;
+  }
+  return `We ask that the chargeback be reversed and ${amount} returned to ${ctx.shopName}.`;
+}
+
+/** The numbered facts for this dispute's reason, strongest first. Exported for the AI prompt and tests. */
+export function draftFacts(ctx: DraftContext): string[] {
+  const order = orderFact(ctx);
+  const shipments = shipmentFacts(ctx);
+  let facts: (string | null)[];
+  switch (ctx.dispute.reason) {
+    case "PRODUCT_NOT_RECEIVED":
+      facts = [order, ...shipments, addressMatchFact(ctx), historyFact(ctx), shippingPolicyFact(ctx), disputeOpenedFact(ctx)];
+      break;
+    case "FRAUDULENT":
+    case "UNRECOGNIZED":
+    case "DEBIT_NOT_AUTHORIZED":
+      facts = [order, paymentFact(ctx), addressMatchFact(ctx), ipFact(ctx), historyFact(ctx), ...shipments, disputeOpenedFact(ctx)];
+      break;
+    case "PRODUCT_UNACCEPTABLE":
+      facts = [order, ...shipments, refundPolicyFact(ctx), refundFact(ctx), historyFact(ctx), disputeOpenedFact(ctx)];
+      break;
+    case "CREDIT_NOT_PROCESSED":
+      facts = [order, refundFact(ctx), refundPolicyFact(ctx), ...shipments, disputeOpenedFact(ctx)];
+      break;
+    case "SUBSCRIPTION_CANCELLED":
+      facts = [order, termsFact(ctx), refundPolicyFact(ctx), historyFact(ctx), ...shipments, refundFact(ctx), disputeOpenedFact(ctx)];
+      break;
+    case "DUPLICATE":
+      facts = [order, paymentFact(ctx), historyFact(ctx), ...shipments, refundFact(ctx)];
+      break;
+    default:
+      facts = [order, ...shipments, paymentFact(ctx), historyFact(ctx), refundPolicyFact(ctx), refundFact(ctx), disputeOpenedFact(ctx)];
+  }
+  return facts.filter((f): f is string => Boolean(f && f.trim())).map((f) => clip(f, FACT_LIMIT));
+}
+
+function letter(ctx: DraftContext): string {
+  const head = clip(summary(ctx), 1000);
+  const tail = [request(ctx), ctx.supportEmail ? `Questions about this response can be sent to ${ctx.supportEmail}.` : null]
+    .filter(Boolean)
+    .join("\n");
+  const facts = draftFacts(ctx);
+  const build = (n: number) =>
+    [head, n ? `Facts:\n${facts.slice(0, n).map((f, i) => `${i + 1}. ${f}`).join("\n")}` : null, tail]
+      .filter(Boolean)
+      .join("\n\n");
+  // Drop the weakest (last) facts before ever cutting off the request.
+  let n = facts.length;
+  while (n > 0 && build(n).length > LETTER_LIMIT) n--;
+  return clip(build(n), LETTER_LIMIT);
+}
+
+// --- other fields ------------------------------------------------------------
 
 export function accessActivityLog(s: OrderSnapshot): string {
   const lines: string[] = [];
-  lines.push(`Order ${s.orderName} placed ${formatDate(s.createdAt)} through ${s.sourceName ?? "the online store"}.`);
+  lines.push(`Order ${s.orderName} placed ${formatDate(s.createdAt)} through ${s.sourceName && s.sourceName !== "web" ? s.sourceName : "the online store"}.`);
+  if (s.customer?.email) lines.push(`Customer email on the order: ${s.customer.email}.`);
   if (s.payment.browserIp) lines.push(`Purchase IP address: ${s.payment.browserIp}.`);
   const avs = avsMatch(s.payment.avsResultCode);
   if (avs !== "unknown") {
@@ -57,78 +433,102 @@ export function accessActivityLog(s: OrderSnapshot): string {
   const cvv = cvvMatch(s.payment.cvvResultCode);
   if (cvv !== "unknown") lines.push(`CVV result ${s.payment.cvvResultCode}: ${cvv === "match" ? "matched" : "did not match"}.`);
   if (s.payment.cardBrand || s.payment.last4) {
-    lines.push(`Card: ${s.payment.cardBrand ?? "card"} ending ${s.payment.last4 ?? "????"}.`);
+    lines.push(`Card: ${s.payment.cardBrand ?? "card"}${s.payment.last4 ? ` ending ${s.payment.last4}` : ""}.`);
+  }
+  if (needsShipping(s) && sameAddress(s.shippingAddress, s.billingAddress)) {
+    lines.push("Shipping address is the same as the billing address.");
+  }
+  const delivered = deliveredFulfillment(s);
+  if (delivered) {
+    lines.push(
+      `Delivered${delivered.deliveredAt ? ` ${formatDate(delivered.deliveredAt)}` : ""} by ${carrierName(delivered)}${delivered.trackingNumber ? `, tracking ${delivered.trackingNumber}` : ""}.`,
+    );
   }
   if (s.customer && s.customer.ordersCount > 1) {
+    const since = s.customer.createdAt ? ` since ${formatDate(s.customer.createdAt)}` : "";
     lines.push(
-      `The customer account has ${s.customer.ordersCount} orders since ${formatDate(s.customer.createdAt)}, totalling ${formatMoney(s.customer.totalSpentCents, s.currencyCode)}.`,
+      `The customer account has ${s.customer.ordersCount} orders${since}, totalling ${formatMoney(s.customer.totalSpentCents, s.currencyCode)}.`,
     );
   }
   return lines.join("\n");
 }
 
-function letter(ctx: DraftContext): string {
-  const { dispute: d, snapshot: s, assessment: a, shopName } = ctx;
-  const p: string[] = [];
-  const who = [s.customer?.firstName, s.customer?.lastName].filter(Boolean).join(" ") || "the cardholder";
+function refundRefusal(ctx: DraftContext): string {
+  const s = ctx.snapshot;
+  const refunded = totalRefunded(s);
+  const policyRef = hasRefundPolicyField(ctx) ? " under our refund policy (quoted in the refund policy field)" : "";
+  if (refunded >= ctx.dispute.amountCents && refunded > 0) {
+    return `A refund of ${money(ctx, refunded)} was issued on ${formatDate(lastRefundDate(s))} for order ${s.orderName}. It covers the disputed amount, so the cardholder has already received their money back. Card refunds can take several business days to appear on a statement.`;
+  }
+  if (refunded > 0) {
+    const remaining = Math.max(0, ctx.dispute.amountCents - refunded);
+    return `A partial refund of ${money(ctx, refunded)} was issued on ${formatDate(lastRefundDate(s))} for order ${s.orderName}. The remaining ${money(ctx, remaining)} was not refunded${policyRef}.`;
+  }
+  const policy = hasRefundPolicyField(ctx)
+    ? " Our refund policy, quoted in the refund policy field, sets out when a refund is due."
+    : "";
+  return `Shopify shows no refund issued on order ${s.orderName}.${policy}`;
+}
 
-  p.push(
-    `${shopName} disputes this ${reasonLabel(d.reason)} chargeback of ${formatMoney(d.amountCents, d.currencyCode)} on order ${s.orderName}, placed by ${who} on ${formatDate(s.createdAt)} for ${lineItemsSentence(s)}.`,
-  );
+function cancellationRebuttal(ctx: DraftContext): string {
+  const s = ctx.snapshot;
+  const parts: string[] = [
+    `Order ${s.orderName} was placed on ${formatDate(s.createdAt)} and charged ${money(ctx, s.totalCents)}${hasCancellationPolicyField(ctx) ? " under the terms quoted in the cancellation policy field" : ""}.`,
+  ];
+  const delivered = deliveredFulfillment(s);
+  if (delivered) parts.push(`It was delivered${delivered.deliveredAt ? ` on ${formatDate(delivered.deliveredAt)}` : ""}.`);
+  parts.push(refundFact(ctx));
+  const history = historyFact(ctx);
+  if (history) parts.push(history);
+  return parts.join(" ");
+}
 
-  const delivery = deliverySentence(s);
-  const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
-
+/**
+ * Things only the merchant can add. Shown above the draft ("Before you submit"),
+ * never sent to the bank.
+ */
+export function templateNotes(ctx: DraftContext): string[] {
+  const { dispute: d, snapshot: s } = ctx;
+  const notes: string[] = [];
+  const delivered = deliveredFulfillment(s);
+  const refunded = totalRefunded(s);
   switch (d.reason) {
     case "PRODUCT_NOT_RECEIVED":
-      if (delivery) p.push(delivery);
-      p.push("The carrier's tracking record is the delivery evidence; we ask that the dispute be resolved in our favour.");
+      if (needsShipping(s) && !delivered) notes.push("The carrier has not confirmed delivery. If you have a delivery photo, signature or carrier confirmation, add it.");
+      else notes.push("If the carrier has a delivery photo or signature, add it; it is the strongest proof for this reason.");
+      if (s.shippingAddress && s.billingAddress && !sameAddress(s.shippingAddress, s.billingAddress)) {
+        notes.push("The shipping address differs from the billing address. If the customer chose or confirmed it (for example a gift), say so.");
+      }
       break;
     case "FRAUDULENT":
     case "UNRECOGNIZED":
-    case "DEBIT_NOT_AUTHORIZED": {
-      const facts: string[] = [];
-      if (avsMatch(s.payment.avsResultCode) === "full") facts.push("the issuer verified the billing address");
-      if (cvvMatch(s.payment.cvvResultCode) === "match") facts.push("the correct security code was entered");
-      if (s.customer && s.customer.ordersCount > 1) {
-        facts.push(`the same customer account has placed ${s.customer.ordersCount - 1} other order(s) without dispute`);
-      }
-      if (facts.length) p.push(`The purchase was authorized by the cardholder: ${facts.join("; ")}.`);
-      if (delivery) p.push(delivery);
+    case "DEBIT_NOT_AUTHORIZED":
+      if (s.customer && s.customer.ordersCount > 1) notes.push("If none of this customer's earlier orders were disputed, add that to the letter; banks weigh undisputed past orders heavily.");
+      notes.push("If the customer contacted you after buying (tracking questions, support emails), add the dates; it shows they knew about the order.");
       break;
-    }
     case "PRODUCT_UNACCEPTABLE":
-      if (delivery) p.push(delivery);
-      p.push(
-        "The items matched their product listing. Our refund policy, shown at checkout, explains how to request a return; the customer did not follow it before disputing the charge.",
-      );
+      notes.push("Add the product page wording or photos that match what you shipped.");
+      notes.push("If the customer never asked for a return, or asked and didn't send the item back, say so with dates.");
       break;
     case "CREDIT_NOT_PROCESSED":
-      if (refunded > 0) {
-        p.push(
-          `A refund of ${formatMoney(refunded, s.currencyCode)} was issued on ${formatDate(s.refunds[s.refunds.length - 1]?.createdAt)}. Refunds can take 5-10 business days to appear on a statement.`,
-        );
-      } else {
-        p.push("No refund was owed under the store's refund policy, which the customer accepted at checkout.");
-      }
+      if (refunded < d.amountCents) notes.push("Say whether you received a return, and when. That is the first thing the bank checks for this reason.");
       break;
     case "SUBSCRIPTION_CANCELLED":
-      p.push("The charge was made before any cancellation request, in line with the terms the customer accepted at checkout.");
-      if (delivery) p.push(delivery);
+      notes.push("Add the date the customer cancelled, if they did, and any use or orders after that date. If they never cancelled, say so.");
       break;
     case "DUPLICATE":
-      p.push(`Order ${s.orderName} was charged once. Any other charge from ${shopName} is for a separate order.`);
-      if (delivery) p.push(delivery);
+      notes.push("Add the other order number and date the cardholder thinks is a duplicate, so the bank can see they are separate purchases.");
       break;
     default:
-      if (delivery) p.push(delivery);
+      notes.push("Add any emails with the customer about this order; the bank sees only what you send.");
   }
-
-  const strongPoints = a.checklist.filter((i) => i.status === "strong").map((i) => `- ${i.detail}`);
-  if (strongPoints.length) p.push(`Supporting evidence:\n${strongPoints.join("\n")}`);
-  if (ctx.supportEmail) p.push(`Questions about this response can be sent to ${ctx.supportEmail}.`);
-
-  return clip(p.join("\n\n"), LETTER_LIMIT);
+  if (REFUND_POLICY_REASONS.includes(d.reason) && !plainText(s.policies.refund)) {
+    notes.push("Your store has no refund policy in Shopify (Settings > Policies). Publishing one helps future disputes.");
+  }
+  if (d.reason === "SUBSCRIPTION_CANCELLED" && !plainText(s.policies.terms)) {
+    notes.push("Your store has no terms of service in Shopify (Settings > Policies), so there are no cancellation terms to quote.");
+  }
+  return notes.slice(0, MAX_NOTES);
 }
 
 export function draftFromTemplate(ctx: DraftContext): EvidenceFields {
@@ -138,35 +538,27 @@ export function draftFromTemplate(ctx: DraftContext): EvidenceFields {
   if (s.customer?.firstName) fields.customerFirstName = s.customer.firstName;
   if (s.customer?.lastName) fields.customerLastName = s.customer.lastName;
   if (s.customer?.email) fields.customerEmailAddress = s.customer.email;
-  if (s.shippingAddress && s.lineItems.some((li) => li.requiresShipping)) {
+  if (s.shippingAddress && needsShipping(s)) {
     fields.shippingAddress = s.shippingAddress;
   }
 
-  const fraudLike = ["FRAUDULENT", "UNRECOGNIZED", "DEBIT_NOT_AUTHORIZED", "GENERAL"].includes(d.reason);
-  if (fraudLike) fields.accessActivityLog = clip(accessActivityLog(s));
+  if (ACTIVITY_LOG_REASONS.includes(d.reason)) fields.accessActivityLog = clip(accessActivityLog(s));
 
-  if (s.policies.refund && ["PRODUCT_UNACCEPTABLE", "CREDIT_NOT_PROCESSED", "GENERAL", "SUBSCRIPTION_CANCELLED"].includes(d.reason)) {
+  if (hasRefundPolicyField(ctx)) {
     fields.refundPolicyDisclosure = clip(
-      `Our refund policy is published on the store and linked at checkout:\n\n${s.policies.refund}`,
+      `Our refund policy is published on the store and linked from checkout:\n\n${plainText(s.policies.refund)}`,
     );
   }
   if (d.reason === "PRODUCT_UNACCEPTABLE" || d.reason === "CREDIT_NOT_PROCESSED") {
-    const refunded = s.refunds.reduce((sum, r) => sum + r.amountCents, 0);
-    fields.refundRefusalExplanation = clip(
-      refunded > 0
-        ? `A refund of ${formatMoney(refunded, s.currencyCode)} has already been issued for this order.`
-        : "The customer did not request a return or refund through the process in our refund policy before opening this dispute, so no refund was due.",
-    );
+    fields.refundRefusalExplanation = clip(refundRefusal(ctx));
   }
   if (d.reason === "SUBSCRIPTION_CANCELLED") {
-    if (s.policies.terms) {
+    if (hasCancellationPolicyField(ctx)) {
       fields.cancellationPolicyDisclosure = clip(
-        `Our cancellation terms, accepted at checkout:\n\n${s.policies.terms}`,
+        `Our cancellation terms, published on the store and linked from checkout:\n\n${plainText(s.policies.terms)}`,
       );
     }
-    fields.cancellationRebuttal = clip(
-      "We have no record of a cancellation request before this charge. The charge followed the billing schedule the customer agreed to.",
-    );
+    fields.cancellationRebuttal = clip(cancellationRebuttal(ctx));
   }
 
   fields.uncategorizedText = letter(ctx);

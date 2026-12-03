@@ -1,8 +1,8 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { assess } from "../../app/lib/disputes/evidence";
-import { clip, draftFromTemplate, FIELD_LIMIT, LETTER_LIMIT, type DraftContext } from "../../app/lib/disputes/draft/template";
+import { clip, draftFacts, draftFromTemplate, FIELD_LIMIT, LETTER_LIMIT, plainText, templateNotes, type DraftContext } from "../../app/lib/disputes/draft/template";
 import { makeDispute, makeSnapshot } from "../fixtures/disputes";
-import type { DisputeReason } from "../../app/lib/disputes/types";
+import { DISPUTE_REASONS, type DisputeReason, type EvidenceFields } from "../../app/lib/disputes/types";
 function context(reason: DisputeReason): DraftContext {
   const dispute = makeDispute({ reason }); const snapshot = makeSnapshot();
   return { dispute, snapshot, assessment: assess(dispute, snapshot), shopName: "Canvas Store" };
@@ -32,4 +32,131 @@ it("names the order and disputed amount in its letter", () => {
 it("caps even an oversized letter at LETTER_LIMIT", () => {
   const ctx = context("PRODUCT_NOT_RECEIVED"); ctx.snapshot.lineItems[0].title = "Large product description ".repeat(1000);
   expect(draftFromTemplate(ctx).uncategorizedText!.length).toBeLessThanOrEqual(LETTER_LIMIT);
+});
+
+// --- per-reason properties of the letter ---------------------------------------
+
+const BAD_TOKENS = /undefined|\bnull\b|NaN|\[object Object\]|unknown date|\?\?\?\?/;
+function textFields(fields: EvidenceFields): [string, string][] {
+  return Object.entries(fields).filter((e): e is [string, string] => typeof e[1] === "string");
+}
+function sparse(reason: DisputeReason): DraftContext {
+  const ctx = context(reason);
+  const s = ctx.snapshot;
+  s.customer = null; s.billingAddress = null; s.shippingAddress = null; s.fulfillments = [];
+  s.payment = { gateway: null, cardBrand: null, last4: null, avsResultCode: null, cvvResultCode: null, browserIp: null };
+  s.policies = { refund: null, shipping: null, terms: null }; s.sourceName = null;
+  ctx.assessment = assess(ctx.dispute, s);
+  return ctx;
+}
+
+describe.each(DISPUTE_REASONS)("%s draft", (reason) => {
+  it("is structured, within limits and free of placeholder tokens", () => {
+    for (const ctx of [context(reason), sparse(reason)]) {
+      const fields = draftFromTemplate(ctx);
+      const letter = fields.uncategorizedText!;
+      expect(letter.length).toBeLessThanOrEqual(LETTER_LIMIT);
+      expect(letter).toMatch(/^Canvas Store disputes the \$125\.00 chargeback on order #1001/);
+      expect(letter).toContain("Facts:\n1. Order #1001 was placed");
+      expect(letter.trim().split("\n").pop()).toMatch(/^We ask that the chargeback be reversed/);
+      for (const [key, value] of textFields(fields)) {
+        expect(value, key).not.toMatch(BAD_TOKENS);
+        expect(value.length, key).toBeLessThanOrEqual(key === "uncategorizedText" ? LETTER_LIMIT : FIELD_LIMIT);
+      }
+      expect(templateNotes(ctx).length).toBeLessThanOrEqual(4);
+    }
+  });
+  it("cites tracking only when the pack has it", () => {
+    const ctx = context(reason);
+    const letter = draftFromTemplate(ctx).uncategorizedText!;
+    if (["PRODUCT_NOT_RECEIVED", "FRAUDULENT", "PRODUCT_UNACCEPTABLE", "GENERAL"].includes(reason)) {
+      expect(letter).toContain("1Z123456789");
+      expect(letter).toContain("Jul 5, 2026");
+    }
+    const bare = sparse(reason);
+    const text = Object.values(draftFromTemplate(bare)).join("\n");
+    expect(text).not.toMatch(/1Z123456789|tracking|delivered|AVS|CVV|IP address|192\.0\.2\.1|UPS/);
+  });
+  it("words an inquiry as a request to close it", () => {
+    const ctx = context(reason); ctx.dispute.type = "INQUIRY";
+    const letter = draftFromTemplate(ctx).uncategorizedText!;
+    expect(letter).toMatch(/^Canvas Store is responding to the \$125\.00 inquiry/);
+    expect(letter).toContain("closed without a chargeback");
+    expect(letter).not.toContain("chargeback be reversed");
+  });
+});
+
+describe("reason-specific content", () => {
+  it("product not received leads with carrier, tracking, delivery date and address", () => {
+    const letter = draftFromTemplate(context("PRODUCT_NOT_RECEIVED")).uncategorizedText!;
+    const summary = letter.split("\n\n")[0];
+    expect(summary).toContain("UPS (tracking 1Z123456789)"); expect(summary).toContain("Jul 5, 2026");
+    expect(letter).toContain("to 10 King Street, Toronto, ON M5V 1A1, CA");
+    expect(letter).toContain("billing address, which the card issuer verified");
+  });
+  it("product not received without delivery says only that it shipped", () => {
+    const ctx = context("PRODUCT_NOT_RECEIVED");
+    Object.assign(ctx.snapshot.fulfillments[0], { displayStatus: "IN_TRANSIT", deliveredAt: null });
+    const letter = draftFromTemplate(ctx).uncategorizedText!;
+    expect(letter).not.toMatch(/delivered (on|to)/);
+    expect(letter).toContain("shipped on Jul 2, 2026 via UPS with tracking number 1Z123456789");
+    expect(templateNotes(ctx)[0]).toMatch(/not confirmed delivery/);
+  });
+  it("fraud cites AVS, CVV, IP and history, and omits signals that failed", () => {
+    const fields = draftFromTemplate(context("FRAUDULENT"));
+    expect(fields.uncategorizedText).toMatch(/AVS Y/); expect(fields.uncategorizedText).toMatch(/CVV M/);
+    expect(fields.uncategorizedText).toContain("192.0.2.1"); expect(fields.uncategorizedText).toContain("3 besides this one");
+    expect(fields.accessActivityLog).toContain("Shipping address is the same as the billing address.");
+    const ctx = context("FRAUDULENT"); ctx.snapshot.payment.avsResultCode = "N"; ctx.snapshot.payment.cvvResultCode = "N";
+    const letter = draftFromTemplate(ctx).uncategorizedText!;
+    expect(letter).not.toMatch(/AVS N|CVV N|security code was entered correctly|issuer matched/);
+  });
+  it("does not claim undisputed history or customer contact it can't see", () => {
+    for (const reason of DISPUTE_REASONS) {
+      const text = Object.values(draftFromTemplate(context(reason))).join("\n");
+      expect(text).not.toMatch(/without dispute|never contacted|did not (contact|request|follow)|no record of a cancellation|matched (their|its) (product )?listing/i);
+    }
+  });
+  it("credit not processed with a full refund asks to avoid a double refund", () => {
+    const ctx = context("CREDIT_NOT_PROCESSED");
+    ctx.snapshot.refunds = [{ createdAt: "2026-07-12T00:00:00Z", amountCents: 12500, note: null }];
+    const fields = draftFromTemplate(ctx);
+    expect(fields.uncategorizedText).toContain("A refund of $125.00 was already issued on Jul 12, 2026");
+    expect(fields.uncategorizedText).toContain("double refund");
+    expect(fields.refundRefusalExplanation).toContain("covers the disputed amount");
+  });
+  it("credit not processed with a partial refund states the remainder", () => {
+    const ctx = context("CREDIT_NOT_PROCESSED");
+    ctx.snapshot.refunds = [{ createdAt: "2026-07-12T00:00:00Z", amountCents: 2500, note: null }];
+    expect(draftFromTemplate(ctx).refundRefusalExplanation).toContain("The remaining $100.00 was not refunded");
+  });
+  it("subscription cancelled quotes terms and drops the terms field when none are published", () => {
+    const fields = draftFromTemplate(context("SUBSCRIPTION_CANCELLED"));
+    expect(fields.cancellationPolicyDisclosure).toContain("next scheduled billing date");
+    const ctx = context("SUBSCRIPTION_CANCELLED"); ctx.snapshot.policies.terms = null;
+    const bare = draftFromTemplate(ctx);
+    expect(bare).not.toHaveProperty("cancellationPolicyDisclosure");
+    expect(bare.uncategorizedText).not.toContain("cancellation policy field");
+    expect(bare.cancellationRebuttal).not.toContain("cancellation policy field");
+    expect(templateNotes(ctx).join(" ")).toContain("no terms of service");
+  });
+  it("duplicate names this order only and asks the merchant for the other one", () => {
+    const ctx = context("DUPLICATE");
+    expect(draftFromTemplate(ctx).uncategorizedText).toContain("This charge is for order #1001 only");
+    expect(templateNotes(ctx)[0]).toMatch(/other order number/);
+  });
+  it("keeps the request when facts overflow the letter limit", () => {
+    const ctx = context("FRAUDULENT");
+    ctx.snapshot.lineItems = Array.from({ length: 40 }, (_, i) => ({ ...ctx.snapshot.lineItems[0], title: `Item ${i} `.repeat(80) }));
+    ctx.snapshot.fulfillments = Array.from({ length: 3 }, () => ({ ...ctx.snapshot.fulfillments[0], trackingUrl: "https://t.example/" + "x".repeat(500) }));
+    const letter = draftFromTemplate(ctx).uncategorizedText!;
+    expect(letter.length).toBeLessThanOrEqual(LETTER_LIMIT);
+    expect(letter).toContain("We ask that the chargeback be reversed");
+    expect(draftFacts(ctx).every((f) => f.length <= 600)).toBe(true);
+  });
+  it("turns Shopify policy HTML into plain text", () => {
+    expect(plainText("<p>Returns &amp; refunds</p><ul><li>30&nbsp;days</li><li>Unused</li></ul><script>x()</script>")).toBe("Returns & refunds\n- 30 days\n- Unused");
+    const ctx = context("PRODUCT_UNACCEPTABLE"); ctx.snapshot.policies.refund = "<p>Return within <strong>30 days</strong>.</p>";
+    expect(draftFromTemplate(ctx).refundPolicyDisclosure).toMatch(/Return within 30 days\.$/);
+  });
 });
