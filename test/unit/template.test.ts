@@ -379,3 +379,9 @@ it("stops asking for customer emails once the merchant wrote notes", () => {
   expect(templateNotes(ctx).join(" ")).toMatch(/contacted you after buying/);
   expect(templateNotes({ ...ctx, merchantNotes: "Customer called on Jul 3." }).join(" ")).not.toMatch(/contacted you after buying/);
 });
+it("counts days to the dispute from the carrier's delivered scan, like the shipment fact", () => {
+  const ctx = context("PRODUCT_NOT_RECEIVED");
+  ctx.dispute.initiatedAt = "2026-07-15T12:00:00Z";
+  Object.assign(ctx.snapshot.fulfillments[0], { displayStatus: "DELIVERED", deliveredAt: null, events: [{ status: "DELIVERED", happenedAt: "2026-07-05T15:00:00Z", message: null, location: null }] });
+  expect(draftFacts(ctx).join(" ")).toMatch(/opened this dispute on Jul 15, 2026, 9 days after delivery/);
+});

@@ -382,7 +382,8 @@ function disputeOpenedFact(ctx: DraftContext): string | null {
   const d = ctx.dispute;
   if (!d.initiatedAt) return null;
   const delivered = deliveredFulfillment(ctx.snapshot);
-  const afterDelivery = daysBetween(delivered?.deliveredAt, d.initiatedAt);
+  // Same delivery date as the shipment facts: the carrier's delivered scan first.
+  const afterDelivery = daysBetween(delivered ? deliveredAtOf(delivered) : null, d.initiatedAt);
   const afterOrder = daysBetween(ctx.snapshot.createdAt, d.initiatedAt);
   const gap =
     afterDelivery !== null
