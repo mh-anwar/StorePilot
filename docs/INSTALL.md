@@ -79,13 +79,17 @@ stores this works straight away. Before installing on a live store, go to the ap
 **API access** page in the Dev Dashboard, request access to protected customer data
 (name, email, address) and give the reason "Building dispute evidence for the
 merchant's own chargebacks". StorePilot only stores this inside the dispute's
-evidence pack and erases it on `customers/redact` (see the privacy policy at
-`/privacy` on your server).
+evidence pack (and in any notes the merchant writes for the bank) and erases both
+on `customers/redact` (see the privacy policy at `/privacy` on your server).
 
 **Orders older than 60 days.** Disputes can arrive up to 120 days after a sale, but
 `read_orders` only returns the last 60 days of orders. If a pack fails with "Shopify
 didn't return order …", request the `read_all_orders` scope on the API access page,
 then add it to the version's scopes and to the `SCOPES` environment variable on Render.
+
+**Returns.** StorePilot can mention returns opened on the order, but only with the
+`read_returns` scope, which it doesn't request yet. Without it, packs simply leave
+returns out; nothing else is affected.
 
 **Compliance webhooks.** If the version form doesn't show compliance webhook fields,
 StorePilot still works on your own store. They're required to list on the App Store;
@@ -145,12 +149,28 @@ retried a couple of times; a rejected address stops that month's summary from
 being retried and is noted in the store's activity log. The "Send test email"
 button in Settings never sends from the public demo.
 
+## Updating
+
+Redeploy from the latest commit (on Render, **Manual Deploy** → **Deploy latest
+commit**, or turn on auto-deploy). Database migrations run on every start
+(`prisma migrate deploy` in the Docker command), so there's nothing to run by hand.
+Migrations only add tables and columns; recent ones add `Dispute.evidenceNotes`
+(merchant notes for the bank) and the `JobLock` table (the email run's lease).
+
+Existing evidence packs keep what they had when they were built. Press **Refresh
+evidence** on a dispute to rebuild its pack with the newer data (delivery scans,
+earlier orders, the order timeline); refreshing doesn't use up a pack.
+
+While Render starts the new version, the old one is still running for a moment.
+Both may try the hourly email run; the lease means only one of them sends.
+
 ## Other ways to run it
 
 **Fly.io.** `fly launch --copy-config --no-deploy`, then
 `fly volumes create storepilot_data --size 1`,
 `fly secrets set SHOPIFY_API_KEY=… SHOPIFY_API_SECRET=…` and `fly deploy`.
 The app URL is `https://<app-name>.fly.dev`. Keep exactly one machine: SQLite lives on its volume.
+(The email lease covers a deploy's brief overlap, not two machines with separate databases.)
 
 **Any Docker host.** `docker build -t storepilot .` and run it with the variables above,
 a volume at `/data`, port 3000, and HTTPS in front of it.
