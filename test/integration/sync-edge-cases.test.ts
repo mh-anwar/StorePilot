@@ -1,5 +1,7 @@
 // Edge cases in dispute sync, install/uninstall and billing webhooks.
 import { beforeEach, describe, expect, it } from "vitest";
+import { handleSubscriptionWebhook } from "../../app/lib/billing/billing.server";
+import { PLAN_PRO } from "../../app/lib/billing/plan-names";
 import { handleDisputeWebhook } from "../../app/lib/disputes/sync.server";
 import { incomingDemoDispute } from "../../app/lib/demo/fixtures";
 import { webhookPayloadFor } from "../../app/lib/demo/mock-admin";
@@ -52,5 +54,20 @@ describe("uninstall and reinstall", () => {
     const again = await onInstalled(ctx.shop.domain, ctx.admin);
     expect(again.plan).toBe("free");
     expect(again.uninstalledAt).toBeNull();
+  });
+});
+
+describe("app_subscriptions/update fallback", () => {
+  it("doesn't downgrade on a pending or accepted subscription", async () => {
+    const ctx = await makeStore({ plan: "pro" });
+    for (const status of ["PENDING", "ACCEPTED", "pending"]) {
+      const shop = await handleSubscriptionWebhook(ctx.shop.domain, { app_subscription: { name: PLAN_PRO, status } });
+      expect(shop?.plan).toBe("pro");
+    }
+    for (const status of ["DECLINED", "EXPIRED"]) {
+      await prisma.shop.update({ where: { id: ctx.shop.id }, data: { plan: "pro" } });
+      const shop = await handleSubscriptionWebhook(ctx.shop.domain, { app_subscription: { name: PLAN_PRO, status } });
+      expect(shop?.plan).toBe("free");
+    }
   });
 });
