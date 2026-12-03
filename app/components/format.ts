@@ -41,16 +41,6 @@ export function scoreTone(score: number | null | undefined): Tone {
   return "critical";
 }
 
-export function dueLabel(daysLeft: number | null): { text: string; tone: Tone } {
-  if (daysLeft === null) return { text: "No deadline", tone: "neutral" };
-  if (daysLeft < 0) return { text: "Deadline passed", tone: "critical" };
-  if (daysLeft === 0) return { text: "Due today", tone: "critical" };
-  if (daysLeft === 1) return { text: "Due tomorrow", tone: "critical" };
-  if (daysLeft <= 3) return { text: `${daysLeft} days left`, tone: "critical" };
-  if (daysLeft <= 7) return { text: `${daysLeft} days left`, tone: "warning" };
-  return { text: `${daysLeft} days left`, tone: "neutral" };
-}
-
 export function timeAgo(iso: string, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
   if (s < 60) return "just now";

@@ -6,7 +6,7 @@ import { planFor, packsRemaining } from "../billing/plans";
 import type { StoreContext } from "../context.server";
 import { UserFacingError } from "../errors";
 import type { CsvDispute } from "./csv";
-import { countUrgent, hoursLeft } from "./deadline";
+import { countUrgent, daysLeft, hoursLeft, lockedReason } from "./deadline";
 import { reasonLabel } from "./evidence";
 import { outcomesByMonth, outcomesByReason, type MonthBucket, type ReasonBucket } from "./stats";
 import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
@@ -33,17 +33,6 @@ export interface InboxRow {
   recommendation: string | null;
   decision: string | null;
   hasDraft: boolean;
-}
-
-/**
- * Whole days left before the deadline, rounded down: 0 = under 24 hours left
- * ("due today"), negative once it has passed. Rounding up made a deadline two
- * hours away read "due tomorrow" and one that passed an hour ago read
- * "due today" (Math.ceil of a small negative number is -0).
- */
-export function daysLeft(due: Date | null, now = new Date()): number | null {
-  if (!due) return null;
-  return Math.floor((due.getTime() - now.getTime()) / 86_400_000);
 }
 
 export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q = ""): Promise<InboxRow[]> {
@@ -141,7 +130,7 @@ export async function exportDisputes(ctx: StoreContext, tab: InboxTab = "all", q
 export interface DashboardStats {
   total: number; // every dispute on record, any status
   open: number;
-  dueSoon: number; // open, due within 3 days
+  dueSoon: number; // open, due within 3 days (see countUrgent)
   /** Open, not accepted or answered, due within the next 24 hours. */
   dueToday: number;
   /** Open, not accepted or answered, deadline already passed (Shopify hasn't closed it yet). */
@@ -179,14 +168,12 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
     },
   });
   const now = new Date();
-  let open = 0, dueSoon = 0, atStake = 0, recovered = 0, lostCents = 0, won = 0, lost = 0;
+  let open = 0, atStake = 0, recovered = 0, lostCents = 0, won = 0, lost = 0;
   let unanswered = 0, unansweredCents = 0;
   for (const r of rows) {
     if (r.status === "NEEDS_RESPONSE") {
       open++;
       atStake += r.amountCents;
-      const left = daysLeft(r.evidenceDueBy, now);
-      if (left !== null && left <= 3 && left >= 0 && r.decision !== "ACCEPT") dueSoon++;
     } else if (r.status === "WON") {
       won++;
       recovered += r.amountCents;
@@ -206,7 +193,7 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
   return {
     total: rows.length,
     open,
-    dueSoon,
+    dueSoon: urgent.dueSoon,
     dueToday: urgent.dueToday,
     overdue: urgent.overdue,
     atStakeCents: atStake,
@@ -244,23 +231,6 @@ export function plansRecord(stats: DashboardStats) {
   };
 }
 export type PlansRecord = ReturnType<typeof plansRecord>;
-
-/**
- * Why a dispute can't take changes any more (a new draft, an edit, a decision,
- * a pack), or null while it still can. The detail page's `editable` and the
- * write actions both use this, so a hand-made request can't do what the page
- * no longer offers.
- */
-export function lockedReason(
-  row: { status: string; evidenceSentOn: Date | null; redactedAt: Date | null; evidenceDueBy: Date | null },
-  now = new Date(),
-): string | null {
-  if (row.redactedAt) return "The customer's data on this dispute was erased at their request.";
-  if (row.evidenceSentOn) return "Evidence for this dispute was already submitted.";
-  if (row.status !== "NEEDS_RESPONSE") return "This dispute no longer accepts a response.";
-  if (row.evidenceDueBy && row.evidenceDueBy < now) return "The evidence deadline has passed.";
-  return null;
-}
 
 export async function disputeDetail(ctx: StoreContext, disputeId: string) {
   const row = await prisma.dispute.findFirst({

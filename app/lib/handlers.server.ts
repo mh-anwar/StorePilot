@@ -9,7 +9,8 @@ import { FIELD_LABELS, fieldsFromForm, TEXT_FIELDS } from "./disputes/evidence-i
 import { canBuildPack, draftView, latestDraft } from "./disputes/records.server";
 import { syncDisputes } from "./disputes/sync.server";
 import { csvFilename, disputesCsv } from "./disputes/csv";
-import { dashboardStats, disputeDetail, exportDisputes, listDisputes, lockedReason, recentActivity } from "./disputes/views.server";
+import { lockedReason } from "./disputes/deadline";
+import { dashboardStats, disputeDetail, exportDisputes, listDisputes, recentActivity } from "./disputes/views.server";
 import { parseInboxQuery } from "./disputes/inbox-query";
 import { aiAvailable } from "./disputes/draft/ai.server";
 import { messageOf, PlanLimitError, UserFacingError } from "./errors";

@@ -3,6 +3,7 @@
 // words, but whether a dispute is worth fighting is decided here, where a
 // merchant (and a test) can read exactly why.
 
+import { deadlinePassed } from "./deadline";
 import type {
   Address,
   Assessment,
@@ -379,7 +380,7 @@ export function assess(
   const strongItems = checklist.filter((i) => i.status === "strong");
   const missingItems = checklist.filter((i) => i.status === "missing");
   const now = opts.now ?? new Date();
-  const pastDue = d.evidenceDueBy ? new Date(d.evidenceDueBy) < now : false;
+  const pastDue = deadlinePassed(d.evidenceDueBy, now);
   // A clear win is not downgraded by the merchant's minimum amount.
   let clearWin = false;
 

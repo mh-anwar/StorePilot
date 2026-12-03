@@ -10,6 +10,7 @@ import { fetchOrder, fetchShop, updateDisputeEvidence } from "../shopify/api.ser
 import { normalizeOrder, policiesFromShop } from "../shopify/normalize";
 import { aiAvailable, draftWithClaude, modelForPlan } from "./draft/ai.server";
 import { draftFromTemplate, templateNotes, type DraftContext } from "./draft/template";
+import { lockedReason } from "./deadline";
 import { assess, formatMoney } from "./evidence";
 import { evidenceUpdateInput } from "./evidence-input";
 import {
@@ -188,11 +189,8 @@ export async function sendToShopify(
 ): Promise<SendResult> {
   const row = await getWritableDispute(ctx, disputeId);
   if (!row.evidenceId) throw new UserFacingError("Shopify hasn't opened an evidence form for this dispute yet. Sync and try again.");
-  if (row.evidenceSentOn) throw new UserFacingError("Evidence for this dispute was already submitted.");
-  if (row.status !== "NEEDS_RESPONSE") throw new UserFacingError("This dispute no longer accepts a response.");
-  if (row.evidenceDueBy && row.evidenceDueBy < new Date()) {
-    throw new UserFacingError("The evidence deadline has passed.");
-  }
+  const locked = lockedReason(row);
+  if (locked) throw new UserFacingError(locked);
   if (opts.submit && !fields.uncategorizedText?.trim()) {
     throw new UserFacingError("Write a rebuttal letter before submitting.");
   }

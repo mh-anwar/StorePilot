@@ -2,6 +2,8 @@
 // evidence sent, closed) merged with what happened in StorePilot (packs,
 // drafts, edits, decisions). Client-safe and pure.
 
+import { deadlinePassed } from "./deadline";
+
 export interface TimelineActivity {
   id: string;
   kind: string;
@@ -63,7 +65,7 @@ export function disputeTimeline(d: TimelineDispute, activity: TimelineActivity[]
   milestone("opened", d.initiatedAt, "Opened by the cardholder's bank", "calendar", "neutral");
   if (d.evidenceSentOn) milestone("sent", d.evidenceSentOn, "Evidence sent to the bank", "send", "success");
   if (d.evidenceDueBy) {
-    const passed = new Date(d.evidenceDueBy).getTime() < now.getTime();
+    const passed = deadlinePassed(d.evidenceDueBy, now);
     const open = d.status === "NEEDS_RESPONSE";
     if (open && !passed) milestone("due", d.evidenceDueBy, "Evidence due", "clock", "warning", true);
     else if (open && passed) milestone("due", d.evidenceDueBy, "Evidence deadline passed without a response", "alert-circle", "critical");
