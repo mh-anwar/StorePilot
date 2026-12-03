@@ -38,3 +38,7 @@ it("maps the REST webhook spellings of reasons onto the GraphQL enum", () => {
   expect(asReason("bank_not_process")).toBe("BANK_CANNOT_PROCESS");
   expect(disputeFromWebhook({ id: 1, reason: "subscription_canceled" }).reason).toBe("SUBSCRIPTION_CANCELLED");
 });
+it.each([["1.235", 124], ["1.234", 123], ["-1.235", -124], ["1000.0", 100000], ["abc", 0], ["1,000.00", 0]] as const)(
+  "rounds or rejects odd amount %s",
+  (input, expected) => expect(toCents(input)).toBe(expected),
+);
