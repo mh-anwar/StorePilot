@@ -115,9 +115,16 @@ export function toCents(amount: Maybe<string | number>): number {
   return negative ? -cents : cents;
 }
 
+// The REST webhook payload spells two reasons differently from the GraphQL enum.
+const REST_REASON_ALIASES: Record<string, DisputeReason> = {
+  BANK_NOT_PROCESS: "BANK_CANNOT_PROCESS",
+  SUBSCRIPTION_CANCELED: "SUBSCRIPTION_CANCELLED",
+};
+
 export function asReason(value: Maybe<string>): DisputeReason {
-  const upper = (value ?? "").toUpperCase() as DisputeReason;
-  return DISPUTE_REASONS.includes(upper) ? upper : "GENERAL";
+  const upper = (value ?? "").trim().toUpperCase();
+  if (REST_REASON_ALIASES[upper]) return REST_REASON_ALIASES[upper];
+  return DISPUTE_REASONS.includes(upper as DisputeReason) ? (upper as DisputeReason) : "GENERAL";
 }
 
 export function asStatus(value: Maybe<string>): DisputeStatus {
