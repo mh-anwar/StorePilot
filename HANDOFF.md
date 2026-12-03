@@ -204,6 +204,26 @@ No cross-shop data leak found (every dispute read/write and the export are shop-
   restart; memory at 500 stores unmeasured; Secure flag behind Fly/Render proxy untested; shared dispute links land on inbox.
 - Owner: confirm the privacy page wording about the cookie.
 
+### Whole-branch review fixes (branch `t3/ultra-dec3-review`)
+No merge breakage found (schema/migrations match, resetDb clears JobLock, mock answers new queries, shop scoping intact).
+- 3f2e67e letter tool: empty fields no longer produce claims in the summary line (delivery, as described, no refund due...).
+- 1fa5125 webhook without `initiated_at`: keep the earlier open date instead of freezing "now".
+- 0a5734e "opened N days after delivery" uses the carrier scan date like the other facts.
+- 0f202bc letters no longer say the policy is "linked from checkout".
+- a7943f1 notes checklist text: notes go in on the next draft.
+- 325b03c privacy page: notes sent to Anthropic, Resend named, checkout attributes/discount codes; `test/unit/privacy-copy.test.ts`.
+- bab5e33 Resend idempotency keys include the recipient (fixed address within 24h would otherwise be "already sent").
+- 361e02b alert to a rejected address (400/422) recorded and stopped, not retried hourly. INSTALL.md updated.
+- a50f738 cookieless bot User-Agent can't write to the shared crawler demo store (403).
+- Test: `pnpm exec vitest run test/unit/{letter-tool,template,evidence,privacy-copy}.test.ts`; integration
+  `sync-edge-cases`, `job-lock`, `demo-isolation`. Manual: letter tool with empty fields per reason; redraft a product
+  unacceptable dispute ("linked from checkout" gone); `curl -A bot -X POST -d plan=pro <host>/demo/billing` → 403.
+- **Owner decision:** demo store creation has only a global 120/min limit, no per-IP; a script can crowd out real
+  visitors and recycle their stores. Per-IP needs the right trusted proxy header for Fly/Render.
+- Not fixed, low: Submit double-send guard is in-memory (two instances during a deploy could double-send; fix = DB
+  claim like buildPack); notes save vs pack rebuild race; demo reset race across tabs (500); no-JS cookieless post seeds two stores.
+- Owner: read one or two bank-facing letters after these wording changes.
+
 ## Waiting on the owner
 - Real dev store: review modal, boolean-prop fix inside the admin, alert email links
   (`/admin/apps/<client id>/app/...` redirect), a real Resend send with a verified domain.
@@ -211,11 +231,11 @@ No cross-shop data leak found (every dispute read/write and the export are shop-
 - Submit `/sitemap.xml` to Google Search Console.
 
 ## Development left
-- Whole-branch review agent running (branch `t3/ultra-dec3-review`): merge-introduced bugs; merge its fixes when done.
+- Polish agent running (branch `t3/ultra-dec3-polish`): mixed-currency totals, shop time zone for dates, calculator label.
+- Submit double-send guard in the database (see review section).
 - After all merges: `pnpm prisma generate` once on the merged schema (worktrees shared one client), and
   `pnpm prisma migrate deploy` before integration tests.
 - Owner decisions listed above: `read_returns` scope; `shop/redact` after reinstall guard; late `app/uninstalled`.
-- Known, not fixed: dashboard/results sum mixed currencies; letter dates in UTC; calculator label shows uncapped %.
 
 ---
 
