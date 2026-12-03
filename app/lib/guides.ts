@@ -410,6 +410,37 @@ export const GUIDES: Guide[] = [
     related: ["bank-cannot-process", "debit-not-authorized", "insufficient-funds"],
   },
   {
+    slug: "insufficient-funds",
+    group: "reason",
+    reasons: ["INSUFFICIENT_FUNDS"],
+    title: "How to answer an “insufficient funds” chargeback on Shopify",
+    description:
+      "The customer's bank says the account didn't have enough money. What you can show, and why accepting is often the better call on small amounts.",
+    claim:
+      "The customer's bank says the account didn't have enough money to cover the payment. For a card payment the issuer approved at checkout this is unusual, and it says nothing about your goods. The useful things to show are that the payment was approved when the customer ordered and that they received what they paid for.",
+    evidence: [
+      { item: "The payment record", why: "Amount, date, card brand and last four digits. An order Shopify shows as paid means the issuer approved the charge at checkout." },
+      { item: "Proof of delivery", why: "Shows the customer has the goods the payment was for." },
+      { item: "Refunds and other charges for the order", why: "Check whether the order was already refunded or charged twice before you answer." },
+      { item: "Customer name, email and address", why: "Who placed the order, so the bank can match it to the account holder." },
+      { item: "AVS and CVV results", why: "Show the account holder's details were used and accepted at checkout." },
+    ],
+    fields: [
+      { fields: ["uncategorizedText"], what: "The letter. The order and amount, that the payment was approved at checkout, and the delivery. Mention any refund." },
+      { fields: ["accessActivityLog"], what: "The AVS and CVV results and the card's last four digits. StorePilot's template draft doesn't fill this for this reason; add it under “Show every evidence field”." },
+      { fields: ["customerFirstName", "customerLastName", "customerEmailAddress"], what: "Who placed the order." },
+      { fields: ["shippingAddress"], what: "Where the order was delivered." },
+    ],
+    accept:
+      "On small amounts, accepting is usually cheaper than your time. The customer still owes you for the order, so contact them and ask them to pay another way, for example with an invoice from a draft order in Shopify. On larger amounts, answering with the payment record and the delivery takes a few minutes and is worth doing.",
+    mistakes: [
+      "Retrying the charge or charging the customer another way without asking them first.",
+      "Arguing about the product or the customer's honesty. The bank's claim is about the account balance; keep the letter to the payment and the delivery.",
+      "Refunding while the dispute is open. The money has already been taken back, so a refund pays it twice.",
+    ],
+    related: ["bank-cannot-process", "incorrect-account-details", "deadlines"],
+  },
+  {
     slug: "inquiry",
     group: "process",
     short: "Inquiries: before it becomes a chargeback",

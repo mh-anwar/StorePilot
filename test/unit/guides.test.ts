@@ -24,6 +24,10 @@ describe("chargeback guides", () => {
     }
   });
 
+  it("cover every Shopify dispute reason", () => {
+    for (const r of DISPUTE_REASONS) expect(guideForReason(r)?.group, r).toBe("reason");
+  });
+
   it("cover each reason at most once", () => {
     const reasons = GUIDES.flatMap((g) => g.reasons);
     expect(new Set(reasons).size).toBe(reasons.length);
@@ -49,7 +53,7 @@ it("guide structured data is an Article that can't break out of its script tag",
   expect(JSON.parse(raw)).toMatchObject({ "@type": "Article", headline: "A </script> title" });
 });
 
-it("maps dispute reasons to their guide, and leaves rare bank-side reasons without one", () => {
+it("maps dispute reasons to their dedicated guide", () => {
   expect(guideForReason("UNRECOGNIZED")?.slug).toBe("unrecognized-charge");
   expect(guideForReason("DEBIT_NOT_AUTHORIZED")?.slug).toBe("debit-not-authorized");
   expect(guideForReason("FRAUDULENT")?.slug).toBe("fraudulent");
@@ -57,7 +61,8 @@ it("maps dispute reasons to their guide, and leaves rare bank-side reasons witho
   expect(guideForReason("GENERAL")?.slug).toBe("general-dispute");
   expect(guideForReason("BANK_CANNOT_PROCESS")?.slug).toBe("bank-cannot-process");
   expect(guideForReason("INCORRECT_ACCOUNT_DETAILS")?.slug).toBe("incorrect-account-details");
-  expect(guideForReason("INSUFFICIENT_FUNDS")).toBeUndefined();
+  expect(guideForReason("INSUFFICIENT_FUNDS")?.slug).toBe("insufficient-funds");
+  expect(guideForReason("NOT_A_REASON")).toBeUndefined();
 });
 
 describe("guide structure", () => {
