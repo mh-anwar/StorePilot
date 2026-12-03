@@ -11,7 +11,14 @@ export const LETTER_LIMIT = 4500;
 export function clip(text: string, limit = FIELD_LIMIT): string {
   const t = text.trim();
   if (t.length <= limit) return t;
-  return t.slice(0, limit - 1).replace(/\s+\S*$/, "") + "…";
+  let cut = t.slice(0, limit - 1);
+  // Never leave half of a surrogate pair (an emoji cut in two).
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  // Back up to the last word break, but not so far that a long URL or
+  // unspaced text (CJK) loses most of the field.
+  const lastBreak = cut.search(/\s\S*$/);
+  if (lastBreak > 0 && cut.length - lastBreak <= 40) cut = cut.slice(0, lastBreak);
+  return cut.trimEnd() + "…";
 }
 
 export interface DraftContext {

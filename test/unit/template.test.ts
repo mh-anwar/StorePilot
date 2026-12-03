@@ -98,3 +98,14 @@ it.each<DisputeReason>(["CUSTOMER_INITIATED", "BANK_CANNOT_PROCESS", "INCORRECT_
   expect(fields.accessActivityLog).toContain("AVS result Y");
   expect(fields.refundPolicyDisclosure).toContain("Returns are accepted");
 });
+it("clips without splitting an emoji or dropping a long final word", () => {
+  const emoji = clip("ab😀cd", 4); // the cut lands inside the emoji
+  expect(emoji).toBe("ab…");
+  expect(() => encodeURIComponent(emoji)).not.toThrow();
+  const url = "See https://example.com/" + "x".repeat(3000);
+  const clipped = clip(url);
+  expect(clipped.length).toBe(FIELD_LIMIT);
+  expect(clipped.startsWith("See https://example.com/xxx")).toBe(true);
+  expect(clip("one two three", 9)).toBe("one two…");
+  expect(clip("日本語のテキスト", 5)).toBe("日本語の…");
+});
