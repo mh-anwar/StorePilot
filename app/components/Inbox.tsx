@@ -1,10 +1,11 @@
 // Dispute inbox: the numbers that matter at the top, then every dispute
 // sorted by deadline.
 
-import { useEffect, useRef } from "react";
-import { useFetcher } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { useFetcher, useNavigate } from "react-router";
 import type { ActionResult } from "../lib/action-result";
-import type { DashboardStats, InboxRow, InboxTab } from "../lib/disputes/views.server";
+import { INBOX_TAB_LABEL, inboxHref, type InboxTab } from "../lib/disputes/inbox-query";
+import type { DashboardStats, InboxRow } from "../lib/disputes/views.server";
 import { setupGuide, type SetupInput } from "../lib/onboarding";
 import { Flash } from "./Flash";
 import { SetupGuide } from "./SetupGuide";
@@ -22,6 +23,7 @@ import {
 export interface InboxData {
   shopName: string;
   tab: InboxTab;
+  q: string;
   stats: DashboardStats;
   rows: InboxRow[];
   activity: Array<{ id: string; kind: string; message: string; disputeId: string | null; createdAt: string }>;
@@ -29,13 +31,6 @@ export interface InboxData {
   askForReview: boolean;
   isDemo: boolean;
 }
-
-const TAB_LABEL: Record<InboxTab, string> = {
-  open: "Needs response",
-  submitted: "Submitted",
-  closed: "Closed",
-  all: "All",
-};
 
 function Stat({ label, value, detail, tone }: { label: string; value: string; detail?: string; tone?: "critical" | "success" }) {
   return (
@@ -53,12 +48,23 @@ function Stat({ label, value, detail, tone }: { label: string; value: string; de
 
 export function Inbox({ data, base }: { data: InboxData; base: string }) {
   const fetcher = useFetcher<ActionResult>();
-  const { stats, rows, tab } = data;
+  const { stats, rows, tab, q } = data;
+  const navigate = useNavigate();
+  const [search, setSearch] = useState(q);
+  // Back/forward or a tab link changed the query: show it in the box.
+  const [shownQ, setShownQ] = useState(q);
+  if (q !== shownQ) {
+    setShownQ(q);
+    setSearch(q);
+  }
+  const runSearch = (value: string) => {
+    if (value.trim() !== q) navigate(inboxHref(base, { tab, q: value }));
+  };
   const cur = stats.currencyCode;
   const syncing = fetcher.state !== "idle" && fetcher.formData?.get("intent") === "sync";
   const guide = setupGuide(data.setup, base);
   useReviewRequest(data.askForReview);
-  const noDisputesYet = stats.total === 0 && tab === "open";
+  const noDisputesYet = stats.total === 0 && tab === "open" && !q;
 
   return (
     <s-page heading="Disputes" inlineSize="large">
@@ -128,27 +134,56 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
 
         <s-section padding="none" accessibilityLabel="Disputes">
           <s-box padding="base">
-            <s-stack direction="inline" gap="small-200">
-              {(Object.keys(TAB_LABEL) as InboxTab[]).map((t) => (
-                <s-button key={t} href={`${base}?tab=${t}`} variant={t === tab ? "primary" : "secondary"}>
-                  {TAB_LABEL[t]}
-                </s-button>
-              ))}
+            <s-stack gap="small-200">
+              <s-stack direction="inline" gap="small-200">
+                {(Object.keys(INBOX_TAB_LABEL) as InboxTab[]).map((t) => (
+                  <s-button key={t} href={inboxHref(base, { tab: t, q })} variant={t === tab ? "primary" : "secondary"}>
+                    {INBOX_TAB_LABEL[t]}
+                  </s-button>
+                ))}
+              </s-stack>
+              <s-search-field
+                label="Search disputes"
+                labelAccessibilityVisibility="exclusive"
+                placeholder="Search by order number, customer name or email"
+                value={search}
+                onInput={(e) => setSearch(e.currentTarget.value)}
+                onChange={(e) => runSearch(e.currentTarget.value)}
+              />
+              {q ? (
+                <s-stack direction="inline" gap="small-200" alignItems="center">
+                  <s-text color="subdued">{`${rows.length} result${rows.length === 1 ? "" : "s"} for "${q}"`}</s-text>
+                  <s-link href={inboxHref(base, { tab })}>Clear search</s-link>
+                </s-stack>
+              ) : null}
             </s-stack>
           </s-box>
           {rows.length === 0 ? (
             <s-box padding="large-200">
               <s-stack alignItems="center" gap="small-200">
                 <s-heading>
-                  {noDisputesYet ? "No disputes yet. That's good." : tab === "open" ? "Nothing needs a response" : "No disputes here"}
+                  {q
+                    ? "No disputes match your search"
+                    : noDisputesYet
+                      ? "No disputes yet. That's good."
+                      : tab === "open"
+                        ? "Nothing needs a response"
+                        : "No disputes here"}
                 </s-heading>
                 <s-paragraph color="subdued">
-                  {noDisputesYet
-                    ? "When a customer files a chargeback, it shows up here within seconds with the deadline, an evidence pack and a drafted response. You only have to read it and press submit."
-                    : tab === "open"
-                      ? "New Shopify Payments disputes show up here the moment Shopify opens them."
-                      : "Try another tab, or sync from Shopify."}
+                  {q
+                    ? tab === "all"
+                      ? "Search looks at order numbers, and at customer names and emails once an evidence pack is built."
+                      : "Search looks at order numbers, and at customer names and emails once an evidence pack is built. Try the All filter."
+                    : noDisputesYet
+                      ? "When a customer files a chargeback, it shows up here within seconds with the deadline, an evidence pack and a drafted response. You only have to read it and press submit."
+                      : tab === "open"
+                        ? "New Shopify Payments disputes show up here the moment Shopify opens them."
+                        : "Try another filter, or sync from Shopify."}
                 </s-paragraph>
+                {q && tab !== "all" ? (
+                  <s-button href={inboxHref(base, { tab: "all", q })}>Search all disputes</s-button>
+                ) : null}
                 {noDisputesYet && !data.isDemo ? (
                   <s-button href="/demo" target="_blank">
                     See a sample dispute

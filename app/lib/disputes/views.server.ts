@@ -6,17 +6,11 @@ import { planFor, packsRemaining } from "../billing/plans";
 import type { StoreContext } from "../context.server";
 import { UserFacingError } from "../errors";
 import { reasonLabel } from "./evidence";
+import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
 import { assessmentOf, draftView, packsUsed, snapshotOf } from "./records.server";
 import type { DisputeReason } from "./types";
 
-export type InboxTab = "open" | "submitted" | "closed" | "all";
-
-const TAB_WHERE: Record<InboxTab, object> = {
-  open: { status: "NEEDS_RESPONSE" },
-  submitted: { status: "UNDER_REVIEW" },
-  closed: { status: { in: ["WON", "LOST", "ACCEPTED", "CHARGE_REFUNDED"] } },
-  all: {},
-};
+export type { InboxTab };
 
 export interface InboxRow {
   id: string;
@@ -41,13 +35,32 @@ export function daysLeft(due: Date | null, now = new Date()): number | null {
   return Math.ceil((due.getTime() - now.getTime()) / 86_400_000);
 }
 
-export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open"): Promise<InboxRow[]> {
-  const rows = await prisma.dispute.findMany({
-    where: { shopId: ctx.shop.id, ...TAB_WHERE[tab] },
+export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q = ""): Promise<InboxRow[]> {
+  const searching = q.trim() !== "";
+  const found = await prisma.dispute.findMany({
+    where: { shopId: ctx.shop.id, ...statusWhere(tab) },
     orderBy: tab === "open" ? [{ evidenceDueBy: "asc" }] : [{ initiatedAt: "desc" }],
     include: { _count: { select: { drafts: true } } },
-    take: 200,
+    // Customer names live in the evidence pack JSON, so search filters in memory
+    // over a wider window than the plain list shows.
+    take: searching ? 2000 : 200,
   });
+  const rows = searching
+    ? found
+        .filter((r) => {
+          const customer = snapshotOf(r)?.customer;
+          return matchesSearch(
+            {
+              orderName: r.orderName,
+              customerName: [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
+              customerEmail: customer?.email,
+              shopifyId: r.shopifyId,
+            },
+            q,
+          );
+        })
+        .slice(0, 200)
+    : found;
   const now = new Date();
   return rows.map((r) => ({
     id: r.id,
