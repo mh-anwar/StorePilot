@@ -78,6 +78,17 @@ export async function resetDemo() {
   g.__storepilotDemo = undefined;
 }
 
+/**
+ * The demo is one store shared by every visitor, and each simulated dispute
+ * adds rows and mock Shopify state that stay until the 12-hour reset. Past
+ * this many, the next simulation starts the demo over instead.
+ */
+export const MAX_SIMULATED_DISPUTES = 25;
+
+export function demoIsFull(): boolean {
+  return Boolean(g.__storepilotDemo && g.__storepilotDemo.seq >= MAX_SIMULATED_DISPUTES);
+}
+
 /** Runs the real disputes/create webhook handler with a new dispute. */
 export async function simulateNewDispute(ctx: StoreContext) {
   const s = state();

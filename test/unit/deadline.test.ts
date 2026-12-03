@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { countUrgent, deadlineLabel, deadlineState, hoursLeft } from "../../app/lib/disputes/deadline";
+import {
+  alertStage,
+  countUrgent,
+  daysLeft,
+  deadlineLabel,
+  deadlinePhrase,
+  deadlineState,
+  hoursLeft,
+  lockedReason,
+  STAGE_NEW,
+} from "../../app/lib/disputes/deadline";
 
 const now = new Date("2026-12-03T12:00:00Z");
 const at = (hours: number) => new Date(now.getTime() + hours * 3_600_000);
@@ -45,7 +55,7 @@ describe("deadlineLabel", () => {
 });
 
 describe("countUrgent", () => {
-  it("counts open disputes due within 24 h or overdue, skipping accepted and answered ones", () => {
+  it("counts open disputes overdue, due within 24 h and within 3 days, skipping accepted and answered ones", () => {
     const rows = [
       { status: "NEEDS_RESPONSE", evidenceDueBy: at(3), decision: null },
       { status: "NEEDS_RESPONSE", evidenceDueBy: at(20), decision: "FIGHT" },
@@ -57,6 +67,42 @@ describe("countUrgent", () => {
       { status: "UNDER_REVIEW", evidenceDueBy: at(1), decision: null },
       { status: "LOST", evidenceDueBy: at(-50), decision: null },
     ];
-    expect(countUrgent(rows, now)).toEqual({ overdue: 1, dueToday: 2 });
+    expect(countUrgent(rows, now)).toEqual({ overdue: 1, dueToday: 2, dueSoon: 3 });
+  });
+});
+
+// Every consumer (inbox, dispute page, write actions, alert emails) reads these
+// same functions, so one table pins them all to the same answer per deadline.
+describe("one deadline, every view", () => {
+  const open = { status: "NEEDS_RESPONSE", evidenceSentOn: null, redactedAt: null };
+  it.each([
+    // hours ahead, label,                  tone,       state,     days, alert stage, email phrase,          locked
+    [-1, "Deadline passed", "critical", "overdue", -1, null, "past its deadline", true],
+    [1, "Due today · 1 h left", "critical", "today", 0, 1, "due within 24 hours", false],
+    [23, "Due today · 23 h left", "critical", "today", 0, 1, "due within 24 hours", false],
+    [25, "1 day left", "critical", "soon", 1, 3, "due in 1 day", false],
+    [47, "1 day left", "critical", "soon", 1, 3, "due in 1 day", false],
+    [72, "3 days left", "warning", "week", 3, 3, "due in 3 days", false],
+    [168, "7 days left", "neutral", "later", 7, 7, "due in 7 days", false],
+    [192, "8 days left", "neutral", "later", 8, STAGE_NEW, "due in 8 days", false],
+  ] as const)("%s h ahead: %s", (h, text, tone, state, days, stage, phrase, locked) => {
+    const due = at(h);
+    const hours = hoursLeft(due, now)!;
+    expect(deadlineLabel(hours)).toEqual({ text, tone, state });
+    expect(daysLeft(due, now)).toBe(days);
+    expect(alertStage(due, now)).toBe(stage);
+    expect(deadlinePhrase(hours)).toBe(phrase);
+    expect(lockedReason({ ...open, evidenceDueBy: due }, now) !== null).toBe(locked);
+    // ISO strings (what loaders ship to the browser) give the same answers.
+    expect(hoursLeft(due.toISOString(), now)).toBe(hours);
+  });
+
+  it("locks for submission, closing and erasure whatever the deadline", () => {
+    const due = at(48);
+    expect(lockedReason({ ...open, evidenceDueBy: due }, now)).toBeNull();
+    expect(lockedReason({ ...open, evidenceDueBy: null }, now)).toBeNull();
+    expect(lockedReason({ ...open, evidenceDueBy: due, evidenceSentOn: at(-1) }, now)).toMatch(/already submitted/);
+    expect(lockedReason({ ...open, evidenceDueBy: due, status: "UNDER_REVIEW" }, now)).toMatch(/no longer accepts/);
+    expect(lockedReason({ ...open, evidenceDueBy: due, redactedAt: at(-1) }, now)).toMatch(/erased/);
   });
 });

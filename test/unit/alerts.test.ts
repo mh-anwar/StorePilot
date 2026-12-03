@@ -1,35 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { digest, dueText, needsAlert, STAGE_NEW, stageFor } from "../../app/lib/alerts/deadlines.server";
+import { digest } from "../../app/lib/alerts/deadlines.server";
+import { alertStage, deadlinePhrase, needsAlert, STAGE_NEW } from "../../app/lib/disputes/deadline";
+
+const now = new Date("2026-07-15T12:00:00Z");
+const inHours = (h: number) => new Date(now.getTime() + h * 3_600_000);
+const stageAt = (h: number) => alertStage(inHours(h), now);
 
 describe("alert stages", () => {
-  it("maps days left to the 7/3/1 thresholds", () => {
-    expect(stageFor(14)).toBe(STAGE_NEW);
-    expect(stageFor(8)).toBe(STAGE_NEW);
-    expect(stageFor(7)).toBe(7);
-    expect(stageFor(4)).toBe(7);
-    expect(stageFor(3)).toBe(3);
-    expect(stageFor(2)).toBe(3);
-    expect(stageFor(1)).toBe(1);
-    expect(stageFor(0)).toBe(1);
+  it("maps time left to the 7/3/1 day thresholds, inclusive", () => {
+    expect(stageAt(14 * 24)).toBe(STAGE_NEW);
+    expect(stageAt(7 * 24 + 1)).toBe(STAGE_NEW);
+    expect(stageAt(7 * 24)).toBe(7);
+    expect(stageAt(4 * 24)).toBe(7);
+    expect(stageAt(3 * 24)).toBe(3);
+    expect(stageAt(25)).toBe(3);
+    expect(stageAt(24)).toBe(1);
+    expect(stageAt(1)).toBe(1);
+    expect(stageAt(-1)).toBeNull();
+    expect(alertStage(null, now)).toBeNull();
   });
 
   it("alerts once per stage, including the first sighting", () => {
-    expect(needsAlert(14, null)).toBe(true);
-    expect(needsAlert(13, STAGE_NEW)).toBe(false);
+    expect(needsAlert(STAGE_NEW, null)).toBe(true);
+    expect(needsAlert(STAGE_NEW, STAGE_NEW)).toBe(false);
     expect(needsAlert(7, STAGE_NEW)).toBe(true);
-    expect(needsAlert(5, 7)).toBe(false);
+    expect(needsAlert(7, 7)).toBe(false);
     expect(needsAlert(3, 7)).toBe(true);
     expect(needsAlert(1, 3)).toBe(true);
-    expect(needsAlert(0, 1)).toBe(false);
+    expect(needsAlert(1, 1)).toBe(false);
+    expect(needsAlert(null, null)).toBe(false);
     // A dispute first seen close to its deadline gets one email, not three.
-    expect(needsAlert(2, null)).toBe(true);
-    expect(stageFor(2)).toBe(3);
+    expect(needsAlert(stageAt(48), null)).toBe(true);
+    expect(stageAt(48)).toBe(3);
   });
 
   it("words the deadline plainly", () => {
-    expect(dueText(0)).toBe("due today");
-    expect(dueText(1)).toBe("due within 24 hours");
-    expect(dueText(5)).toBe("due in 5 days");
+    expect(deadlinePhrase(0)).toBe("due within 24 hours");
+    expect(deadlinePhrase(23)).toBe("due within 24 hours");
+    expect(deadlinePhrase(30)).toBe("due in 1 day");
+    expect(deadlinePhrase(5 * 24 + 3)).toBe("due in 5 days");
   });
 });
 
@@ -40,7 +49,7 @@ describe("digest email", () => {
     reason: "PRODUCT_NOT_RECEIVED",
     amountCents: 31800,
     currencyCode: "USD",
-    days: 5,
+    hoursLeft: 5 * 24 + 3,
     stage: 7,
     recommendation: "FIGHT",
     ...over,
@@ -57,8 +66,8 @@ describe("digest email", () => {
 
   it("leads with the most urgent dispute when there are several", () => {
     const { subject, text } = digest("Juniper", "juniper.myshopify.com", [
-      item({ id: "a", orderName: "#1", days: 6 }),
-      item({ id: "b", orderName: "#2", days: 1, recommendation: null }),
+      item({ id: "a", orderName: "#1", hoursLeft: 6 * 24 }),
+      item({ id: "b", orderName: "#2", hoursLeft: 10, recommendation: null }),
     ]);
     expect(subject).toBe("2 chargebacks need a response, the first due within 24 hours");
     expect(text.indexOf("#2")).toBeLessThan(text.indexOf("#1:"));

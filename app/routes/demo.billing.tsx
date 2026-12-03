@@ -5,7 +5,7 @@ import { useLoaderData } from "react-router";
 import { PlansView } from "../components/PlansView";
 import type { ActionResult } from "../lib/action-result";
 import { setPlan } from "../lib/billing/billing.server";
-import { PLANS, type PlanKey } from "../lib/billing/plans";
+import { isPlanKey, PLANS, type PlanKey } from "../lib/billing/plans";
 import { packsUsed } from "../lib/disputes/records.server";
 import { dashboardStats, plansRecord } from "../lib/disputes/views.server";
 import { demoContext } from "../lib/demo/demo.server";
@@ -23,8 +23,9 @@ export const loader = async () => {
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
   const ctx = await demoContext();
-  const plan = String((await request.formData()).get("plan")) as PlanKey;
-  if (!(plan in PLANS)) return { ok: false, error: "Unknown plan." };
+  const plan = (await request.formData()).get("plan");
+  // `in` would let "toString" or "constructor" through and store it as the plan.
+  if (!isPlanKey(plan)) return { ok: false, error: "Unknown plan." };
   await setPlan(ctx.shop, plan, ctx.actor);
   return { ok: true, message: `Demo store switched to ${PLANS[plan].label}. In a real store Shopify asks the merchant to approve the charge first.` };
 };

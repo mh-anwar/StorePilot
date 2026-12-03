@@ -293,7 +293,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                   ) : (
                     <s-text>{a.message}</s-text>
                   )}
-                  <s-text color="subdued">{timeAgo(a.createdAt)}</s-text>
+                  <s-text color="subdued"><span suppressHydrationWarning>{timeAgo(a.createdAt)}</span></s-text>
                 </s-stack>
               ))}
             </s-stack>

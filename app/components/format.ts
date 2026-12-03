@@ -41,16 +41,6 @@ export function scoreTone(score: number | null | undefined): Tone {
   return "critical";
 }
 
-export function dueLabel(daysLeft: number | null): { text: string; tone: Tone } {
-  if (daysLeft === null) return { text: "No deadline", tone: "neutral" };
-  if (daysLeft < 0) return { text: "Deadline passed", tone: "critical" };
-  if (daysLeft === 0) return { text: "Due today", tone: "critical" };
-  if (daysLeft === 1) return { text: "Due tomorrow", tone: "critical" };
-  if (daysLeft <= 3) return { text: `${daysLeft} days left`, tone: "critical" };
-  if (daysLeft <= 7) return { text: `${daysLeft} days left`, tone: "warning" };
-  return { text: `${daysLeft} days left`, tone: "neutral" };
-}
-
 export function timeAgo(iso: string, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
   if (s < 60) return "just now";
@@ -60,4 +50,19 @@ export function timeAgo(iso: string, now = Date.now()): string {
   if (h < 24) return `${h} h ago`;
   const d = Math.round(h / 24);
   return d === 1 ? "yesterday" : `${d} days ago`;
+}
+
+/**
+ * An http(s) URL from store data (a carrier's tracking link), or null. Shopify
+ * accepts any string there, and React 18 doesn't block `javascript:` hrefs, so
+ * anything else must never reach an href.
+ */
+export function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw.trim());
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
 }

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { daysLeft } from "../../app/lib/disputes/views.server";
+import { daysLeft } from "../../app/lib/disputes/deadline";
 
 const now = new Date("2026-07-15T12:00:00Z");
 const at = (hours: number) => new Date(now.getTime() + hours * 3_600_000);

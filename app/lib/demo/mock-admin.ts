@@ -41,6 +41,7 @@ export interface StoredEvidence {
 }
 
 const clone = <T>(v: T): T => structuredClone(v);
+const MAX_CALLS = 1000;
 
 export class MockShopifyAdmin implements AdminClient {
   readonly __storepilot = true;
@@ -71,6 +72,8 @@ export class MockShopifyAdmin implements AdminClient {
   async graphql<T = unknown>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
     const operation = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? "anonymous";
     this.calls.push({ operation, variables: clone(variables) });
+    // The public demo keeps one instance for hours; don't let the call log grow without limit.
+    if (this.calls.length > MAX_CALLS) this.calls.splice(0, this.calls.length - MAX_CALLS / 2);
     return this.execute(operation, variables) as T;
   }
 

@@ -2,7 +2,8 @@
 //
 // A dispute that nobody answers is closed as lost, and the merchant usually
 // finds out weeks later. This sends one digest per shop when a dispute is new
-// and again as its deadline crosses 7, 3 and 1 days left. Each dispute
+// and again as its deadline comes within 7, 3 and 1 days (see alertStage in
+// disputes/deadline.ts). Each dispute
 // remembers the smallest threshold already emailed (Dispute.alertStage), so a
 // run can repeat every hour without sending duplicates.
 //
@@ -21,31 +22,9 @@ import { planFor } from "../billing/plans";
 import { logActivity } from "../context.server";
 import { formatMoney, reasonLabel } from "../disputes/evidence";
 import type { DisputeReason } from "../disputes/types";
-import { daysLeft } from "../disputes/views.server";
+import { alertStage, deadlinePhrase, hoursLeft, needsAlert } from "../disputes/deadline";
 import type { Lease } from "../job-lock.server";
 import { emailConfigured, sendEmail } from "./email.server";
-
-/** "New" stage: any open dispute we haven't emailed about yet. */
-export const STAGE_NEW = 99;
-const THRESHOLDS = [1, 3, 7] as const;
-
-/** The stage a dispute is in for a given number of days left. */
-export function stageFor(days: number): number {
-  for (const t of THRESHOLDS) if (days <= t) return t;
-  return STAGE_NEW;
-}
-
-/** True when this dispute has reached a stage we haven't emailed about. */
-export function needsAlert(days: number, lastStage: number | null): boolean {
-  return stageFor(days) < (lastStage ?? Number.POSITIVE_INFINITY);
-}
-
-export function dueText(days: number): string {
-  if (days <= 0) return "due today";
-  // daysLeft rounds up, so 1 means anywhere from a minute to 24 hours left.
-  if (days === 1) return "due within 24 hours";
-  return `due in ${days} days`;
-}
 
 /** A link into the embedded app. /admin/apps/<client id> redirects to it in the new admin. */
 export function adminAppUrl(shopDomain: string, path = ""): string {
@@ -63,22 +42,23 @@ interface AlertItem {
   reason: string;
   amountCents: number;
   currencyCode: string;
-  days: number;
+  /** Whole hours left (see hoursLeft); the email words it with deadlinePhrase. */
+  hoursLeft: number;
   stage: number;
   recommendation: string | null;
 }
 
 export function digest(shopName: string, shopDomain: string, items: AlertItem[]) {
-  const sorted = [...items].sort((a, b) => a.days - b.days);
+  const sorted = [...items].sort((a, b) => a.hoursLeft - b.hoursLeft);
   const first = sorted[0];
   const subject =
     sorted.length === 1
-      ? `Chargeback on ${first.orderName ?? "an order"} ${dueText(first.days)} (${formatMoney(first.amountCents, first.currencyCode)})`
-      : `${sorted.length} chargebacks need a response, the first ${dueText(first.days)}`;
+      ? `Chargeback on ${first.orderName ?? "an order"} ${deadlinePhrase(first.hoursLeft)} (${formatMoney(first.amountCents, first.currencyCode)})`
+      : `${sorted.length} chargebacks need a response, the first ${deadlinePhrase(first.hoursLeft)}`;
   const lines = sorted.map((d) => {
     const rec = d.recommendation ? ` StorePilot suggests: ${d.recommendation === "FIGHT" ? "fight" : d.recommendation === "ACCEPT" ? "accept" : "your call"}.` : "";
     return [
-      `- ${d.orderName ?? "No order"}: ${formatMoney(d.amountCents, d.currencyCode)}, ${reasonLabel(d.reason as DisputeReason)}, ${dueText(d.days)}.${rec}`,
+      `- ${d.orderName ?? "No order"}: ${formatMoney(d.amountCents, d.currencyCode)}, ${reasonLabel(d.reason as DisputeReason)}, ${deadlinePhrase(d.hoursLeft)}.${rec}`,
       `  ${disputeUrl(shopDomain, d.id)}`,
     ].join("\n");
   });
@@ -143,16 +123,17 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
     });
     const items: AlertItem[] = [];
     for (const d of open) {
-      const days = daysLeft(d.evidenceDueBy, now);
-      if (days === null || !needsAlert(days, d.alertStage)) continue;
+      const stage = alertStage(d.evidenceDueBy, now);
+      const hours = hoursLeft(d.evidenceDueBy, now);
+      if (stage === null || hours === null || !needsAlert(stage, d.alertStage)) continue;
       items.push({
         id: d.id,
         orderName: d.orderName,
         reason: d.reason,
         amountCents: d.amountCents,
         currencyCode: d.currencyCode,
-        days,
-        stage: stageFor(days),
+        hoursLeft: hours,
+        stage,
         recommendation: d.recommendation,
       });
     }
