@@ -26,4 +26,13 @@ describe("fee calculator", () => {
     expect(r.serviceFeePerYear).toBe(0);
     expect(r.plan.key).toBe("free");
   });
+
+  it("reports the clamped fee so the label matches the math", () => {
+    expect(calculate({ ...CALCULATOR_DEFAULTS, feePercent: 250 }).feePercent).toBe(100);
+    expect(calculate({ ...CALCULATOR_DEFAULTS, feePercent: -5 }).feePercent).toBe(0);
+    expect(calculate({ ...CALCULATOR_DEFAULTS, feePercent: Number.NaN }).feePercent).toBe(0);
+    expect(calculate({ ...CALCULATOR_DEFAULTS, feePercent: 25 }).feePercent).toBe(25);
+    expect(calculate({ ...CALCULATOR_DEFAULTS, feePercent: 12.5 }).feePercent).toBe(12.5);
+    expect(calculate({ ...CALCULATOR_DEFAULTS, feePercent: 7 }).feePercent).toBe(7);
+  });
 });

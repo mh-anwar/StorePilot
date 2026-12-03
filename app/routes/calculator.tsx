@@ -81,7 +81,7 @@ export default function Calculator() {
             <p>Money back from disputes you win.</p>
           </div>
           <div className={styles.card}>
-            <h3>{`A ${input.feePercent}% service keeps`}</h3>
+            <h3>{`A ${r.feePercent}% service keeps`}</h3>
             <p className={styles.price}>{dollars(r.serviceFeePerYear)}</p>
             <p>Charged on every win, every year.</p>
           </div>

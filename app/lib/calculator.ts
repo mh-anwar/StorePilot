@@ -12,6 +12,8 @@ export interface CalculatorInput {
 }
 
 export interface CalculatorResult {
+  /** The fee actually used in the math (clamped to 0..100), for labels. */
+  feePercent: number;
   recoveredPerYear: number;
   serviceFeePerYear: number;
   plan: Plan;
@@ -33,13 +35,15 @@ export function calculate(raw: CalculatorInput): CalculatorResult {
   const disputes = clamp(raw.disputesPerMonth, 0, 10_000);
   const amount = clamp(raw.averageAmount, 0, 1_000_000);
   const winRate = clamp(raw.winRate, 0, 100) / 100;
-  const fee = clamp(raw.feePercent, 0, 100) / 100;
+  const feePercent = clamp(raw.feePercent, 0, 100);
+  const fee = feePercent / 100;
 
   const recoveredPerYear = disputes * 12 * amount * winRate;
   const serviceFeePerYear = recoveredPerYear * fee;
   const plan = planForVolume(Math.ceil(disputes));
   const planCostPerYear = plan.priceUsd * 12;
   return {
+    feePercent,
     recoveredPerYear,
     serviceFeePerYear,
     plan,
