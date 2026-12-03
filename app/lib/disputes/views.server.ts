@@ -36,9 +36,15 @@ export interface InboxRow {
   hasDraft: boolean;
 }
 
+/**
+ * Whole days left before the deadline, rounded down: 0 means under a day
+ * left, negative means it has passed. Rounding up showed a deadline 2 hours
+ * away as "due tomorrow" and one 2 hours past as "due today" (Math.ceil(-0.1)
+ * is -0).
+ */
 export function daysLeft(due: Date | null, now = new Date()): number | null {
   if (!due) return null;
-  return Math.ceil((due.getTime() - now.getTime()) / 86_400_000);
+  return Math.floor((due.getTime() - now.getTime()) / 86_400_000);
 }
 
 export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open"): Promise<InboxRow[]> {
