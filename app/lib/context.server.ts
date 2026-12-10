@@ -9,7 +9,10 @@ import type { AdminClient } from "./shopify/admin-client";
 export interface StoreContext {
   shop: Shop;
   admin: AdminClient;
-  /** "system", or the staff member's email when we know it. */
+  /**
+   * "system" for webhooks and background work. In the embedded app, the staff
+   * member's email, or "staff" when Shopify doesn't share it.
+   */
   actor: string;
   isDemo: boolean;
 }
