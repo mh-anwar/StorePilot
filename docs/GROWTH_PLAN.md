@@ -113,6 +113,8 @@ Ideas for later, in order of expected effect:
 
 Track weekly, in this order:
 
+Read the numbers from `GET /ops/funnel` with `Authorization: Bearer $CRON_SECRET` (`app` key: weekly install cohorts and totals; `?format=csv` for the cohort table).
+
 | Metric | Why | Source |
 |---|---|---|
 | Listing views → installs | Is the listing converting? | Partner Dashboard listing analytics |
