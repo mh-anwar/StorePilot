@@ -2,7 +2,7 @@ import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { useState } from "react";
 import { PLANS } from "../lib/billing/plans";
-import { calculate, CALCULATOR_DEFAULTS, type CalculatorInput } from "../lib/calculator";
+import { calculate, CALCULATOR_DEFAULTS, dollars, type CalculatorInput } from "../lib/calculator";
 import { articleData, breadcrumbData, canonicalUrl, jsonLd, PAGE_UPDATED, pageMeta, publicOrigin } from "../lib/seo";
 import { FooterNav, TopNav } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
@@ -48,9 +48,6 @@ export const loader = ({ request }: LoaderFunctionArgs) => {
 
 export const meta: MetaFunction<typeof loader> = ({ data }) =>
   pageMeta({ title: TITLE, description: DESCRIPTION, path: PATH, origin: data?.origin, type: "article" });
-
-const dollars = (n: number) =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
 
 const FIELDS: Array<{ key: keyof CalculatorInput; label: string; step: number }> = [
   { key: "disputesPerMonth", label: "Disputes a month", step: 1 },

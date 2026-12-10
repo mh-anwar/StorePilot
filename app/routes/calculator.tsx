@@ -1,6 +1,6 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useState } from "react";
-import { calculate, CALCULATOR_DEFAULTS, type CalculatorInput } from "../lib/calculator";
+import { calculate, CALCULATOR_DEFAULTS, dollars, type CalculatorInput } from "../lib/calculator";
 import { pageMeta, publicOrigin } from "../lib/seo";
 import { FooterNav } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
@@ -13,9 +13,6 @@ export const loader = ({ request }: LoaderFunctionArgs) => ({ origin: publicOrig
 
 export const meta: MetaFunction<typeof loader> = ({ data }) =>
   pageMeta({ title: TITLE, description: DESCRIPTION, path: "/calculator", origin: data?.origin });
-
-const dollars = (n: number) =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
 
 const FIELDS: Array<{ key: keyof CalculatorInput; label: string; hint: string; step: number; max: number }> = [
   { key: "disputesPerMonth", label: "Disputes a month", hint: "Check Shopify Payments > Disputes for the last few months.", step: 1, max: 10000 },

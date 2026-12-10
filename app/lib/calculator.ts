@@ -58,3 +58,7 @@ export const CALCULATOR_DEFAULTS: CalculatorInput = {
   winRate: 45,
   feePercent: 25,
 };
+
+/** Whole dollars for the calculator pages: "$1,250". */
+export const dollars = (n: number) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
