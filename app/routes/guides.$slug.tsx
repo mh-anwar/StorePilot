@@ -16,6 +16,7 @@ import {
   reasonGuides,
   relatedGuides,
 } from "../lib/guides";
+import { formatDay } from "../lib/letter-tool";
 import { canonicalUrl, pageMeta, publicOrigin } from "../lib/seo";
 import { CopyBox } from "./_index/copy-box";
 import { FooterNav, TopNav } from "./_index/site-nav";
@@ -98,7 +99,7 @@ export default function GuidePage() {
           {guide.claim}
         </p>
         <p className={styles.small} style={{ textAlign: "left" }}>
-          Updated <time dateTime={dates.updated}>{longDate(dates.updated)}</time>
+          Updated <time dateTime={dates.updated}>{formatDay(dates.updated)}</time>
         </p>
 
         {guide.sections?.length ? (
@@ -305,11 +306,4 @@ export default function GuidePage() {
       <FooterNav />
     </main>
   );
-}
-
-function longDate(day: string): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  return Number.isNaN(d.getTime())
-    ? day
-    : new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(d);
 }
