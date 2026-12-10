@@ -13,6 +13,7 @@ import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disput
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { Flash } from "./Flash";
 import { PacketDownload } from "../lib/disputes/packet/PacketDownload";
+import { Benchmark } from "./dispute/Benchmark";
 import { capitalize } from "./Inbox";
 import { deadlineLabel } from "../lib/disputes/deadline";
 import {
@@ -266,6 +267,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                 </s-paragraph>
               )}
             </s-section>
+            <Benchmark data={data} />
 
             {/* Merchant's own evidence */}
             {editable || savedNotes ? (
