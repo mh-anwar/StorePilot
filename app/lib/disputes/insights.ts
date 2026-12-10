@@ -302,14 +302,7 @@ export function buildInsights(all: InsightRow[], now = new Date()): Insights {
     places: {
       countries: countryRows,
       channels: channelRows,
-      action: countryRows.length
-        ? act(
-            `Look closer at orders shipping to ${countryRows[0].label} before you ship: check Shopify's fraud analysis and that the billing and shipping addresses match.`,
-            "fraudulent",
-          )
-        : channelRows.length
-          ? act("Send order confirmations with tracking and your support email from every sales channel, not just the online store.", "prevent-chargebacks")
-          : null,
+      action: placesAction(countries.size, countryRows, channelRows),
     },
     timing: {
       medianDays,
@@ -329,6 +322,31 @@ export function buildInsights(all: InsightRow[], now = new Date()): Insights {
     },
     winRates: { rows: winRows, action: winRateAction(winRows) },
   };
+}
+
+/**
+ * We don't know the shop's own country, so a country is only singled out when
+ * disputed orders went to more than one.
+ */
+function placesAction(countryCount: number, countryRows: CountRow[], channelRows: CountRow[]): InsightAction | null {
+  if (countryCount >= 2) {
+    return act(
+      `Disputed orders shipped to ${countryCount} countries, most to ${countryRows[0].label}. On orders to a country you rarely ship to, check Shopify's fraud analysis and that the billing and shipping addresses match before you ship.`,
+      "fraudulent",
+    );
+  }
+  const channel = channelRows[0]?.label;
+  if (channel && channel !== CHANNEL_LABEL.web) {
+    return act(
+      `Most disputed orders came through ${channel}. Send the same order confirmation, tracking and support email from there as from your online store.`,
+      "prevent-chargebacks",
+    );
+  }
+  if (!countryRows.length && !channelRows.length) return null;
+  return act(
+    "Send tracking and your support email with every order confirmation, so customers ask you before they ask their bank.",
+    "prevent-chargebacks",
+  );
 }
 
 /** The step for the most-disputed product, matched to why it gets disputed most. */
