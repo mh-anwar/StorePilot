@@ -1,4 +1,5 @@
-// The hourly email run: deadline alerts, then the monthly summary when due.
+// The hourly email run: deadline alerts, welcome emails for new installs, then
+// the monthly summary when due.
 //
 // Two things can start it: the in-process hourly timer, and /cron/deadlines
 // for hosts that prefer an outside scheduler. Both go through runEmailJobs,
@@ -9,12 +10,13 @@
 import { DEFAULT_LEASE_MS, withJobLock } from "../job-lock.server";
 import { runDeadlineAlerts, type AlertRunResult } from "./deadlines.server";
 import { runMonthlySummaries, type SummaryRunResult } from "./summary.server";
+import { runWelcomeEmails, type WelcomeRunResult } from "./welcome.server";
 
 export const EMAIL_RUN_LOCK = "email-run";
 
 export type EmailRunResult =
   | { skipped: "locked" }
-  | (AlertRunResult & { summaries: SummaryRunResult });
+  | (AlertRunResult & { welcome: WelcomeRunResult; summaries: SummaryRunResult });
 
 export async function runEmailJobs(
   now = new Date(),
@@ -24,12 +26,16 @@ export async function runEmailJobs(
     EMAIL_RUN_LOCK,
     async (lease) => {
       const alerts = await runDeadlineAlerts(now, { lease });
-      // Lost the lease mid-run: whoever has it now will do the summaries.
-      const summaries: SummaryRunResult =
+      // Lost the lease mid-run: whoever has it now does the rest.
+      const welcome: WelcomeRunResult =
         alerts.skipped === "lease lost"
+          ? { skipped: "lease lost", emails: 0, failures: 0 }
+          : await runWelcomeEmails(now, { lease });
+      const summaries: SummaryRunResult =
+        alerts.skipped === "lease lost" || welcome.skipped === "lease lost"
           ? { skipped: "lease lost", emails: 0, quiet: 0, failures: 0 }
           : await runMonthlySummaries(now, { lease });
-      return { ...alerts, summaries };
+      return { ...alerts, welcome, summaries };
     },
     { ttlMs: opts.ttlMs ?? DEFAULT_LEASE_MS },
   );
@@ -51,7 +57,10 @@ export function startAlertScheduler() {
     try {
       const r = await runEmailJobs();
       if ("summaries" in r) {
-        if (r.emails || r.failures || r.skipped === "lease lost") console.log("[alerts]", JSON.stringify({ ...r, summaries: undefined }));
+        if (r.emails || r.failures || r.skipped === "lease lost") {
+          console.log("[alerts]", JSON.stringify({ ...r, welcome: undefined, summaries: undefined }));
+        }
+        if (r.welcome.emails || r.welcome.failures) console.log("[welcome]", JSON.stringify(r.welcome));
         const m = r.summaries;
         if (m.emails || m.failures) console.log("[summary]", JSON.stringify(m));
       } else {
