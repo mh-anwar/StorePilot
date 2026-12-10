@@ -7,6 +7,7 @@
 // `reviewed: false` until the owner proofreads it against the current Visa,
 // Mastercard, American Express and Discover rule books.
 
+import { jsonLd, ORGANIZATION } from "../seo";
 import type { DisputeReason } from "./types";
 
 export type CardNetwork = "visa" | "mastercard" | "amex" | "discover";
@@ -596,7 +597,7 @@ export const DEADLINE_NOTE =
 /** schema.org Article + FAQ for a code page. "<" is escaped so the JSON can't close its script tag. */
 export function networkCodeJsonLd(c: NetworkCode, url: string): string {
   const label = codeLabel(c);
-  return JSON.stringify({
+  return jsonLd({
     "@context": "https://schema.org",
     "@graph": [
       {
@@ -604,7 +605,7 @@ export function networkCodeJsonLd(c: NetworkCode, url: string): string {
         headline: `${label} chargeback: ${c.name}`,
         description: c.claim,
         url,
-        publisher: { "@type": "Organization", name: "StorePilot" },
+        publisher: ORGANIZATION,
       },
       {
         "@type": "FAQPage",
@@ -615,5 +616,5 @@ export function networkCodeJsonLd(c: NetworkCode, url: string): string {
         ].map(({ q, a }) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
       },
     ],
-  }).replace(/</g, "\\u003c");
+  });
 }
