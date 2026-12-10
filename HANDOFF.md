@@ -59,6 +59,20 @@ outcome benchmarks, prevention insights page, bulk triage, upgrade-at-moment-of-
   - Builder rules moved out of /tmp (wiped by the restart) to `/home/pippin/.t3/worktrees/storepilot/BUILDER_RULES.md`:
     no tsc/vitest/eslint/build on sietchtabr, only touched test files, typecheck once per batch, no sleep loops.
   - The lead runs one gate per merge (typecheck + unit + integration) on giedi-prime.
+- **15:23 platform engineer re-run** (post-crash, extended brief): nothing of ours heavy on sietchtabr any more (all
+  StorePilot checks were ssh wrappers); sietchtabr load 105 then came from other projects (Extensions had no lock:
+  ~5 vitest + 2 eslint + tsc at once; clockwork/uoft-index queued on their locks). sp-check worked but a 0.2 s test
+  took 13.6 s waiting for a slot behind cold typechecks. Builders re-read the rules/helper each time; one ran the same
+  typecheck twice. Applied (15:25):
+  - `sp-check pnpm typecheck` → incremental tsc on giedi-prime (`.tsbuildinfo` kept there; rsync excludes it).
+  - vitest capped at `--maxWorkers=2` per slot; 4 slots (was 3), wait on whichever slot frees first (not random).
+  - sp-check prints "all slots busy, waiting (don't re-run)" and "exit N, took Ns"; ssh keepalives (one gate had died
+    with ssh exit 255 and no output).
+  - BUILDER_RULES: run sp-check once, `| tail -30`, never call vitest/tsc directly.
+  - `bin/sp-gate` (adapted from clockwork's remote-gate.sh): lead's per-merge gate on giedi-prime, one line per check
+    (typecheck, migrations-vs-schema diff, unit, integration) and the tail of failures only.
+  - Not ours, for the owner: Extensions project needs a heavy lock; ~19 old `~/sp-wt-*` worktrees from Dec 3 and the
+    idle `t3/codebase-cleanup` worktree can be removed with the owner's OK (branches unpushed: keep the branches).
 
 ## Changes to test (merged into `push/dec10`)
 
@@ -148,6 +162,25 @@ outcome benchmarks, prevention insights page, bulk triage, upgrade-at-moment-of-
   `demo-isolation`, `demo-guards`. Browser (not done): bar wrap at phone width, tooltips, tour steps, `?listing=1`
   hides bar+tour, `/demo?from=guide&reason=duplicate-charge`.
 - Risks: cookieless scripts count a demo_opened per request (crawlers excluded); layout loader adds 3 small queries.
+
+### SEO content engine + landing install path (track F, branch `t3/chargeback-seo-install-flow`)
+- `app/lib/seo.ts`: `pageMeta` (canonical + og:url), `PAGE_UPDATED`, Article (dates, Organization author, image),
+  BreadcrumbList, `sitemapFrom` with lastmod. Pillar `/guides/shopify-chargeback-what-to-do` (long-form sections),
+  featured on /guides and the landing page. "Example response letter" (letter tool output + copy) on every reason guide.
+  `/tools/should-i-fight` (`app/lib/should-i-fight.ts`: ticked boxes → synthetic order scored by the real
+  `checklistFor()`/`assess()`, so thresholds stay in sync; works without JS). `/compare/percentage-fee-chargeback-services`
+  (calculator, no competitors named). Landing: top nav, `normalizeShopDomain` (`_index/shop-domain.ts`; accepts
+  `x`, `x.myshopify.com`, admin URLs) and the form now posts to `/?index` which redirects to `/auth/login?shop=`,
+  "Where do I find this?", "What happens after you install", tools section. Shared `SiteNav`/`FooterNav`
+  (`_index/site-nav.tsx`; lead added "Reason codes" to the footer when merging with track E).
+- Test: unit `install-domain`, `seo`, `guides`, `landing-jsonld`, `inline-styles`, `letter-tool`, `should-i-fight`,
+  `calculator`, `web-component-booleans`. Browser (not done): `/`, `/guides`, pillar, `/guides/fraudulent` example letter,
+  `/tools/should-i-fight` with and without JS, `/compare/...` without JS, `/sitemap.xml` lastmod, one canonical per page.
+- Risks: landing form posts to `/?index` now (auth redirect needs real app credentials); should-i-fight checkbox state
+  after changing order type. No canonical on /demo and /privacy yet.
+- **Owner proofread:** fee wording ("depends on your country"), "Shopify takes the amount and fee as soon as the
+  dispute opens", the Shopify admin steps, where AVS/CVV/IP show in admin, "usually 7 to 21 days", decisions "weeks, up
+  to a couple of months", "often 20 to 25%" for percentage services, the after-install strip.
 
 ### Evidence packet PDF (track D, branch `t3/dispute-evidence-packet-pdf`, merged 1ee7b55)
 - `app/lib/disputes/packet/` (model.ts pure; render.server.ts with pdf-lib 1.17.1; packet.server.ts response),
