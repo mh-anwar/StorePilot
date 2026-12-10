@@ -4,7 +4,8 @@
 import { useMemo, useState } from "react";
 import { useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
-import { FIELD_LABELS, TEXT_FIELDS } from "../lib/disputes/evidence-input";
+import { FIELD_LABELS, fieldLimit, TEXT_FIELDS } from "../lib/disputes/evidence-input";
+import { NOTES_LIMIT } from "../lib/disputes/draft/template";
 import { evidenceProgress, fixHint } from "../lib/disputes/fix-hints";
 import { codeLabel, lookupNetworkCode } from "../lib/disputes/network-codes";
 import { disputeTimeline } from "../lib/disputes/timeline";
@@ -276,7 +277,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     details="For example: the customer emailed on Aug 3 to say the package arrived. These notes go into the response letter, so write them as facts."
                     name="evidenceNotes"
                     rows={4}
-                    maxLength={2000}
+                    maxLength={NOTES_LIMIT}
                     value={notes}
                     readOnly={(!editable || busy) || undefined}
                     onInput={(e) => setNotes(e.currentTarget.value)}
@@ -361,7 +362,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                       rows={key === "uncategorizedText" ? 14 : 4}
                       value={fields[key] ?? ""}
                       readOnly={(!editable || busy) || undefined}
-                      maxLength={key === "uncategorizedText" ? 4500 : 2000}
+                      maxLength={fieldLimit(key)}
                       onInput={(e) => {
                         const value = e.currentTarget.value;
                         setFields((f) => ({ ...f, [key]: value }));
