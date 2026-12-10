@@ -19,6 +19,7 @@ import {
   cvvMatch,
   deliveredAtOf,
   deliveredScan,
+  earlierOrderList,
   formatDate,
   formatMoney,
   fullyRefunded,
@@ -27,6 +28,7 @@ import {
   reasonLabel,
   refundedCents,
   sameAddress,
+  visaCe3,
 } from "../evidence";
 import { policyText } from "../../shopify/normalize";
 import type { Address, Assessment, DisputeReason, EvidenceFields, OrderSnapshot, RemoteDispute } from "../types";
@@ -568,6 +570,25 @@ export function draftFacts(ctx: DraftContext): string[] {
   return facts.filter((f): f is string => Boolean(f && f.trim())).map((f) => clip(f, FACT_LIMIT));
 }
 
+/**
+ * Visa Compelling Evidence 3.0, only when the pack shows two or more
+ * qualifying earlier orders. It names them and states only what the pack
+ * shows (same customer account, IP address and shipping address, undisputed);
+ * whether the same card paid for them is left to the issuer, who can see it.
+ */
+export function visaCe3Paragraph(ctx: DraftContext): string | null {
+  const ce3 = visaCe3(ctx.dispute, ctx.snapshot);
+  if (!ce3?.eligible || isInquiry(ctx)) return null;
+  const n = ce3.qualifying.length;
+  const ip = ctx.snapshot.payment.browserIp;
+  return (
+    `Visa Compelling Evidence 3.0: the same customer account placed ${n} earlier orders with us between 120 and 365 days before this dispute ` +
+    `(${earlierOrderList(ce3.qualifying, 5)}${n > 5 ? `, and ${n - 5} more` : ""}). They were paid, fulfilled and never disputed. ` +
+    `Each was placed from the same IP address as this order${ip ? ` (${ip})` : ""} and shipped to the same address. ` +
+    "We ask that this dispute be reviewed under Visa's Compelling Evidence 3.0 rules."
+  );
+}
+
 /** The merchant's notes, normalized and capped at what the dispute page accepts. Null when empty. */
 export function merchantNotesText(ctx: DraftContext): string | null {
   const notes = ctx.merchantNotes?.replace(/\r\n/g, "\n").trim();
@@ -580,11 +601,13 @@ function letter(ctx: DraftContext): string {
     .filter(Boolean)
     .join("\n");
   const facts = draftFacts(ctx);
+  const ce3 = visaCe3Paragraph(ctx);
   const fullNotes = merchantNotesText(ctx);
   const build = (n: number, notes: string | null) =>
     [
       head,
       n ? `Facts:\n${facts.slice(0, n).map((f, i) => `${i + 1}. ${f}`).join("\n")}` : null,
+      ce3,
       notes ? `${NOTES_HEADING}\n${notes}` : null,
       tail,
     ]

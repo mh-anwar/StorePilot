@@ -110,6 +110,11 @@ export function fixHint(item: EvidenceItem): FixHint | null {
         kind: "response",
         text: "Shopify's fraud rating is set at checkout and can't be changed. It is never sent to the bank; lean on delivery proof and the customer's history.",
       };
+    case "visa_ce3":
+      return {
+        kind: "response",
+        text: `StorePilot compares IP and shipping addresses only. Visa also accepts a matching device ID or account sign-in; if you keep those records for this customer's earlier orders on the same card, add them to ${NOTES}.`,
+      };
     default:
       return null;
   }

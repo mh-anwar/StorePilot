@@ -4,10 +4,12 @@
 // merchant (and a test) can read exactly why.
 
 import { deadlinePassed } from "./deadline";
+import { lookupNetworkCode, networkFromBrand } from "./network-codes";
 import type {
   Address,
   Assessment,
   DisputeReason,
+  EarlierOrder,
   EvidenceItem,
   OrderReturn,
   OrderRisk,
@@ -544,6 +546,94 @@ function productDescriptionCheck(s: OrderSnapshot, weight: number): EvidenceItem
   return missing("product", label, "No line items on the order.", weight);
 }
 
+// --- Visa Compelling Evidence 3.0 ---------------------------------------------
+// On a Visa 10.4 (card-absent fraud) dispute, two or more earlier undisputed
+// transactions on the same card, 120 to 365 days before the dispute, that
+// share data with the disputed one let the merchant shift liability back to
+// the issuer. Visa wants two matching data points, one of them the IP address
+// or device. Shopify doesn't share device IDs, so we count an earlier order
+// only when both its IP address and its shipping address match. We can't see
+// which card paid for earlier orders; the fix hint asks the merchant to check.
+
+const DAY_MS = 86_400_000;
+export const CE3_MIN_DAYS = 120;
+export const CE3_MAX_DAYS = 365;
+
+export interface VisaCe3 {
+  /** Undisputed orders in the window with the same IP and shipping address, newest first. */
+  qualifying: EarlierOrder[];
+  /** Undisputed orders in the window that match on only one of the two. */
+  partial: EarlierOrder[];
+  /** Two or more qualifying orders. */
+  eligible: boolean;
+}
+
+/** A Visa card-absent fraud dispute (10.4), by its network code, or a fraud claim on a Visa card with no code. */
+export function isVisaCardAbsentFraud(d: RemoteDispute, s: OrderSnapshot): boolean {
+  if (!FRAUD_REASONS.includes(d.reason)) return false;
+  const code = lookupNetworkCode(d.networkReasonCode, s.payment.cardBrand);
+  if (code) return code.network === "visa" && code.code === "10.4";
+  return !d.networkReasonCode?.trim() && d.reason === "FRAUDULENT" && networkFromBrand(s.payment.cardBrand) === "visa";
+}
+
+/** Null when the rule doesn't apply or the pack has no earlier-order comparison. */
+export function visaCe3(d: RemoteDispute, s: OrderSnapshot): VisaCe3 | null {
+  const recent = s.customerHistory?.recent;
+  const disputed = Date.parse(d.initiatedAt);
+  if (!recent || Number.isNaN(disputed) || !isVisaCardAbsentFraud(d, s)) return null;
+  const inWindow = recent.filter((o) => {
+    const days = (disputed - Date.parse(o.createdAt)) / DAY_MS;
+    return o.good && days >= CE3_MIN_DAYS && days <= CE3_MAX_DAYS;
+  });
+  const qualifying = inWindow.filter((o) => o.sameIp === true && o.sameShippingAddress === true);
+  const partial = inWindow.filter((o) => !qualifying.includes(o) && (o.sameIp === true || o.sameShippingAddress === true));
+  return { qualifying, partial, eligible: qualifying.length >= 2 };
+}
+
+/** "#1001 on Jan 3, 2026, #1002 on Mar 9, 2026" (oldest first, at most `max`). */
+export function earlierOrderList(orders: EarlierOrder[], max = 3): string {
+  return [...orders]
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .slice(0, max)
+    .map((o) => `${o.name ?? "an order"} on ${formatDate(o.createdAt)}`)
+    .join(", ");
+}
+
+/**
+ * Strong (and scored) only when the rule is met. Short of it the item is
+ * weightless: it tells the merchant how close they are without lowering the
+ * score of a fraud case that never could have used the rule.
+ */
+function visaCe3Check(d: RemoteDispute, s: OrderSnapshot): EvidenceItem | null {
+  const ce3 = visaCe3(d, s);
+  if (!ce3) return null;
+  const key = "visa_ce3";
+  const label = "Visa Compelling Evidence 3.0";
+  const window = `${CE3_MIN_DAYS} to ${CE3_MAX_DAYS} days before this dispute`;
+  if (ce3.eligible) {
+    const n = ce3.qualifying.length;
+    return strong(
+      key,
+      label,
+      `${n} earlier undisputed orders from ${window} came from the same IP address and shipped to the same address (${earlierOrderList(ce3.qualifying)}${n > 3 ? ", and more" : ""}). If they were paid with the same card, Visa's rule moves the liability back to the cardholder's bank.`,
+      20,
+    );
+  }
+  if (ce3.qualifying.length === 1) {
+    return weak(key, label, `One earlier undisputed order from ${window} (${earlierOrderList(ce3.qualifying)}) shares the IP address and shipping address. Visa needs two.`, 0);
+  }
+  if (ce3.partial.length) {
+    const n = ce3.partial.length;
+    return weak(
+      key,
+      label,
+      `${n} earlier undisputed order${n === 1 ? "" : "s"} from ${window} share${n === 1 ? "s" : ""} the IP address or the shipping address, but not both. Visa needs two orders that match on both.`,
+      0,
+    );
+  }
+  return null;
+}
+
 // --- checklists per reason ---------------------------------------------------
 
 export interface ChecklistOptions {
@@ -636,6 +726,8 @@ function baseChecklist(d: RemoteDispute, s: OrderSnapshot, now: Date): EvidenceI
 export function checklistFor(d: RemoteDispute, s: OrderSnapshot, opts: ChecklistOptions = {}): EvidenceItem[] {
   const items = baseChecklist(d, s, opts.now ?? new Date());
   if (FRAUD_REASONS.includes(d.reason) && riskKnown(s.risk)) items.push(riskCheck(s.risk!, 15));
+  const ce3 = visaCe3Check(d, s);
+  if (ce3) items.push(ce3);
   if ((d.reason === "PRODUCT_UNACCEPTABLE" || d.reason === "CREDIT_NOT_PROCESSED") && s.returns) {
     items.push(returnCheck(s, d, s.returns, 20));
   }

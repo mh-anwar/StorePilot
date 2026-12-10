@@ -156,6 +156,24 @@ export interface CustomerHistory {
   firstOrderAt: string | null;
   /** How many orders we looked at (the query is capped). */
   sampled: number;
+  /**
+   * Earlier orders from the year before the disputed one, newest first,
+   * compared with it (for Visa Compelling Evidence 3.0). Undefined in packs
+   * built before these were read.
+   */
+  recent?: EarlierOrder[];
+}
+
+/** One of the customer's earlier orders, compared with the disputed order. */
+export interface EarlierOrder {
+  name: string | null;
+  createdAt: string;
+  /** Paid, fulfilled, not cancelled and never disputed. */
+  good: boolean;
+  /** Placed from the same IP address. Null when either order has no IP. */
+  sameIp: boolean | null;
+  /** Shipped to the same street, postal code and country. Null when either has no shipping address. */
+  sameShippingAddress: boolean | null;
 }
 
 export interface OrderRisk {
