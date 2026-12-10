@@ -1,6 +1,8 @@
 // CSV export of disputes for bookkeeping. Pure: rows in, text out. No
 // customer details go in the file, only what an accountant needs.
 
+import { STATUS_LABEL } from "./status";
+
 export interface CsvDispute {
   shopifyId: string;
   orderName: string | null;
@@ -18,15 +20,6 @@ export interface CsvDispute {
   decision: string | null;
   score: number | null;
 }
-
-const STATUS_TEXT: Record<string, string> = {
-  NEEDS_RESPONSE: "Needs response",
-  UNDER_REVIEW: "Submitted",
-  CHARGE_REFUNDED: "Refunded",
-  ACCEPTED: "Accepted",
-  WON: "Won",
-  LOST: "Lost",
-};
 
 export const CSV_HEADER = [
   "Dispute ID",
@@ -70,7 +63,7 @@ export function csvRow(d: CsvDispute): string[] {
     d.type === "INQUIRY" ? "Inquiry" : "Chargeback",
     d.reasonLabel ? d.reasonLabel.charAt(0).toUpperCase() + d.reasonLabel.slice(1) : d.reason,
     d.networkReasonCode ?? "",
-    STATUS_TEXT[d.status] ?? d.status,
+    STATUS_LABEL[d.status] ?? d.status,
     amount,
     d.currencyCode,
     d.status === "WON" ? amount : "0.00",

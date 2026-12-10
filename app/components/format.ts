@@ -1,17 +1,9 @@
 // Display helpers shared by the embedded app and the demo. Client-safe.
 
 export { formatDate, formatMoney } from "../lib/disputes/evidence";
+export { STATUS_LABEL } from "../lib/disputes/status";
 
 type Tone = "neutral" | "info" | "success" | "caution" | "warning" | "critical";
-
-export const STATUS_LABEL: Record<string, string> = {
-  NEEDS_RESPONSE: "Needs response",
-  UNDER_REVIEW: "Submitted",
-  CHARGE_REFUNDED: "Refunded",
-  ACCEPTED: "Accepted",
-  WON: "Won",
-  LOST: "Lost",
-};
 
 export const STATUS_TONE: Record<string, Tone> = {
   NEEDS_RESPONSE: "warning",

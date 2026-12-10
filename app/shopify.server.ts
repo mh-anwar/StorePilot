@@ -32,13 +32,16 @@ if (!shopifyConfigured) {
   );
 }
 
+// Keep in step with [webhooks] api_version in shopify.app.toml.
+export const apiVersion = ApiVersion.October26;
+
 export const DEFAULT_SCOPES =
   "read_orders,read_customers,read_legal_policies,read_shopify_payments_disputes,read_shopify_payments_dispute_evidences,write_shopify_payments_dispute_evidences";
 
 const shopify = shopifyApp({
   apiKey: process.env.SHOPIFY_API_KEY || "not-configured",
   apiSecretKey: process.env.SHOPIFY_API_SECRET || "not-configured",
-  apiVersion: ApiVersion.October26,
+  apiVersion,
   scopes: (process.env.SCOPES || DEFAULT_SCOPES).split(","),
   appUrl: appUrl || "http://localhost:3000",
   authPathPrefix: "/auth",
@@ -92,7 +95,6 @@ const shopify = shopifyApp({
 });
 
 export default shopify;
-export const apiVersion = ApiVersion.October26;
 export const addDocumentResponseHeaders = shopify.addDocumentResponseHeaders;
 export const authenticate = shopify.authenticate;
 export const unauthenticated = shopify.unauthenticated;
