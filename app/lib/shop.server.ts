@@ -9,6 +9,7 @@ import { syncDisputes } from "./disputes/sync.server";
 import type { AdminClient } from "./shopify/admin-client";
 import { fetchShop } from "./shopify/api.server";
 import { policiesFromShop } from "./shopify/normalize";
+import { cleanZone } from "./shop-time";
 
 export async function ensureShop(domain: string, opts: { isDemo?: boolean } = {}): Promise<Shop> {
   // The public demo owns these domains; a real store must never share their rows.
@@ -34,8 +35,18 @@ export async function refreshShopDetails(shop: Shop, admin: AdminClient): Promis
       refundPolicy: shop.refundPolicy ?? policies.refund,
       shippingPolicy: shop.shippingPolicy ?? policies.shipping,
       supportEmail: shop.supportEmail ?? remote.email ?? null,
+      // Only a zone Intl understands; otherwise keep what we had (null = UTC).
+      timezone: cleanZone(remote.ianaTimezone) ?? shop.timezone ?? null,
     },
   });
+}
+
+/** Fills Shop.timezone for a shop installed before we read it. Returns the zone saved, or null. */
+export async function fillShopZone(shop: Shop, admin: AdminClient): Promise<string | null> {
+  if (shop.timezone) return shop.timezone;
+  const zone = cleanZone((await fetchShop(admin)).ianaTimezone);
+  if (zone) await prisma.shop.update({ where: { id: shop.id }, data: { timezone: zone } });
+  return zone;
 }
 
 /**

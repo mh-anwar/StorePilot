@@ -6,6 +6,7 @@ import { acquireLease } from "../../app/lib/job-lock.server";
 import { setAdminProvider } from "../../app/lib/jobs/admin.server";
 import { queueHourlyReconcile, RECONCILE_LOCK, reconcileAll } from "../../app/lib/jobs/reconcile.server";
 import { runJobsOnce } from "../../app/lib/jobs/worker.server";
+import { demoShop } from "../../app/lib/demo/fixtures";
 import { prisma, resetDb } from "../helpers/db";
 import { makeStore, NOW } from "../helpers/store";
 
@@ -46,6 +47,7 @@ describe("reconcile", () => {
 
   it("only re-reads open disputes, and is a no-op when nothing changed", async () => {
     const { ctx } = await storeWithOpenDispute();
+    await prisma.shop.update({ where: { id: ctx.shop.id }, data: { timezone: "America/Toronto" } });
     const openCount = await prisma.dispute.count({
       where: { shopId: ctx.shop.id, status: { in: ["NEEDS_RESPONSE", "UNDER_REVIEW"] } },
     });
@@ -104,6 +106,25 @@ describe("reconcile", () => {
     expect(await runJobsOnce()).toMatchObject({ done: 1 });
     expect((await prisma.dispute.findUniqueOrThrow({ where: { id: open.id } })).status).not.toBe("WON");
     await lease!.release();
+  });
+
+  it("fills a missing time zone once, even for a shop with no open disputes", async () => {
+    const ctx = await makeStore({ domain: "quiet.myshopify.com" });
+    ctx.admin.setShop({ ...demoShop(), ianaTimezone: "America/Toronto" });
+    const before = ctx.admin.calls.length;
+    await reconcileAll({ adminFor: async () => ctx.admin });
+    expect((await prisma.shop.findUniqueOrThrow({ where: { id: ctx.shop.id } })).timezone).toBe("America/Toronto");
+    expect(ctx.admin.calls.slice(before).map((c) => c.operation)).toEqual(["StorePilotShop"]);
+    // Filled: the next run doesn't ask again.
+    await reconcileAll({ adminFor: async () => ctx.admin });
+    expect(ctx.admin.calls.length).toBe(before + 1);
+  });
+
+  it("leaves an invalid time zone from Shopify as null", async () => {
+    const ctx = await makeStore({ domain: "odd.myshopify.com" });
+    ctx.admin.setShop({ ...demoShop(), ianaTimezone: "Eastern Time" });
+    await reconcileAll({ adminFor: async () => ctx.admin });
+    expect((await prisma.shop.findUniqueOrThrow({ where: { id: ctx.shop.id } })).timezone).toBeNull();
   });
 
   it("leaves shops without Admin API access alone", async () => {

@@ -234,6 +234,7 @@ export const SHOP_QUERY = `#graphql
       name
       email
       currencyCode
+      ianaTimezone
       shopPolicies { type body }
     }
   }

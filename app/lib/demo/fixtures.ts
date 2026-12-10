@@ -12,6 +12,8 @@ export function demoShop(): RawShop {
     name: "Juniper Trail Outfitters",
     email: "help@junipertrail.example.com",
     currencyCode: "USD",
+    // The store ships from Bend, Oregon.
+    ianaTimezone: "America/Los_Angeles",
     shopPolicies: [
       {
         type: "REFUND_POLICY",

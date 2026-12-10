@@ -65,6 +65,7 @@ describe("install and uninstall", () => {
     const ctx = await makeStore({ domain: "unused.myshopify.com" });
     const shop = await onInstalled("fresh.myshopify.com", ctx.admin);
     expect(shop.name).toBe("Juniper Trail Outfitters");
+    expect(shop.timezone).toBe("America/Los_Angeles");
     expect(shop.refundPolicy).toMatch(/30 days/);
     expect(await prisma.dispute.count({ where: { shopId: shop.id } })).toBe(10);
     // Re-auth doesn't resync.
