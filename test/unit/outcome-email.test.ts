@@ -119,3 +119,10 @@ it("keeps the idempotency key stable for the same disputes and address", () => {
   expect(outcomeIdempotencyKey("shop1", ["a"], "owner@example.com")).not.toBe(a);
   expect(outcomeIdempotencyKey("shop1", ["a", "b"], "other@example.com")).not.toBe(a);
 });
+
+it("dates decisions in the shop's zone", () => {
+  // Dec 9, 03:00 UTC is still Dec 8 in Los Angeles.
+  const late = { ...won, finalizedOn: new Date("2026-12-09T03:00:00Z") };
+  expect(outcomeEmail("J", "j.myshopify.com", [late], { ...facts, zone: "America/Los_Angeles" }).text).toContain("decided Dec 8, 2026.");
+  expect(outcomeEmail("J", "j.myshopify.com", [late], facts).text).toContain("decided Dec 9, 2026.");
+});

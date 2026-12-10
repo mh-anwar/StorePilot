@@ -24,7 +24,7 @@ import { hasAllReminders, planAlertStage, planFor, type Plan } from "../billing/
 import { logActivity } from "../context.server";
 import { formatMoney, reasonLabel } from "../disputes/evidence";
 import type { DisputeReason } from "../disputes/types";
-import { alertStage, deadlinePhrase, hoursLeft } from "../disputes/deadline";
+import { alertStage, deadlinePhrase, dueByText, hoursLeft } from "../disputes/deadline";
 import type { Lease } from "../job-lock.server";
 import { emailConfigured, sendEmail } from "./email.server";
 
@@ -61,6 +61,8 @@ interface AlertItem {
   currencyCode: string;
   /** Whole hours left (see hoursLeft); the email words it with deadlinePhrase. */
   hoursLeft: number;
+  /** "Dec 10, 11:59 PM EST", in the shop's zone. */
+  dueBy?: string | null;
   stage: number;
   recommendation: string | null;
   /**
@@ -95,7 +97,7 @@ export function digest(shopName: string, shopDomain: string, items: AlertItem[],
     const rec = d.recommendation ? ` StorePilot suggests: ${d.recommendation === "FIGHT" ? "fight" : d.recommendation === "ACCEPT" ? "accept" : "your call"}.` : "";
     const ready = mixed && d.prepared ? " Draft ready." : "";
     return [
-      `- ${d.orderName ?? "No order"}: ${formatMoney(d.amountCents, d.currencyCode)}, ${reasonLabel(d.reason as DisputeReason)}, ${deadlinePhrase(d.hoursLeft)}.${rec}${ready}`,
+      `- ${d.orderName ?? "No order"}: ${formatMoney(d.amountCents, d.currencyCode)}, ${reasonLabel(d.reason as DisputeReason)}, ${deadlinePhrase(d.hoursLeft)}${d.dueBy ? ` (by ${d.dueBy})` : ""}.${rec}${ready}`,
       `  ${disputeUrl(shopDomain, d.id)}`,
     ].join("\n");
   });
@@ -241,6 +243,7 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
         amountCents: d.amountCents,
         currencyCode: d.currencyCode,
         hoursLeft: hours,
+        dueBy: dueByText(d.evidenceDueBy, shop.timezone),
         stage,
         recommendation: d.recommendation,
         prepared: d.snapshotAt !== null && d._count.drafts > 0,

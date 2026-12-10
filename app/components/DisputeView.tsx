@@ -49,6 +49,8 @@ export interface DetailData {
     finalizedOn: string | null;
     daysLeft: number | null;
     hoursLeft: number | null;
+    /** "Dec 10, 11:59 PM EST" in the shop's zone. */
+    dueBy?: string | null;
     decision: string | null;
     redactedAt: string | null;
     snapshotAt: string | null;
@@ -457,7 +459,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                 <Row label="Amount" value={formatMoney(d.amountCents, d.currencyCode)} />
                 <Row label="Status" badge={{ text: STATUS_LABEL[d.status] ?? d.status, tone: STATUS_TONE[d.status] }} />
                 {d.status === "NEEDS_RESPONSE" ? (
-                  <Row label="Evidence due" value={formatDate(d.evidenceDueBy)} badge={{ text: due.text, tone: due.tone }} />
+                  <Row label="Evidence due" value={d.dueBy ?? formatDate(d.evidenceDueBy)} badge={{ text: due.text, tone: due.tone }} />
                 ) : null}
                 <Row label="Type" value={d.type === "INQUIRY" ? "Inquiry" : "Chargeback"} />
                 <Row label="Reason" value={`${capitalize(d.reasonLabel)}${d.networkReasonCode && !netCode ? ` (code ${d.networkReasonCode})` : ""}`} />

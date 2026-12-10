@@ -17,7 +17,7 @@
 import prisma from "../../db.server";
 import { hasAllReminders, planFor } from "../billing/plans";
 import { logActivity, type StoreContext } from "../context.server";
-import { deadlinePhrase, hoursLeft } from "../disputes/deadline";
+import { deadlinePhrase, dueByText, hoursLeft } from "../disputes/deadline";
 import { formatMoney } from "../disputes/evidence";
 import { moneyWithOthers, type CurrencyAmount } from "../disputes/money";
 import { dashboardStats } from "../disputes/views.server";
@@ -36,7 +36,7 @@ export function welcomeIdempotencyKey(shopId: string): string {
 export interface WelcomeFacts {
   /** Disputes that can still be answered: open, not sent, not accepted, deadline ahead. */
   open: number;
-  nearest: { orderName: string | null; amountCents: number; currencyCode: string; hoursLeft: number } | null;
+  nearest: { orderName: string | null; amountCents: number; currencyCode: string; hoursLeft: number; dueBy?: string | null } | null;
   /** Closed as lost with no response sent (dashboardStats' "lost without a response"). */
   unanswered: number;
   unansweredCents: number;
@@ -58,7 +58,7 @@ export function welcomeEmail(shopName: string, shopDomain: string, f: WelcomeFac
   if (f.open && f.nearest) {
     const n = f.nearest;
     lines.push(
-      `${plural(f.open, "dispute")} ${f.open === 1 ? "needs" : "need"} a response. The nearest deadline: ${n.orderName ?? "a dispute"} (${formatMoney(n.amountCents, n.currencyCode)}) is ${deadlinePhrase(n.hoursLeft)}.`,
+      `${plural(f.open, "dispute")} ${f.open === 1 ? "needs" : "need"} a response. The nearest deadline: ${n.orderName ?? "a dispute"} (${formatMoney(n.amountCents, n.currencyCode)}) is ${deadlinePhrase(n.hoursLeft)}${n.dueBy ? ` (by ${n.dueBy})` : ""}.`,
       "If no evidence reaches the bank by then, Shopify closes it as lost.",
     );
   } else {
@@ -122,6 +122,7 @@ async function welcomeFacts(ctx: StoreContext, now: Date): Promise<WelcomeFacts>
           amountCents: first.amountCents,
           currencyCode: first.currencyCode,
           hoursLeft: hoursLeft(first.evidenceDueBy, now) ?? 0,
+          dueBy: dueByText(first.evidenceDueBy, shop.timezone),
         }
       : null,
     unanswered: stats.unanswered,

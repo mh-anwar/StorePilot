@@ -67,6 +67,34 @@ describe("monthly summary", () => {
     expect(outbox).toHaveLength(1);
   });
 
+  it("uses the shop's own calendar month", async () => {
+    expect(previousMonth(new Date("2031-01-01T02:00:00Z"), "Asia/Tokyo")).toMatchObject({
+      key: "2030-12",
+      label: "December 2030",
+      start: new Date("2030-11-30T15:00:00Z"),
+      end: new Date("2030-12-31T15:00:00Z"),
+    });
+    // Still Dec 31 in Toronto: last month there is November.
+    expect(previousMonth(new Date("2031-01-01T02:00:00Z"), "America/Toronto")).toMatchObject({
+      key: "2030-11",
+      start: new Date("2030-11-01T04:00:00Z"),
+      end: new Date("2030-12-01T05:00:00Z"),
+    });
+    expect(previousMonth(new Date("2031-01-15T00:00:00Z"), null).key).toBe("2030-12");
+  });
+
+  it("waits for December to end in the shop's zone before summarizing it", async () => {
+    const { ctx } = await storeWithDecember("growth");
+    await prisma.shop.update({ where: { id: ctx.shop.id }, data: { timezone: "America/Toronto" } });
+    // Jan 1, 02:00 UTC is Dec 31, 9 PM in Toronto.
+    await runMonthlySummaries(new Date("2031-01-01T02:00:00Z"));
+    expect(outbox.some((e) => e.subject.includes("December 2030"))).toBe(false);
+    expect((await prisma.shop.findUniqueOrThrow({ where: { id: ctx.shop.id } })).summaryMonth).not.toBe("2030-12");
+    await runMonthlySummaries(new Date("2031-01-01T06:00:00Z"));
+    expect(outbox.at(-1)!.subject).toBe("StorePilot in December 2030: $264.00 recovered");
+    expect((await prisma.shop.findUniqueOrThrow({ where: { id: ctx.shop.id } })).summaryMonth).toBe("2030-12");
+  });
+
   it("tells Free stores what their alerts cover and what Growth adds", async () => {
     await storeWithDecember("free");
     await runMonthlySummaries(RUN_AT);

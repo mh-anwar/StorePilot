@@ -5,6 +5,8 @@
 // Client-safe (no server imports): the server computes hoursLeft and ships it,
 // so the server and the browser render the same label.
 
+import { formatShopDate } from "../shop-time";
+
 export type DeadlineState = "none" | "overdue" | "today" | "soon" | "week" | "later";
 
 type Tone = "neutral" | "warning" | "critical";
@@ -68,6 +70,14 @@ export function deadlineLabel(hours: number | null): { text: string; tone: Tone;
       return { text, tone: state === "soon" ? "critical" : state === "week" ? "warning" : "neutral", state };
     }
   }
+}
+
+/**
+ * The due time in the shop's own zone ("Dec 10, 11:59 PM EST"), or null
+ * without a deadline. Only the wording is local; the deadline stays a UTC instant.
+ */
+export function dueByText(due: Due, zone: string | null | undefined): string | null {
+  return formatShopDate(due, zone, "deadline") || null;
 }
 
 /** How the deadline reads inside a sentence of an alert email ("Chargeback on #1041 due in 3 days"). */

@@ -6,7 +6,7 @@ import { planFor, packsRemaining } from "../billing/plans";
 import type { StoreContext } from "../context.server";
 import { UserFacingError } from "../errors";
 import type { CsvDispute } from "./csv";
-import { countUrgent, daysLeft, hoursLeft, lockedReason } from "./deadline";
+import { countUrgent, daysLeft, dueByText, hoursLeft, lockedReason } from "./deadline";
 import { reasonLabel } from "./evidence";
 import {
   crossStoreRate,
@@ -39,6 +39,8 @@ export interface InboxRow {
   daysLeft: number | null;
   /** Whole hours to the deadline (negative once passed); null unless the dispute needs a response. */
   hoursLeft: number | null;
+  /** "Dec 10, 11:59 PM EST" in the shop's zone; null unless the dispute needs a response. */
+  dueBy: string | null;
   score: number | null;
   recommendation: string | null;
   decision: string | null;
@@ -85,6 +87,7 @@ export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q 
     evidenceDueBy: r.evidenceDueBy?.toISOString() ?? null,
     daysLeft: r.status === "NEEDS_RESPONSE" ? daysLeft(r.evidenceDueBy, now) : null,
     hoursLeft: r.status === "NEEDS_RESPONSE" ? hoursLeft(r.evidenceDueBy, now) : null,
+    dueBy: r.status === "NEEDS_RESPONSE" ? dueByText(r.evidenceDueBy, ctx.shop.timezone) : null,
     score: r.score,
     recommendation: r.recommendation,
     decision: r.decision,
@@ -286,6 +289,7 @@ export async function disputeDetail(ctx: StoreContext, disputeId: string) {
       finalizedOn: row.finalizedOn?.toISOString() ?? null,
       daysLeft: row.status === "NEEDS_RESPONSE" ? daysLeft(row.evidenceDueBy) : null,
       hoursLeft: row.status === "NEEDS_RESPONSE" ? hoursLeft(row.evidenceDueBy) : null,
+      dueBy: dueByText(row.evidenceDueBy, ctx.shop.timezone),
       decision: row.decision,
       redactedAt: row.redactedAt?.toISOString() ?? null,
       snapshotAt: row.snapshotAt?.toISOString() ?? null,
