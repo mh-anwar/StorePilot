@@ -15,7 +15,9 @@ Both remain on their branches if someone wants to finish them.
 - 39ad7ee fix: "Last read N min ago" on the refresh-evidence box lacked `suppressHydrationWarning`
   (hydration-time test failed on the merged branch); the test also accepted no wrapping opt-out (false positive).
 
-Merged-base verification (15:2x): typecheck clean; unit 433/433 after the fix; integration: see below.
+Merged-base verification (15:00): typecheck clean; unit 433/433 after the hydration fix; integration 113/116, the 3
+failures were the cherry-picked submit-claim tests timing out at 5 s on a busy machine (1-2 s each alone, 5/5 pass
+with a longer timeout) → integration `testTimeout` raised to 20 s (vitest.integration.config.ts). e2e not run.
 
 ## Plan for this push (from 3 Fable advisors, lead's decision)
 Advisors: architecture/product, merchant UX/growth, risk/testing (all `claude-fable-5-2`, effort high).
@@ -29,6 +31,10 @@ Wave 1 builders, each in its own worktree, with file ownership so they don't col
 - E. Card-network reason codes (Visa/MC/Amex/Discover map), Visa CE 3.0 check, `/reason-codes/*` SEO pages.
 - F. SEO content: pillar page "just got a chargeback", `/tools/should-i-fight`, example letters on guides,
   comparison page, canonical/lastmod/breadcrumbs, landing nav + install domain normalization.
+- G. Reliability (from the risk advisor, re-verified against the merged code): ambiguous submit outcome, pack
+  allowance race across disputes, draft version race, stale-payload regression helper, GDPR gaps (redaction during
+  in-flight build, export purge, dedupe, last4), late uninstall / shop-redact after reinstall, draft plan_limit code and
+  AI time cap, SQLite WAL + busy_timeout + backup recipe, tenant-isolation table test, CI workflow + GraphQL check.
 - I. Demo that converts: install button, guided tour, deep links from guides, first-party funnel counters (`/ops/funnel`).
 - Cleanup agent (behaviour-preserving, small commits) in files no builder owns.
 - Platform engineer: process/load checks after every wave.
