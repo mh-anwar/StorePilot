@@ -176,7 +176,7 @@ export default function GuidePage() {
         {guide.fields?.length ? (
           <>
             <h2 className={styles.h2} style={{ textAlign: "left", marginTop: 40 }}>
-              Where it goes in Shopify's dispute evidence
+              Where it goes in Shopify&apos;s dispute evidence
             </h2>
             <ul className={styles.features}>
               {guide.fields.map((f) => (
@@ -187,7 +187,7 @@ export default function GuidePage() {
               ))}
             </ul>
             <p className={styles.small} style={{ textAlign: "left" }}>
-              These are the text fields Shopify's dispute evidence takes. Files, such as screenshots of emails with the
+              These are the text fields Shopify&apos;s dispute evidence takes. Files, such as screenshots of emails with the
               customer, are uploaded on the dispute page in your Shopify admin.
             </p>
           </>
