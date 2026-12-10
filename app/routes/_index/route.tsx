@@ -1,23 +1,21 @@
-import type { LoaderFunctionArgs, MetaFunction } from "react-router";
-import { Form, redirect, useLoaderData } from "react-router";
+import { useState } from "react";
+import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
+import { redirect, useActionData, useLoaderData } from "react-router";
 
 import { PLANS } from "../../lib/billing/plans";
+import { pillarGuide } from "../../lib/guides";
+import { pageMeta } from "../../lib/seo";
 import { appUrl, login } from "../../shopify.server";
+import { normalizeShopDomain } from "./shop-domain";
+import { FooterNav, TopNav } from "./site-nav";
 import styles from "./styles.module.css";
 
 const TITLE = "StorePilot: win Shopify Payments chargebacks without the 25% fee";
 const DESCRIPTION =
   "StorePilot builds the evidence pack for every Shopify Payments dispute, recommends fight or accept, and drafts the response for you to review. Flat monthly price, free plan, nothing sent without your OK.";
 
-export const meta: MetaFunction<typeof loader> = ({ data }) => [
-  { title: TITLE },
-  { name: "description", content: DESCRIPTION },
-  { property: "og:title", content: TITLE },
-  { property: "og:description", content: DESCRIPTION },
-  { property: "og:type", content: "website" },
-  { property: "og:image", content: `${data?.origin ?? ""}/og.png` },
-  { name: "twitter:card", content: "summary_large_image" },
-];
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  pageMeta({ title: TITLE, description: DESCRIPTION, path: "/", origin: data?.origin });
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const url = new URL(request.url);
@@ -27,6 +25,21 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   }
 
   return { showForm: Boolean(login), origin: (appUrl || url.origin).replace(/\/$/, "") };
+};
+
+/**
+ * The install form posts here. Whatever the merchant pasted is turned into
+ * their myshopify.com domain, then Shopify's login takes over (/auth/login
+ * reads ?shop= and redirects to the install screen).
+ */
+export const action = async ({ request }: ActionFunctionArgs) => {
+  const form = await request.formData();
+  const raw = form.get("shop");
+  const value = typeof raw === "string" ? raw.slice(0, 200) : "";
+  if (!login) return { error: "Installs are not open on this server yet.", value };
+  const result = normalizeShopDomain(value);
+  if (!result.ok) return { error: result.error, value };
+  throw redirect(`/auth/login?shop=${encodeURIComponent(result.shop)}`);
 };
 
 const STEPS = [
@@ -84,12 +97,128 @@ export function faqJsonLd(): string {
   }).replace(/</g, "\\u003c");
 }
 
+const AFTER_INSTALL = [
+  {
+    title: "Approve, and your disputes sync",
+    body: "Shopify shows what StorePilot can read and asks you to approve. StorePilot then reads your open disputes, with the closest deadline at the top.",
+  },
+  {
+    title: "Your first dispute is prepared",
+    body: "Open it and StorePilot gathers the evidence, scores it, says fight or accept, and drafts the response. On Pro, new disputes are ready before you open them.",
+  },
+  {
+    title: "You review and submit",
+    body: "Edit anything you like. Nothing goes to the bank until you press submit.",
+  },
+];
+
+const TOOLS = [
+  {
+    href: "/tools/should-i-fight",
+    title: "Should I fight it?",
+    body: "Tick the evidence you have and get a score and a fight-or-accept answer, the same way the app decides.",
+  },
+  {
+    href: "/tools/response-letter",
+    title: "Response letter generator",
+    body: "Pick the reason, add a few order details, and get a rebuttal letter and an evidence checklist.",
+  },
+  {
+    href: "/calculator",
+    title: "Fee calculator",
+    body: "What a service that takes a percentage of your wins costs in a year, next to a flat price.",
+  },
+];
+
+function InstallForm() {
+  const actionData = useActionData<typeof action>();
+  const [value, setValue] = useState(actionData?.value ?? "");
+  const [clientError, setClientError] = useState<string | null>(null);
+  const result = value.trim() ? normalizeShopDomain(value) : null;
+  const preview = result?.ok && result.shop !== value.trim().toLowerCase() ? result.shop : null;
+  const error = clientError ?? actionData?.error ?? null;
+
+  return (
+    <form
+      method="post"
+      action="/?index"
+      className={styles.form}
+      noValidate
+      onSubmit={(e) => {
+        const r = normalizeShopDomain(value);
+        if (!r.ok) {
+          e.preventDefault();
+          setClientError(r.error);
+          return;
+        }
+        // Send the cleaned-up domain; the server checks it again either way.
+        const input = e.currentTarget.elements.namedItem("shop");
+        if (input instanceof HTMLInputElement) input.value = r.shop;
+      }}
+    >
+      <label htmlFor="shop" className={styles.label}>
+        Your store&apos;s Shopify address
+      </label>
+      <input
+        type="text"
+        name="shop"
+        id="shop"
+        placeholder="my-store.myshopify.com"
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        className={styles.input}
+        value={value}
+        aria-invalid={error ? true : undefined}
+        aria-describedby="shop-help"
+        onChange={(e) => {
+          setValue(e.currentTarget.value);
+          setClientError(null);
+        }}
+      />
+      <div id="shop-help" aria-live="polite">
+        {error ? (
+          <p className={styles.error}>{error}</p>
+        ) : preview ? (
+          <p className={styles.hint}>
+            We&apos;ll use <span className={styles.code}>{preview}</span>
+          </p>
+        ) : (
+          <p className={styles.hint}>
+            <span className={styles.code}>my-store</span>, <span className={styles.code}>my-store.myshopify.com</span>{" "}
+            or a link from your Shopify admin all work.
+          </p>
+        )}
+      </div>
+      <details className={styles.hint}>
+        <summary>Where do I find this?</summary>
+        <ul>
+          <li>
+            Open your Shopify admin and copy the address bar. It looks like{" "}
+            <span className={styles.code}>admin.shopify.com/store/my-store</span>; paste the whole thing.
+          </li>
+          <li>
+            Or, in your Shopify admin, go to Settings &gt; Domains and use the address that ends in{" "}
+            <span className={styles.code}>.myshopify.com</span>.
+          </li>
+          <li>Your own domain (like mystore.com) won&apos;t work here.</li>
+        </ul>
+      </details>
+      <button type="submit" className={styles.button}>
+        Install or log in
+      </button>
+    </form>
+  );
+}
+
 export default function Index() {
   const { showForm } = useLoaderData<typeof loader>();
   const plans = [PLANS.free, PLANS.growth, PLANS.pro];
+  const pillar = pillarGuide();
 
   return (
     <main className={styles.page}>
+      <TopNav />
       <section className={styles.hero}>
         <p className={styles.eyebrow}>For stores on Shopify Payments</p>
         <h1 className={styles.name}>Stop losing chargebacks you never answered.</h1>
@@ -106,6 +235,14 @@ export default function Index() {
           </a>
         </div>
         <p className={styles.small}>Free plan included. Paid plans have a 7-day trial, billed through Shopify.</p>
+      </section>
+
+      <section className={styles.section} style={{ paddingTop: 0 }} aria-label="Just got a chargeback?">
+        <a href={`/guides/${pillar.slug}`} className={`${styles.card} ${styles.cardlink} ${styles.featured}`}>
+          <p className={styles.eyebrow}>Just got a chargeback email?</p>
+          <h2 className={styles.featuredTitle}>{pillar.title}</h2>
+          <p>{pillar.description}</p>
+        </a>
       </section>
 
       <section className={styles.band} aria-labelledby="why">
@@ -153,6 +290,26 @@ export default function Index() {
         />
       </section>
 
+      <section id="tools" className={styles.section} aria-labelledby="tools-h">
+        <h2 id="tools-h" className={styles.h2}>
+          Free tools, no install needed
+        </h2>
+        <div className={styles.grid3}>
+          {TOOLS.map((t) => (
+            <a key={t.href} href={t.href} className={`${styles.card} ${styles.cardlink}`}>
+              <h3>{t.title}</h3>
+              <p>{t.body}</p>
+            </a>
+          ))}
+        </div>
+        <p className={styles.small} style={{ marginTop: 20 }}>
+          Comparing options?{" "}
+          <a className={styles.link} href="/compare/percentage-fee-chargeback-services">
+            Flat fee vs services that take a percentage
+          </a>
+        </p>
+      </section>
+
       <section className={styles.band} aria-labelledby="pricing">
         <h2 id="pricing" className={styles.h2}>
           Pricing
@@ -192,45 +349,22 @@ export default function Index() {
         <h2 id="install-h" className={styles.h2}>
           Install StorePilot
         </h2>
+        <ol className={styles.steps} aria-label="What happens after you install">
+          {AFTER_INSTALL.map((s) => (
+            <li key={s.title} className={styles.step}>
+              <h3>{s.title}</h3>
+              <p>{s.body}</p>
+            </li>
+          ))}
+        </ol>
         {showForm ? (
-          <Form method="post" action="/auth/login" className={styles.form}>
-            <label htmlFor="shop" className={styles.label}>
-              Your store&apos;s Shopify domain
-            </label>
-            <input
-              type="text"
-              name="shop"
-              id="shop"
-              placeholder="my-store.myshopify.com"
-              autoComplete="url"
-              className={styles.input}
-            />
-            <button type="submit" className={styles.button}>
-              Install or log in
-            </button>
-          </Form>
+          <InstallForm />
         ) : (
           <p className={styles.small}>Installs are not open on this server yet. The demo works without a store.</p>
         )}
       </section>
 
-      <nav className={styles.nav} aria-label="Footer">
-        <a className={styles.link} href="/demo">
-          Demo
-        </a>
-        <a className={styles.link} href="/guides">
-          Chargeback guides
-        </a>
-        <a className={styles.link} href="/calculator">
-          Fee calculator
-        </a>
-        <a className={styles.link} href="/tools/response-letter">
-          Letter generator
-        </a>
-        <a className={styles.link} href="/privacy">
-          Privacy
-        </a>
-      </nav>
+      <FooterNav skip="/" />
     </main>
   );
 }

@@ -6,6 +6,8 @@
 
 import { FIELD_LABELS } from "./disputes/evidence-input";
 import type { DisputeReason, EvidenceFields } from "./disputes/types";
+import { generateLetter, type LetterInput, type LetterResult } from "./letter-tool";
+import { articleData, breadcrumbData, jsonLd } from "./seo";
 
 export type EvidenceField = keyof EvidenceFields;
 
@@ -32,7 +34,31 @@ export interface Guide {
   related?: string[]; // slugs worth reading next
   /** Section headings for guides that aren't about one reason code. */
   headings?: { evidence?: string; accept?: string; mistakes?: string };
+  /** Long-form body, shown after the intro and before the evidence list. */
+  sections?: GuideSection[];
+  /** The "start here" guide: featured first on /guides and the home page, and links to every reason guide. */
+  pillar?: boolean;
+  /** YYYY-MM-DD. Defaults to GUIDES_PUBLISHED. */
+  published?: string;
+  /** YYYY-MM-DD, when the words last changed. Defaults to GUIDES_UPDATED. */
+  updated?: string;
+  /** Order details for the example response letter on reason guides, over EXAMPLE_ORDER. */
+  example?: Partial<LetterInput>;
 }
+
+export interface GuideSection {
+  /** Anchor id, URL-safe. */
+  id: string;
+  heading: string;
+  paragraphs?: string[];
+  /** Numbered steps. */
+  steps?: string[];
+  bullets?: string[];
+}
+
+/** When the first guides went up, and when every guide last changed. */
+export const GUIDES_PUBLISHED = "2026-11-26";
+export const GUIDES_UPDATED = "2026-12-10";
 
 export const GUIDE_GROUPS: Array<{ id: Guide["group"]; title: string; intro: string }> = [
   {
@@ -49,7 +75,125 @@ export const GUIDE_GROUPS: Array<{ id: Guide["group"]; title: string; intro: str
 
 export const GUIDES: Guide[] = [
   {
+    slug: "shopify-chargeback-what-to-do",
+    group: "process",
+    pillar: true,
+    reasons: [],
+    published: "2026-12-10",
+    title: "Got a chargeback email from Shopify? What to do now",
+    short: "Got a chargeback email from Shopify? Start here",
+    description:
+      "Shopify emailed you about a chargeback. Where the money went, the fee, your deadline, whether to fight, and how to respond in your Shopify admin.",
+    claim:
+      "A customer asked their bank to reverse a payment, the bank opened a dispute, and Shopify Payments emailed you. Nothing is decided yet. You have a deadline to answer, and what you send decides whether you get the money back. Here is what happened, what it costs, and what to do, in order.",
+    sections: [
+      {
+        id: "what-happened",
+        heading: "What the email means",
+        paragraphs: [
+          "The cardholder contacted their bank about a charge from your store. The bank opened a dispute and Shopify passed it on to you. The email, and the dispute in your Shopify admin, show the order, the amount, the reason the bank gave, and the date your response is due.",
+          "The reason matters most. “Fraudulent”, “product not received”, “duplicate” and the others each need different evidence, so find yours before you gather anything. There is a guide for every reason at the bottom of this page.",
+        ],
+      },
+      {
+        id: "money",
+        heading: "Where the money went",
+        paragraphs: [
+          "For a chargeback, Shopify takes the disputed amount out of your Shopify Payments balance as soon as the dispute opens, along with a chargeback fee. You don't have to do anything for that to happen.",
+          "Don't refund the order now. The customer already has the money back through their bank, so a refund would pay them twice. If you win the dispute, the disputed amount goes back into your balance.",
+        ],
+      },
+      {
+        id: "fee",
+        heading: "The chargeback fee",
+        paragraphs: [
+          "Shopify charges a fee for each chargeback. The amount depends on your country and is listed in Shopify's help center. Whether the fee comes back when you win also depends on your country.",
+          "For most stores the fee is a cost of the chargeback whether you answer or not, so it shouldn't decide whether you fight. The disputed amount and your evidence should.",
+        ],
+      },
+      {
+        id: "deadline",
+        heading: "Your deadline",
+        paragraphs: [
+          "The dispute in your Shopify admin shows the date your evidence is due. It's usually 7 to 21 days after the dispute opens. It comes from the cardholder's bank and card network, so Shopify can't extend it.",
+          "If nothing is submitted by then, the dispute closes as lost. Start today: tracking details and old customer emails take longer to find than you expect.",
+        ],
+      },
+      {
+        id: "inquiry-or-chargeback",
+        heading: "Inquiry or chargeback?",
+        paragraphs: [
+          "Shopify's email and the dispute page say which one you have.",
+        ],
+        bullets: [
+          "An inquiry is the bank asking questions before deciding on a chargeback. No money has been taken yet. Answering costs nothing and can stop it from becoming a chargeback. If the order really was a mistake, refunding now usually closes it.",
+          "A chargeback means the money has already been taken back. The only way to get it back is to win the dispute.",
+        ],
+      },
+      {
+        id: "fight-or-accept",
+        heading: "Should you fight it?",
+        paragraphs: [
+          "Ask two questions. Can you show what the bank needs for this reason? And is the amount worth the time it takes? StorePilot answers them the same way for every dispute:",
+        ],
+        bullets: [
+          "It scores your evidence out of 100 against the checklist for the dispute's reason. Delivery proof counts most for “not received”; the address and security code checks count most for “fraudulent”.",
+          "65 or more: fight. Under 35: accept, because banks rarely side with you without that evidence. In between, it's your call, and worth fighting if you can add something StorePilot can't see, such as emails with the customer.",
+          "Small amounts: under your minimum (20 in your store's currency unless you change it), it only recommends fighting when the evidence scores 80 or more. A weak case for a small amount isn't worth your afternoon.",
+          "If you already refunded the order in full, always fight: otherwise the customer is paid twice.",
+          "If the order was never shipped and the reason is “product not received”, accept, and ship or refund instead.",
+          "An inquiry is always worth answering, because answering is free.",
+        ],
+      },
+      {
+        id: "respond",
+        heading: "How to respond in your Shopify admin, step by step",
+        steps: [
+          "Open the dispute. Use the link in Shopify's email, or open the order in your Shopify admin: a disputed order shows the chargeback or inquiry at the top of the order page.",
+          "Read the reason and the due date. Open the guide for that reason below to see what evidence it needs, most important first.",
+          "Gather the evidence. The payment's address (AVS) and security code (CVV) results are in the order's payment details. Tracking and delivery dates are on the fulfillment. Emails and chats with the customer, and your refund and shipping policies, come from wherever you keep them.",
+          "Start the response from the dispute. Shopify shows a form with fields for the customer's details, the shipping address, your refund and cancellation policies, and a written explanation, plus places to upload files such as screenshots.",
+          "Write the explanation as a short letter: the order, the bank's claim, and the facts that answer it, strongest first. Our free letter tool writes one from a few details.",
+          "Upload the files that back up the letter: the carrier's tracking page showing delivery, emails with the customer, the product page.",
+          "Check every field, then submit. You can save a draft and come back, but once you submit you can't change or add to the response.",
+        ],
+      },
+      {
+        id: "after",
+        heading: "What happens after you submit",
+        paragraphs: [
+          "Shopify sends your response to the cardholder's bank and the dispute shows as under review. There's nothing more to send. Decisions often take weeks and can take a couple of months.",
+          "If you win, the disputed amount goes back into your Shopify balance. If you lose, the cardholder keeps it. Either way, Shopify emails you and the dispute shows the outcome.",
+        ],
+      },
+    ],
+    headings: {
+      evidence: "Your checklist for today",
+      accept: "If you decide not to fight",
+      mistakes: "Mistakes that lose disputes",
+    },
+    evidence: [
+      { item: "Check whether it's an inquiry or a chargeback", why: "An inquiry has no money taken yet and is always worth answering." },
+      { item: "Write down the due date", why: "It's on the dispute in your Shopify admin. Plan to submit a few days before it." },
+      { item: "Don't refund the order", why: "The money has already gone back to the customer through their bank." },
+      { item: "Find the reason and open its guide", why: "Each reason needs different evidence. The guides are listed below." },
+      { item: "Gather the evidence and decide", why: "Fight if you can show what the reason needs and the amount is worth it. Otherwise accept." },
+      { item: "Submit once, before the deadline", why: "Check every field first: there's no second chance to add something." },
+    ],
+    accept:
+      "If you can't show what the reason needs, or the amount is smaller than the time it would take, let it go. Don't submit anything, and the dispute closes as lost at the deadline: the same result as answering and losing. Don't refund the order instead. Then look at what caused it, so the next one doesn't happen.",
+    mistakes: [
+      "Refunding the order after the chargeback opened. The customer gets paid twice.",
+      "Waiting until the last day, then finding the tracking number or emails are hard to get.",
+      "Sending everything you have instead of what the reason asks for. A short letter that answers the claim reads better than twenty attachments.",
+      "Submitting before the evidence is complete. You can't add to a response after it's sent.",
+      "Trusting the customer to withdraw the dispute after you talk to them. Even if they say they will, submit your evidence before the deadline.",
+    ],
+    related: ["deadlines", "inquiry", "prevent-chargebacks"],
+  },
+  {
     slug: "product-not-received",
+    example: {},
     group: "reason",
     reasons: ["PRODUCT_NOT_RECEIVED"],
     title: "How to answer a “product not received” chargeback on Shopify",
@@ -80,6 +224,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "fraudulent",
+    example: { avs: "match", cvv: "match", ipLocation: "Springfield, Illinois, US", statementName: "FERNANDFIELD" },
     group: "reason",
     reasons: ["FRAUDULENT"],
     title: "How to answer a “fraudulent” chargeback on Shopify",
@@ -112,6 +257,8 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "unrecognized-charge",
+    published: "2026-12-03",
+    example: { avs: "match", cvv: "match", ipLocation: "Springfield, Illinois, US", statementName: "FERNANDFIELD" },
     group: "reason",
     reasons: ["UNRECOGNIZED"],
     title: "How to answer an “unrecognized charge” chargeback on Shopify",
@@ -145,6 +292,8 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "debit-not-authorized",
+    published: "2026-12-03",
+    example: { avs: "match", cvv: "match", ipLocation: "Springfield, Illinois, US" },
     group: "reason",
     reasons: ["DEBIT_NOT_AUTHORIZED"],
     title: "How to answer a “debit not authorized” chargeback on Shopify",
@@ -177,6 +326,13 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "product-unacceptable",
+    example: {
+      productDescription: "Waxed cotton canvas tote, 16 x 14 inches, olive green, with leather handles, as shown in the product photos.",
+      refundPolicy: "Returns accepted within 30 days of delivery for unused items in their original packaging.",
+      returnStatus: "offered",
+      contactNotes:
+        "On October 12 the customer emailed to say the colour looked darker than the photos. We offered a free return for a full refund the same day and sent a prepaid label. The bag was not sent back.",
+    },
     group: "reason",
     reasons: ["PRODUCT_UNACCEPTABLE"],
     title: "How to answer a “not as described” chargeback on Shopify",
@@ -207,6 +363,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "credit-not-processed",
+    example: { refundPolicy: "Returns accepted within 30 days of delivery for unused items in their original packaging.", returnStatus: "returned_refunded", refundAmount: "86.00", refundDate: "2026-10-20" },
     group: "reason",
     reasons: ["CREDIT_NOT_PROCESSED"],
     title: "How to answer a “credit not processed” chargeback on Shopify",
@@ -234,6 +391,18 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "subscription-cancelled",
+    example: {
+      items: "Monthly coffee subscription, 1 bag (October renewal)",
+      amount: "24.00",
+      orderDate: "2026-10-01",
+      shippedDate: "2026-10-02",
+      deliveryDate: "2026-10-05",
+      subscriptionTerms: "Renews on the 1st of each month. Cancel any time before the renewal date from your account page or by emailing us.",
+      refundPolicy: "Renewal orders can't be refunded once they have shipped.",
+      renewalDate: "2026-10-01",
+      cancelStatus: "after_charge",
+      cancelDate: "2026-10-04",
+    },
     group: "reason",
     reasons: ["SUBSCRIPTION_CANCELLED"],
     title: "How to answer a “subscription cancelled” chargeback on Shopify",
@@ -263,6 +432,11 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "duplicate-charge",
+    example: {
+      otherOrderNumber: "1043",
+      otherOrderDate: "2026-10-02",
+      orderDifferences: "Order #1043 was a separate purchase of 1 x Canvas zip pouch (sand), placed two hours later and shipped in its own parcel.",
+    },
     group: "reason",
     reasons: ["DUPLICATE"],
     title: "How to answer a “duplicate charge” chargeback on Shopify",
@@ -286,6 +460,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "general-dispute",
+    example: { avs: "match", cvv: "match", ipLocation: "Springfield, Illinois, US", productDescription: "Waxed cotton canvas tote, 16 x 14 inches, olive green, with leather handles, as shown in the product photos.", refundPolicy: "Returns accepted within 30 days of delivery for unused items in their original packaging.", returnStatus: "no_contact" },
     group: "reason",
     reasons: ["GENERAL"],
     title: "How to answer a “general” chargeback on Shopify",
@@ -316,6 +491,8 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "customer-initiated",
+    published: "2026-12-03",
+    example: { avs: "match", cvv: "match", ipLocation: "Springfield, Illinois, US", productDescription: "Waxed cotton canvas tote, 16 x 14 inches, olive green, with leather handles, as shown in the product photos.", refundPolicy: "Returns accepted within 30 days of delivery for unused items in their original packaging.", returnStatus: "no_contact" },
     group: "reason",
     reasons: ["CUSTOMER_INITIATED"],
     title: "How to answer a “customer initiated” chargeback on Shopify",
@@ -349,6 +526,8 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "bank-cannot-process",
+    published: "2026-12-03",
+    example: { avs: "match", cvv: "match", ipLocation: "Springfield, Illinois, US" },
     group: "reason",
     reasons: ["BANK_CANNOT_PROCESS"],
     title: "How to answer a “bank cannot process” chargeback on Shopify",
@@ -380,6 +559,8 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "incorrect-account-details",
+    published: "2026-12-03",
+    example: { avs: "match", cvv: "match", ipLocation: "Springfield, Illinois, US" },
     group: "reason",
     reasons: ["INCORRECT_ACCOUNT_DETAILS"],
     title: "How to answer an “incorrect account details” chargeback on Shopify",
@@ -411,6 +592,8 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "insufficient-funds",
+    published: "2026-12-03",
+    example: { avs: "match", cvv: "match", ipLocation: "Springfield, Illinois, US" },
     group: "reason",
     reasons: ["INSUFFICIENT_FUNDS"],
     title: "How to answer an “insufficient funds” chargeback on Shopify",
@@ -471,6 +654,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "deadlines",
+    published: "2026-12-03",
     group: "process",
     reasons: [],
     title: "Shopify chargeback deadlines, and what happens after you submit",
@@ -502,6 +686,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "prevent-chargebacks",
+    published: "2026-12-03",
     group: "process",
     reasons: [],
     title: "How to prevent chargebacks on Shopify",
@@ -553,14 +738,73 @@ export function relatedGuides(guide: Guide): Guide[] {
   return (guide.related ?? []).map((slug) => guideBySlug(slug)).filter((g): g is Guide => !!g && g.slug !== guide.slug);
 }
 
-/** schema.org Article for a guide. "<" is escaped so the JSON can't close its script tag. */
-export function guideJsonLd(guide: Guide, url: string): string {
-  return JSON.stringify({
-    "@context": "https://schema.org",
-    "@type": "Article",
-    headline: guide.title,
-    description: guide.description,
-    url,
-    publisher: { "@type": "Organization", name: "StorePilot" },
-  }).replace(/</g, "\\u003c");
+export const PILLAR_SLUG = "shopify-chargeback-what-to-do";
+
+/** The "start here" guide for merchants who just got a dispute email. */
+export function pillarGuide(): Guide {
+  return guideBySlug(PILLAR_SLUG)!;
+}
+
+/** One guide per reason group, in the order they appear: what the pillar page links to. */
+export function reasonGuides(): Guide[] {
+  return GUIDES.filter((g) => g.group === "reason");
+}
+
+export function guidePath(guide: Pick<Guide, "slug">): string {
+  return `/guides/${guide.slug}`;
+}
+
+export function guideDates(guide: Guide): { published: string; updated: string } {
+  const published = guide.published ?? GUIDES_PUBLISHED;
+  const updated = guide.updated ?? GUIDES_UPDATED;
+  return { published, updated: updated < published ? published : updated };
+}
+
+/** schema.org Article for a guide, with dates, author and image. "<" is escaped so the JSON can't close its script tag. */
+export function guideJsonLd(guide: Guide, url: string, origin = new URL(url).origin): string {
+  const { published, updated } = guideDates(guide);
+  return jsonLd(
+    articleData({ title: guide.title, description: guide.description, url, origin, published, modified: updated }),
+  );
+}
+
+/** Breadcrumbs for a guide page: StorePilot > Chargeback guides > this guide. */
+export function guideBreadcrumbJsonLd(guide: Guide, origin: string): string {
+  return jsonLd(
+    breadcrumbData(origin, [
+      { name: "Chargeback guides", path: "/guides" },
+      { name: cardTitle(guide).replace(/[“”]/g, '"'), path: guidePath(guide) },
+    ]),
+  );
+}
+
+// --- example letters ---------------------------------------------------------
+
+/**
+ * A made-up order the example letters are written for. Each reason guide adds
+ * the details its reason needs in `example`.
+ */
+export const EXAMPLE_ORDER: Partial<LetterInput> = {
+  storeName: "Fern & Field Supply",
+  supportEmail: "help@fernandfield.example",
+  orderNumber: "1042",
+  orderDate: "2026-10-02",
+  amount: "86.00",
+  currency: "USD",
+  customerName: "Jordan Lee",
+  items: "1 x Waxed canvas tote bag (olive)",
+  shippedDate: "2026-10-03",
+  carrier: "USPS",
+  trackingNumber: "9400111899223344556677",
+  deliveryDate: "2026-10-07",
+  deliveredTo: "1428 Elm Street, Springfield, IL 62704",
+  addressMatch: "yes",
+  priorOrders: "2",
+};
+
+/** The free letter tool's output for this guide's reason and a realistic order, or null for process guides. */
+export function exampleLetter(guide: Guide): LetterResult | null {
+  const reason = guide.reasons[0];
+  if (!reason) return null;
+  return generateLetter({ ...EXAMPLE_ORDER, ...guide.example, reason });
 }
