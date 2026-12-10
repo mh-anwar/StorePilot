@@ -12,6 +12,7 @@ import type { DraftView } from "../lib/disputes/records.server";
 import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disputes/types";
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { Flash } from "./Flash";
+import { AiTrialNote } from "./dispute/AiTrialNote";
 import { PacketDownload } from "../lib/disputes/packet/PacketDownload";
 import { capitalize } from "./Inbox";
 import { deadlineLabel } from "../lib/disputes/deadline";
@@ -60,6 +61,9 @@ export interface DetailData {
   shopDomain: string;
   aiDrafts: boolean;
   planAllowsAi: boolean;
+  /** Free: the next draft would be the one free Claude draft / that draft was used. */
+  aiTrialAvailable?: boolean;
+  aiTrialUsed?: boolean;
   outOfPacks: boolean;
   packsLimit: number | null;
   /** The open dispute to answer after this one, for the after-submit banner. */
@@ -305,6 +309,8 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                   <s-paragraph>
                     {data.aiDrafts
                       ? "Claude will write a rebuttal from the evidence pack. You can edit every word before anything is sent."
+                      : data.aiTrialAvailable
+                        ? "Claude will write this rebuttal from the evidence pack: your one free AI draft on the Free plan. You can edit every word before anything is sent."
                       : data.planAllowsAi
                         ? "StorePilot will write a rebuttal from the evidence pack using its built-in templates (add an Anthropic API key to get Claude-written drafts)."
                         : "StorePilot will write a rebuttal from the evidence pack using its built-in templates. Growth and Pro plans get drafts written by Claude."}
@@ -322,6 +328,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     <s-text color="subdued"><span suppressHydrationWarning>{`Version ${latest.version} · ${timeAgo(latest.createdAt)}`}</span></s-text>
                     {latest.submittedAt ? <s-badge tone="success">Submitted</s-badge> : latest.savedToShopifyAt ? <s-badge>Saved in Shopify</s-badge> : null}
                   </s-stack>
+                  <AiTrialNote planAllowsAi={data.planAllowsAi} aiTrialUsed={data.aiTrialUsed} drafts={data.drafts} base={base} />
                   {fields.uncategorizedText?.trim() ? (
                     <s-stack direction="inline" gap="small-200" alignItems="center">
                       <s-button

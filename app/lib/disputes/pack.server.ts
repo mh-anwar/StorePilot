@@ -16,6 +16,7 @@ import {
 } from "../shopify/api.server";
 import { normalizeOrder, policiesFromShop } from "../shopify/normalize";
 import { aiAvailable, draftWithClaude, modelForPlan } from "./draft/ai.server";
+import { claimAiTrial, returnAiTrial } from "./draft/ai-trial.server";
 import { draftFromTemplate, NOTES_LIMIT, templateNotes, type DraftContext } from "./draft/template";
 import { lockedReason } from "./deadline";
 import { assess, formatMoney } from "./evidence";
@@ -135,7 +136,7 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
   return { dispute: updated, snapshot, assessment };
 }
 
-/** Writes a new draft version. Claude when the plan and an API key allow it, otherwise the template. */
+/** Writes a new draft version. Claude when the plan (or Free's one free AI draft) and an API key allow it, otherwise the template. */
 export async function draftEvidence(ctx: StoreContext, disputeId: string) {
   let row = await getWritableDispute(ctx, disputeId);
   if (!row.snapshot) row = (await buildPack(ctx, disputeId)).dispute;
@@ -154,13 +155,20 @@ export async function draftEvidence(ctx: StoreContext, disputeId: string) {
   const plan = planFor(ctx.shop.plan);
   // The public demo never spends the operator's Anthropic credits unless asked to.
   const aiAllowed = plan.aiDrafts && (!ctx.isDemo || process.env.DEMO_AI === "on");
-  const model = aiAllowed ? modelForPlan(plan.key) : null;
+  // Free: the store's one free Claude draft (Growth's model), claimed before the call so two drafts can't both use it.
+  const trial = plan.aiDrafts ? null : await claimAiTrial(ctx);
+  const model = aiAllowed ? modelForPlan(plan.key) : trial ? modelForPlan("growth") : null;
   let draft;
-  if (model && aiAvailable()) {
-    const ai = await draftWithClaude(draftCtx, model);
-    if (ai) {
-      draft = await createDraft(row.id, "AI", ai.fields, { model: ai.model, notes: ai.merchantNotes });
+  try {
+    if (model && aiAvailable()) {
+      const ai = await draftWithClaude(draftCtx, model);
+      if (ai) {
+        draft = await createDraft(row.id, "AI", ai.fields, { model: ai.model, notes: ai.merchantNotes });
+      }
     }
+  } finally {
+    // Claude didn't write it (failed, timed out, rejected): the template does, and the trial is kept.
+    if (trial && !draft) await returnAiTrial(ctx, trial);
   }
   if (!draft) {
     draft = await createDraft(row.id, "TEMPLATE", draftFromTemplate(draftCtx), { notes: templateNotes(draftCtx) });
