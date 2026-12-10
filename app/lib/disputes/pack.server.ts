@@ -41,10 +41,12 @@ async function getDispute(ctx: StoreContext, disputeId: string): Promise<Dispute
   return row;
 }
 
+const ERASED_MESSAGE = "The customer's data on this dispute was erased at their request.";
+
 /** Every write goes through here: a dispute whose customer data was erased stays read-only. */
 async function getWritableDispute(ctx: StoreContext, disputeId: string): Promise<Dispute> {
   const row = await getDispute(ctx, disputeId);
-  if (row.redactedAt) throw new UserFacingError("The customer's data on this dispute was erased at their request.");
+  if (row.redactedAt) throw new UserFacingError(ERASED_MESSAGE);
   return row;
 }
 
@@ -64,7 +66,7 @@ function policiesFor(ctx: StoreContext, fromStore: OrderSnapshot["policies"] | u
 export async function buildPack(ctx: StoreContext, disputeId: string) {
   const row = await getDispute(ctx, disputeId);
   if (!row.orderId) throw new UserFacingError("Shopify didn't link this dispute to an order, so there's nothing to build a pack from.");
-  if (row.redactedAt) throw new UserFacingError("The customer's data on this dispute was erased at their request.");
+  if (row.redactedAt) throw new UserFacingError(ERASED_MESSAGE);
 
   // The first pack for a dispute is charged up front, in the same transaction
   // that claims the dispute, so racing first builds (a double click, a Pro
@@ -104,8 +106,11 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
     throw error;
   }
 
-  const updated = await prisma.dispute.update({
-    where: { id: row.id },
+  // A customers/redact can land while Shopify is being read. The write is
+  // conditional on the dispute still not being erased, so the pack never
+  // brings the customer's data back.
+  const written = await prisma.dispute.updateMany({
+    where: { id: row.id, redactedAt: null },
     data: {
       snapshot: JSON.stringify(snapshot),
       snapshotAt: new Date(),
@@ -116,6 +121,11 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
       orderName: row.orderName || snapshot.orderName,
     },
   });
+  if (written.count === 0) {
+    if (charged) await releaseFirstPack(ctx.shop.id, row.id, claimedAt);
+    throw new UserFacingError(ERASED_MESSAGE);
+  }
+  const updated = await prisma.dispute.findUniqueOrThrow({ where: { id: row.id } });
   await logActivity(
     ctx.shop.id,
     "pack_built",
@@ -155,6 +165,7 @@ export async function draftEvidence(ctx: StoreContext, disputeId: string) {
   if (!draft) {
     draft = await createDraft(row.id, "TEMPLATE", draftFromTemplate(draftCtx), { notes: templateNotes(draftCtx) });
   }
+  await dropIfErased(row.id, draft.id);
   await logActivity(
     ctx.shop.id,
     "drafted",
@@ -190,8 +201,8 @@ export async function saveEvidenceNotes(ctx: StoreContext, disputeId: string, te
         merchantNotes: value,
       })
     : null;
-  const updated = await prisma.dispute.update({
-    where: { id: row.id },
+  const written = await prisma.dispute.updateMany({
+    where: { id: row.id, redactedAt: null },
     data: {
       evidenceNotes: value,
       ...(rescored
@@ -199,6 +210,8 @@ export async function saveEvidenceNotes(ctx: StoreContext, disputeId: string, te
         : {}),
     },
   });
+  if (written.count === 0) throw new UserFacingError(ERASED_MESSAGE);
+  const updated = await prisma.dispute.findUniqueOrThrow({ where: { id: row.id } });
   await logActivity(
     ctx.shop.id,
     "edited",
@@ -206,6 +219,18 @@ export async function saveEvidenceNotes(ctx: StoreContext, disputeId: string, te
     { disputeId: row.id, actor: ctx.actor },
   );
   return { dispute: updated, changed: true };
+}
+
+/**
+ * Drafting with Claude takes a while, and a customers/redact can land in the
+ * meantime. If it did, the draft just written is deleted again. (A redact that
+ * lands after this check scrubs every draft of the dispute itself.)
+ */
+async function dropIfErased(disputeId: string, draftId: string) {
+  const now = await prisma.dispute.findUnique({ where: { id: disputeId }, select: { redactedAt: true } });
+  if (now && !now.redactedAt) return;
+  await prisma.evidenceDraft.deleteMany({ where: { id: draftId } });
+  throw new UserFacingError(ERASED_MESSAGE);
 }
 
 function sameFields(a: EvidenceFields, b: EvidenceFields) {
@@ -220,6 +245,7 @@ export async function saveEdits(ctx: StoreContext, disputeId: string, fields: Ev
   const { _notes, ...withoutNotes } = currentFields;
   if (current && sameFields(withoutNotes, fields)) return current;
   const draft = await createDraft(row.id, "MERCHANT", fields, { notes: _notes });
+  await dropIfErased(row.id, draft.id);
   await logActivity(ctx.shop.id, "edited", `${label(row)}: response edited (v${draft.version}).`, { disputeId: row.id, actor: ctx.actor });
   return draft;
 }

@@ -132,6 +132,7 @@ describe("privacy webhooks", () => {
 
   it("forgets the whole shop on shop/redact", async () => {
     const { ctx } = await storeWithPack();
+    await markUninstalled(ctx.shop.domain); // Shopify only sends shop/redact after an uninstall.
     await prisma.session.create({ data: { id: "offline_y", shop: ctx.shop.domain, state: "", accessToken: "t" } });
     await handleCompliance("shop/redact", ctx.shop.domain, { shop_domain: ctx.shop.domain });
     expect(await prisma.shop.count()).toBe(0);
@@ -143,6 +144,7 @@ describe("privacy webhooks", () => {
 
   it("accepts Shopify's upper-case topic names", async () => {
     const { ctx } = await storeWithPack();
+    await markUninstalled(ctx.shop.domain);
     await handleCompliance("SHOP_REDACT", ctx.shop.domain, {});
     expect(await prisma.shop.count()).toBe(0);
   });
