@@ -68,6 +68,10 @@ model Shop {
 
   // When the one welcome email went out (or was refused for good). See lib/alerts/welcome.server.ts.
   welcomeSentAt DateTime?
+  // When this Free store used its one free Claude draft (wave 2: AI trial on Free).
+  aiTrialUsedAt DateTime?
+  // IANA time zone from Shopify (shop.ianaTimezone), for dates in letters, emails and packets. Null = UTC.
+  timezone      String?
 }
 
 model Dispute {
@@ -103,6 +107,8 @@ model Dispute {
   alertStage      Int?
   // Merchant's own evidence (emails, calls with the customer), added to the response.
   evidenceNotes   String?
+  // When the "you won / you lost" email went out for this dispute's outcome (wave 2).
+  outcomeEmailedAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
