@@ -8,7 +8,7 @@
 import type { ActionFunctionArgs } from "react-router";
 import prisma from "../db.server";
 import { acceptDisputeWebhook } from "../lib/disputes/sync.server";
-import { disputeJobKey, queueDisputeProcess } from "../lib/jobs/dispute-jobs.server";
+import { disputeJobKey, isDisputeCreateTopic, queueDisputeProcess } from "../lib/jobs/dispute-jobs.server";
 import { jobsMode, kickJobWorker, runJobsOnce } from "../lib/jobs/worker.server";
 import type { DisputeWebhookPayload } from "../lib/shopify/normalize";
 import { authenticate } from "../shopify.server";
@@ -28,7 +28,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   try {
     const result = await acceptDisputeWebhook({ shop: shopRow }, body);
     const key = disputeJobKey(shopRow, topic, body, webhookId || request.headers.get("X-Shopify-Webhook-Id"));
-    const { job } = await queueDisputeProcess(shopRow, { shopifyId: result.row.shopifyId, created: result.created }, key);
+    // "New" comes from the delivery itself as well as from this request's
+    // insert: if the job insert below fails, Shopify redelivers, the row is
+    // already there, and `result.created` alone would call a new dispute old.
+    const created = result.created || isDisputeCreateTopic(String(topic));
+    const { job } = await queueDisputeProcess(shopRow, { shopifyId: result.row.shopifyId, created }, key);
     jobId = job.id;
   } catch (error) {
     // Returning 500 makes Shopify retry, which is what we want for transient failures.

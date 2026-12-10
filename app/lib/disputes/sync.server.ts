@@ -133,6 +133,8 @@ async function autoDraftIfDue(
 ) {
   const plan = planFor(ctx.shop.plan);
   if (!(created && plan.autoDraft && ctx.shop.autoDraft && row.status === "NEEDS_RESPONSE")) return false;
+  // The merchant already said they won't answer this one (a create redelivered after they decided).
+  if (row.decision === "ACCEPT") return false;
   if ((await prisma.evidenceDraft.count({ where: { disputeId: row.id } })) > 0) return false;
   try {
     if (!row.snapshotAt) await buildPack(ctx, row.id);
@@ -183,7 +185,11 @@ export async function acceptDisputeWebhook(ctx: Pick<StoreContext, "shop">, payl
 
 export interface FinishInput {
   shopifyId: string;
-  /** acceptDisputeWebhook created the row (so this is a new dispute). */
+  /**
+   * This is a new dispute: the delivery was a disputes/create, or
+   * acceptDisputeWebhook inserted the row. The route sets it from both, so a
+   * redelivered create (after a failed first try) still counts as new.
+   */
   created: boolean;
 }
 

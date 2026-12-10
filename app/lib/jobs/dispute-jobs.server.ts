@@ -40,6 +40,11 @@ export function disputeJobKey(
   return `${DISPUTE_PROCESS}:${shop.id}:${topic}:${p.admin_graphql_api_id ?? p.id}:${version}`;
 }
 
+/** True for disputes/create in either spelling (the Shopify library hands the topic over as DISPUTES_CREATE). */
+export function isDisputeCreateTopic(topic: string): boolean {
+  return topic.trim().toUpperCase().replace(/[/.]/g, "_") === "DISPUTES_CREATE";
+}
+
 export function queueDisputeProcess(shop: Pick<Shop, "id">, input: FinishInput, dedupeKey: string) {
   return enqueueJob({ kind: DISPUTE_PROCESS, shopId: shop.id, payload: input, dedupeKey });
 }
