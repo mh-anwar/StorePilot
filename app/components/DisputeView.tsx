@@ -11,6 +11,7 @@ import type { DraftView } from "../lib/disputes/records.server";
 import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disputes/types";
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { Flash } from "./Flash";
+import { PacketDownload } from "../lib/disputes/packet/PacketDownload";
 import { capitalize } from "./Inbox";
 import { deadlineLabel } from "../lib/disputes/deadline";
 import {
@@ -465,6 +466,13 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
             </s-section>
 
             {snapshot ? <OrderFacts s={snapshot} reason={d.reason} /> : null}
+
+            {/* Evidence packet PDF (track D): needs a pack; erased disputes have none. */}
+            {snapshot && !d.redactedAt ? (
+              <s-section heading="Evidence packet">
+                <PacketDownload href={`${base}/disputes/${d.id}/packet.pdf`} />
+              </s-section>
+            ) : null}
 
             <s-section heading="Timeline">
               <s-stack gap="small-200">
