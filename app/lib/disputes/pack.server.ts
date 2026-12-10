@@ -22,10 +22,10 @@ import { assess, formatMoney } from "./evidence";
 import { evidenceUpdateInput } from "./evidence-input";
 import {
   assessmentOf,
-  canBuildPack,
+  claimFirstPack,
   createDraft,
   latestDraft,
-  recordPackUsage,
+  releaseFirstPack,
   rowToRemote,
   snapshotOf,
 } from "./records.server";
@@ -66,45 +66,44 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
   if (!row.orderId) throw new UserFacingError("Shopify didn't link this dispute to an order, so there's nothing to build a pack from.");
   if (row.redactedAt) throw new UserFacingError("The customer's data on this dispute was erased at their request.");
 
+  // The first pack for a dispute is charged up front, in the same transaction
+  // that claims the dispute, so racing first builds (a double click, a Pro
+  // auto-draft, or builds on two disputes with one pack left) can't overspend
+  // the allowance. A build that then fails gives the pack back.
   const firstBuild = !row.snapshotAt;
-  if (firstBuild) {
-    const allowance = await canBuildPack(ctx.shop);
-    if (!allowance.ok) throw new PlanLimitError(allowance.used, allowance.limit);
-  }
+  const claimedAt = new Date();
+  const { charged } = firstBuild ? await claimFirstPack(ctx.shop, row.id, claimedAt) : { charged: false };
 
-  const rawOrder = await fetchOrder(ctx.admin, row.orderId);
-  if (!rawOrder) {
-    throw new UserFacingError(
-      `Shopify didn't return order ${row.orderName ?? row.orderId}. Orders older than 60 days need the read_all_orders scope (see docs/INSTALL.md).`,
-    );
-  }
-  let storePolicies: OrderSnapshot["policies"] | undefined;
-  const [shopResult, extras] = await Promise.all([
-    fetchShop(ctx.admin).then(
-      (shop) => ({ ok: true as const, shop }),
-      (error: unknown) => ({ ok: false as const, error }),
-    ),
-    fetchOrderExtras(ctx.admin, row.orderId),
-  ]);
-  if (shopResult.ok) storePolicies = policiesFromShop(shopResult.shop);
-  else console.warn("[pack] could not read store policies", shopResult.error);
-  const snapshot = normalizeOrder(rawOrder, policiesFor(ctx, storePolicies), extras);
-  const assessment = assess(rowToRemote(row), snapshot, {
-    minFightAmountCents: ctx.shop.minFightAmountCents,
-    shopCurrencyCode: ctx.shop.currencyCode,
-    merchantNotes: row.evidenceNotes,
-  });
-
-  // Two first builds at once (a double click, or a Pro auto-draft racing the
-  // merchant) must only use one pack: whoever sets snapshotAt first counts it.
-  let counts = false;
-  if (firstBuild) {
-    const claimed = await prisma.dispute.updateMany({
-      where: { id: row.id, snapshotAt: null },
-      data: { snapshotAt: new Date() },
+  let snapshot: OrderSnapshot;
+  let assessment: ReturnType<typeof assess>;
+  try {
+    const rawOrder = await fetchOrder(ctx.admin, row.orderId);
+    if (!rawOrder) {
+      throw new UserFacingError(
+        `Shopify didn't return order ${row.orderName ?? row.orderId}. Orders older than 60 days need the read_all_orders scope (see docs/INSTALL.md).`,
+      );
+    }
+    let storePolicies: OrderSnapshot["policies"] | undefined;
+    const [shopResult, extras] = await Promise.all([
+      fetchShop(ctx.admin).then(
+        (shop) => ({ ok: true as const, shop }),
+        (error: unknown) => ({ ok: false as const, error }),
+      ),
+      fetchOrderExtras(ctx.admin, row.orderId),
+    ]);
+    if (shopResult.ok) storePolicies = policiesFromShop(shopResult.shop);
+    else console.warn("[pack] could not read store policies", shopResult.error);
+    snapshot = normalizeOrder(rawOrder, policiesFor(ctx, storePolicies), extras);
+    assessment = assess(rowToRemote(row), snapshot, {
+      minFightAmountCents: ctx.shop.minFightAmountCents,
+      shopCurrencyCode: ctx.shop.currencyCode,
+      merchantNotes: row.evidenceNotes,
     });
-    counts = claimed.count === 1;
+  } catch (error) {
+    if (charged) await releaseFirstPack(ctx.shop.id, row.id, claimedAt);
+    throw error;
   }
+
   const updated = await prisma.dispute.update({
     where: { id: row.id },
     data: {
@@ -117,7 +116,6 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
       orderName: row.orderName || snapshot.orderName,
     },
   });
-  if (counts) await recordPackUsage(ctx.shop.id);
   await logActivity(
     ctx.shop.id,
     "pack_built",
