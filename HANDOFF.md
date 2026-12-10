@@ -1,3 +1,52 @@
+# Handoff: push/dec10 (2026-12-10)
+
+Branch `push/dec10`. Development push with many agents. Not pushed. This section is mostly the **testing plan**
+for the next session; older sections below still apply.
+
+## Base: fast-forwarded onto `t3/ultra-dec3`
+`push/dec10` started at 8c414f1 (same as `growth/2026-11-26`). The Fable architecture advisor found that the local,
+never-pushed `t3/ultra-dec3` (14dc77f) was 113 commits ahead and a straight continuation, so `push/dec10` was
+fast-forwarded onto it. Then cherry-picked from the unmerged side branches (the finished commits only):
+- 2da708b calculator label shows the clamped fee (from `t3/ultra-dec3-polish`)
+- 05d2eca stats never add up different currencies (from `t3/ultra-dec3-polish`)
+- b292062 Submit / Save to Shopify claimed in the DB via JobLock (from `t3/ultra-dec3-submit-claim`)
+Dropped (WIP, unfinished, untested): 71f000e shop time zone in letters/emails; 8a4ef7d notes-vs-rebuild race.
+Both remain on their branches if someone wants to finish them.
+- 39ad7ee fix: "Last read N min ago" on the refresh-evidence box lacked `suppressHydrationWarning`
+  (hydration-time test failed on the merged branch); the test also accepted no wrapping opt-out (false positive).
+
+Merged-base verification (15:2x): typecheck clean; unit 433/433 after the fix; integration: see below.
+
+## Plan for this push (from 3 Fable advisors, lead's decision)
+Advisors: architecture/product, merchant UX/growth, risk/testing (all `claude-fable-5-2`, effort high).
+Wave 1 builders, each in its own worktree, with file ownership so they don't collide:
+- A. Durable job queue: webhooks return fast, slow pack/draft work in a `Job` table worker, dedupe on webhook id,
+  hourly reconciliation of open disputes (missed outcome webhooks), queue depth in /healthz.
+- B. Lifecycle emails: Free plan gets the arrival + last-day emails (no silent expiry), welcome email after install.
+- C. Activation: "Answer this one first" card + one-click Prepare (pack + draft), setup guide reorder, inbox declutter,
+  earlier review request, after-submit "what happens next".
+- D. Evidence packet PDF (pdf-lib) per dispute, download from the dispute page.
+- E. Card-network reason codes (Visa/MC/Amex/Discover map), Visa CE 3.0 check, `/reason-codes/*` SEO pages.
+- F. SEO content: pillar page "just got a chargeback", `/tools/should-i-fight`, example letters on guides,
+  comparison page, canonical/lastmod/breadcrumbs, landing nav + install domain normalization.
+- I. Demo that converts: install button, guided tour, deep links from guides, first-party funnel counters (`/ops/funnel`).
+- Cleanup agent (behaviour-preserving, small commits) in files no builder owns.
+- Platform engineer: process/load checks after every wave.
+
+Advisor recommendations not taken in wave 1 (candidates for wave 2): split hot files (handlers, DisputeView,
+evidence.ts), CI workflow + GraphQL schema validation (`.graphqlrc.ts`), practice dispute inside the embedded app,
+outcome benchmarks, prevention insights page, bulk triage, upgrade-at-moment-of-value on Free, SQLite WAL/busy_timeout.
+
+## Platform engineer findings
+- Wave 0 (15:00): nothing hung or orphaned, nothing killed; one build/test at a time; load 0.8/8 cores, 21 GB free.
+  Not ours: a uoft-index `next dev` (1.3 GB, up 1d10h) — mentioned to the owner.
+  Advice adopted: targeted vitest files only, typecheck once per batch, no dev servers, one full run at the end.
+
+## Changes to test (merged into `push/dec10`)
+_(filled in as each track is merged)_
+
+---
+
 # Handoff: ultra pass (branch `t3/ultra-dec3`, 2026-12-03)
 
 This session was development only. Per the owner, heavy testing (full suites, e2e,
