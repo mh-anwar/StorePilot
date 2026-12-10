@@ -53,7 +53,9 @@ usually take 20-25% of what they recover. StorePilot is a flat monthly price ins
   Growth and Pro also remind 7 and 3 days before the deadline. New installs get one
   welcome email after the first import (open disputes, nearest deadline, money lost
   to unanswered disputes, setup steps left), and every plan gets a short monthly
-  summary. Each email ends with a link to the settings that turn it off.
+  summary. When a bank decides a dispute, every plan gets an outcome email: the
+  amount won back and the year's total, or what the evidence lacked and one thing
+  to do next time. Each email ends with a link to the settings that turn it off.
 - New installs get a short setup checklist on the home page (import, support email,
   policies, plan).
 

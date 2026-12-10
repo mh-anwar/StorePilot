@@ -150,6 +150,10 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
               its last day. Growth and Pro: the same, plus reminders 7 and 3 days before the deadline. Disputes
               you&apos;ve accepted or already submitted are left out.
             </s-paragraph>
+            <s-paragraph color="subdued">
+              When the bank decides a dispute, you also get an email saying whether you won or lost, on every plan.
+              Turning both switches below off stops these too.
+            </s-paragraph>
             {!data.emailConfigured ? (
               <s-banner tone="warning">
                 Emails aren&apos;t switched on for this StorePilot server yet, so none will be sent. The deadline

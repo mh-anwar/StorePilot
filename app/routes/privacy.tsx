@@ -143,7 +143,8 @@ export default function Privacy() {
         If you turn on deadline alerts or the monthly summary, those emails are
         sent through Resend to the address you set. They contain your shop
         name, order numbers, amounts, dispute reasons and deadlines, and no
-        customer details.
+        customer details. When a bank decides a dispute, an outcome email with
+        the same kind of details says whether it was won or lost.
       </p>
 
       <h2>Hosting</h2>
