@@ -21,7 +21,8 @@ export interface SettingsData {
     lastSyncedAt: string | null;
   };
   plan: string;
-  planHasAlerts: boolean;
+  /** Growth and Pro: arrival + 7/3/1-day reminders. Free: arrival + last day. */
+  planAllReminders: boolean;
   emailConfigured: boolean;
   aiConfigured: boolean;
   privacy: Array<{ id: string; topic: string; status: string; createdAt: string; hasExport: boolean }>;
@@ -145,8 +146,9 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
         <s-section heading="Emails">
           <s-stack gap="base">
             <s-paragraph color="subdued">
-              Deadline alerts: an email when a new dispute arrives and again 7, 3 and 1 day before its deadline, so
-              nothing expires unanswered. Disputes you&apos;ve accepted or already submitted are left out.
+              Deadline alerts, so nothing expires unanswered. Free: an email when a new dispute arrives and one on
+              its last day. Growth and Pro: the same, plus reminders 7 and 3 days before the deadline. Disputes
+              you&apos;ve accepted or already submitted are left out.
             </s-paragraph>
             {!data.emailConfigured ? (
               <s-banner tone="warning">
@@ -154,16 +156,20 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
                 banner on the Disputes page still works.
               </s-banner>
             ) : null}
-            {!data.planHasAlerts ? (
+            {!data.planAllReminders ? (
               <s-banner tone="info">
-                Deadline alerts come with the Growth and Pro plans. The monthly summary is on every plan. <s-link href={`${base}/billing`}>Compare plans</s-link>
+                Your Free plan emails you when a dispute arrives and on its last day. Growth adds reminders 7 and 3
+                days before, and AI-written drafts. <s-link href={`${base}/billing`}>Compare plans</s-link>
               </s-banner>
             ) : null}
             <s-checkbox
               label="Email me about dispute deadlines"
-              details="One email when a dispute arrives, then reminders 7, 3 and 1 day before its deadline."
+              details={
+                data.planAllReminders
+                  ? "One email when a dispute arrives, then reminders 7, 3 and 1 day before its deadline."
+                  : "One email when a dispute arrives, then one more when 1 day is left."
+              }
               checked={(form.deadlineAlerts) || undefined}
-              disabled={(!data.planHasAlerts) || undefined}
               onChange={(e) => {
                 const checked = e.currentTarget.checked;
                 setForm((f) => ({ ...f, deadlineAlerts: checked }));

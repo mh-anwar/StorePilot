@@ -64,11 +64,12 @@ Most small stores lose chargebacks because nobody answers in time. The evidence 
 
 | Plan | Price | Bullets |
 |---|---|---|
-| Free | Free | 3 evidence packs a month · Fight-or-accept recommendation · Template drafts |
-| Growth | $29/month, 7-day trial | 30 evidence packs a month · AI-written responses · Email alerts before deadlines |
-| Pro | $79/month, 7-day trial | Unlimited evidence packs · Stronger AI responses · Drafted the moment a dispute arrives · Email alerts |
+| Free | Free | 3 evidence packs a month · Fight-or-accept recommendation · Template drafts · Email when a dispute arrives and 1 day before its deadline |
+| Growth | $29/month, 7-day trial | 30 evidence packs a month · AI-written responses · Email when a dispute arrives and 7, 3 and 1 day before its deadline |
+| Pro | $79/month, 7-day trial | Unlimited evidence packs · Stronger AI responses · Drafted the moment a dispute arrives · Email when a dispute arrives and 7, 3 and 1 day before its deadline |
 
-Keep these in step with `app/lib/billing/plans.ts`.
+Keep these in step with `app/lib/billing/plans.ts` (`test/unit/listing.test.ts` checks the prices and
+the email bullet of each plan).
 
 ## Screenshots (1600 x 900, in this order)
 
