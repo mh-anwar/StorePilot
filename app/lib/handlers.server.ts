@@ -269,8 +269,14 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
         return { ok: true, message: `Evidence gathered and response v${draft.version} drafted. Read it, then submit.` };
       }
       case "draft": {
-        const draft = await draftEvidence(ctx, id);
-        return { ok: true, message: `Draft v${draft.version} ready (${draft.source === "AI" ? "written by Claude" : "template"}).` };
+        try {
+          const draft = await draftEvidence(ctx, id);
+          return { ok: true, message: `Draft v${draft.version} ready (${draft.source === "AI" ? "written by Claude" : "template"}).` };
+        } catch (error) {
+          // Drafting builds the pack first when there is none, which can hit the plan limit.
+          if (error instanceof PlanLimitError) return { ok: false, error: error.message, code: "plan_limit" };
+          throw error;
+        }
       }
       case "save":
       case "save_shopify":

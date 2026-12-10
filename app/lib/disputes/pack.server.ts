@@ -6,7 +6,14 @@ import prisma from "../../db.server";
 import { planFor } from "../billing/plans";
 import { logActivity, type StoreContext } from "../context.server";
 import { PlanLimitError, UserFacingError } from "../errors";
-import { fetchOrder, fetchOrderExtras, fetchShop, updateDisputeEvidence } from "../shopify/api.server";
+import {
+  fetchDispute,
+  fetchOrder,
+  fetchOrderExtras,
+  fetchShop,
+  updateDisputeEvidence,
+  type EvidenceUpdateResult,
+} from "../shopify/api.server";
 import { normalizeOrder, policiesFromShop } from "../shopify/normalize";
 import { aiAvailable, draftWithClaude, modelForPlan } from "./draft/ai.server";
 import { draftFromTemplate, NOTES_LIMIT, templateNotes, type DraftContext } from "./draft/template";
@@ -15,10 +22,10 @@ import { assess, formatMoney } from "./evidence";
 import { evidenceUpdateInput } from "./evidence-input";
 import {
   assessmentOf,
-  canBuildPack,
+  claimFirstPack,
   createDraft,
   latestDraft,
-  recordPackUsage,
+  releaseFirstPack,
   rowToRemote,
   snapshotOf,
 } from "./records.server";
@@ -34,10 +41,12 @@ async function getDispute(ctx: StoreContext, disputeId: string): Promise<Dispute
   return row;
 }
 
+const ERASED_MESSAGE = "The customer's data on this dispute was erased at their request.";
+
 /** Every write goes through here: a dispute whose customer data was erased stays read-only. */
 async function getWritableDispute(ctx: StoreContext, disputeId: string): Promise<Dispute> {
   const row = await getDispute(ctx, disputeId);
-  if (row.redactedAt) throw new UserFacingError("The customer's data on this dispute was erased at their request.");
+  if (row.redactedAt) throw new UserFacingError(ERASED_MESSAGE);
   return row;
 }
 
@@ -57,49 +66,51 @@ function policiesFor(ctx: StoreContext, fromStore: OrderSnapshot["policies"] | u
 export async function buildPack(ctx: StoreContext, disputeId: string) {
   const row = await getDispute(ctx, disputeId);
   if (!row.orderId) throw new UserFacingError("Shopify didn't link this dispute to an order, so there's nothing to build a pack from.");
-  if (row.redactedAt) throw new UserFacingError("The customer's data on this dispute was erased at their request.");
+  if (row.redactedAt) throw new UserFacingError(ERASED_MESSAGE);
 
+  // The first pack for a dispute is charged up front, in the same transaction
+  // that claims the dispute, so racing first builds (a double click, a Pro
+  // auto-draft, or builds on two disputes with one pack left) can't overspend
+  // the allowance. A build that then fails gives the pack back.
   const firstBuild = !row.snapshotAt;
-  if (firstBuild) {
-    const allowance = await canBuildPack(ctx.shop);
-    if (!allowance.ok) throw new PlanLimitError(allowance.used, allowance.limit);
-  }
+  const claimedAt = new Date();
+  const { charged } = firstBuild ? await claimFirstPack(ctx.shop, row.id, claimedAt) : { charged: false };
 
-  const rawOrder = await fetchOrder(ctx.admin, row.orderId);
-  if (!rawOrder) {
-    throw new UserFacingError(
-      `Shopify didn't return order ${row.orderName ?? row.orderId}. Orders older than 60 days need the read_all_orders scope (see docs/INSTALL.md).`,
-    );
-  }
-  let storePolicies: OrderSnapshot["policies"] | undefined;
-  const [shopResult, extras] = await Promise.all([
-    fetchShop(ctx.admin).then(
-      (shop) => ({ ok: true as const, shop }),
-      (error: unknown) => ({ ok: false as const, error }),
-    ),
-    fetchOrderExtras(ctx.admin, row.orderId),
-  ]);
-  if (shopResult.ok) storePolicies = policiesFromShop(shopResult.shop);
-  else console.warn("[pack] could not read store policies", shopResult.error);
-  const snapshot = normalizeOrder(rawOrder, policiesFor(ctx, storePolicies), extras);
-  const assessment = assess(rowToRemote(row), snapshot, {
-    minFightAmountCents: ctx.shop.minFightAmountCents,
-    shopCurrencyCode: ctx.shop.currencyCode,
-    merchantNotes: row.evidenceNotes,
-  });
-
-  // Two first builds at once (a double click, or a Pro auto-draft racing the
-  // merchant) must only use one pack: whoever sets snapshotAt first counts it.
-  let counts = false;
-  if (firstBuild) {
-    const claimed = await prisma.dispute.updateMany({
-      where: { id: row.id, snapshotAt: null },
-      data: { snapshotAt: new Date() },
+  let snapshot: OrderSnapshot;
+  let assessment: ReturnType<typeof assess>;
+  try {
+    const rawOrder = await fetchOrder(ctx.admin, row.orderId);
+    if (!rawOrder) {
+      throw new UserFacingError(
+        `Shopify didn't return order ${row.orderName ?? row.orderId}. Orders older than 60 days need the read_all_orders scope (see docs/INSTALL.md).`,
+      );
+    }
+    let storePolicies: OrderSnapshot["policies"] | undefined;
+    const [shopResult, extras] = await Promise.all([
+      fetchShop(ctx.admin).then(
+        (shop) => ({ ok: true as const, shop }),
+        (error: unknown) => ({ ok: false as const, error }),
+      ),
+      fetchOrderExtras(ctx.admin, row.orderId),
+    ]);
+    if (shopResult.ok) storePolicies = policiesFromShop(shopResult.shop);
+    else console.warn("[pack] could not read store policies", shopResult.error);
+    snapshot = normalizeOrder(rawOrder, policiesFor(ctx, storePolicies), extras);
+    assessment = assess(rowToRemote(row), snapshot, {
+      minFightAmountCents: ctx.shop.minFightAmountCents,
+      shopCurrencyCode: ctx.shop.currencyCode,
+      merchantNotes: row.evidenceNotes,
     });
-    counts = claimed.count === 1;
+  } catch (error) {
+    if (charged) await releaseFirstPack(ctx.shop.id, row.id, claimedAt);
+    throw error;
   }
-  const updated = await prisma.dispute.update({
-    where: { id: row.id },
+
+  // A customers/redact can land while Shopify is being read. The write is
+  // conditional on the dispute still not being erased, so the pack never
+  // brings the customer's data back.
+  const written = await prisma.dispute.updateMany({
+    where: { id: row.id, redactedAt: null },
     data: {
       snapshot: JSON.stringify(snapshot),
       snapshotAt: new Date(),
@@ -110,7 +121,11 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
       orderName: row.orderName || snapshot.orderName,
     },
   });
-  if (counts) await recordPackUsage(ctx.shop.id);
+  if (written.count === 0) {
+    if (charged) await releaseFirstPack(ctx.shop.id, row.id, claimedAt);
+    throw new UserFacingError(ERASED_MESSAGE);
+  }
+  const updated = await prisma.dispute.findUniqueOrThrow({ where: { id: row.id } });
   await logActivity(
     ctx.shop.id,
     "pack_built",
@@ -150,6 +165,7 @@ export async function draftEvidence(ctx: StoreContext, disputeId: string) {
   if (!draft) {
     draft = await createDraft(row.id, "TEMPLATE", draftFromTemplate(draftCtx), { notes: templateNotes(draftCtx) });
   }
+  await dropIfErased(row.id, draft.id);
   await logActivity(
     ctx.shop.id,
     "drafted",
@@ -185,8 +201,8 @@ export async function saveEvidenceNotes(ctx: StoreContext, disputeId: string, te
         merchantNotes: value,
       })
     : null;
-  const updated = await prisma.dispute.update({
-    where: { id: row.id },
+  const written = await prisma.dispute.updateMany({
+    where: { id: row.id, redactedAt: null },
     data: {
       evidenceNotes: value,
       ...(rescored
@@ -194,6 +210,8 @@ export async function saveEvidenceNotes(ctx: StoreContext, disputeId: string, te
         : {}),
     },
   });
+  if (written.count === 0) throw new UserFacingError(ERASED_MESSAGE);
+  const updated = await prisma.dispute.findUniqueOrThrow({ where: { id: row.id } });
   await logActivity(
     ctx.shop.id,
     "edited",
@@ -201,6 +219,18 @@ export async function saveEvidenceNotes(ctx: StoreContext, disputeId: string, te
     { disputeId: row.id, actor: ctx.actor },
   );
   return { dispute: updated, changed: true };
+}
+
+/**
+ * Drafting with Claude takes a while, and a customers/redact can land in the
+ * meantime. If it did, the draft just written is deleted again. (A redact that
+ * lands after this check scrubs every draft of the dispute itself.)
+ */
+async function dropIfErased(disputeId: string, draftId: string) {
+  const now = await prisma.dispute.findUnique({ where: { id: disputeId }, select: { redactedAt: true } });
+  if (now && !now.redactedAt) return;
+  await prisma.evidenceDraft.deleteMany({ where: { id: draftId } });
+  throw new UserFacingError(ERASED_MESSAGE);
 }
 
 function sameFields(a: EvidenceFields, b: EvidenceFields) {
@@ -215,8 +245,47 @@ export async function saveEdits(ctx: StoreContext, disputeId: string, fields: Ev
   const { _notes, ...withoutNotes } = currentFields;
   if (current && sameFields(withoutNotes, fields)) return current;
   const draft = await createDraft(row.id, "MERCHANT", fields, { notes: _notes });
+  await dropIfErased(row.id, draft.id);
   await logActivity(ctx.shop.id, "edited", `${label(row)}: response edited (v${draft.version}).`, { disputeId: row.id, actor: ctx.actor });
   return draft;
+}
+
+/**
+ * Whether Shopify already has evidence submitted for this dispute. Used when a
+ * submit's outcome is unknown; a failed re-read counts as "no" so the merchant
+ * sees the original error and can check in Shopify admin.
+ */
+async function alreadySubmittedInShopify(ctx: StoreContext, row: Dispute): Promise<boolean> {
+  try {
+    const remote = await fetchDispute(ctx.admin, row.shopifyId);
+    return Boolean(remote?.evidenceSentOn);
+  } catch (error) {
+    console.warn(`[submit] could not re-read ${row.shopifyId} after an unclear submit`, error);
+    return false;
+  }
+}
+
+/** Marks the draft and the dispute as submitted, once Shopify has confirmed it. */
+async function recordSubmitted(
+  ctx: StoreContext,
+  row: Dispute,
+  draft: { id: string; version: number },
+  note?: string,
+): Promise<SendResult> {
+  const now = new Date();
+  await prisma.evidenceDraft.update({ where: { id: draft.id }, data: { savedToShopifyAt: now, submittedAt: now } });
+  await prisma.dispute.update({
+    where: { id: row.id },
+    data: { evidenceSentOn: now, status: "UNDER_REVIEW", decision: "FIGHT" },
+  });
+  await logActivity(
+    ctx.shop.id,
+    "submitted",
+    `${label(row)}: response v${draft.version} submitted to the bank for ${formatMoney(row.amountCents, row.currencyCode)}` +
+      (note ? ` (${note}).` : "."),
+    { disputeId: row.id, actor: ctx.actor },
+  );
+  return { submitted: true, version: draft.version };
 }
 
 export interface SendResult {
@@ -244,7 +313,21 @@ export async function sendToShopify(
   }
 
   const draft = await saveEdits(ctx, disputeId, fields);
-  const result = await updateDisputeEvidence(ctx.admin, row.evidenceId, evidenceUpdateInput(fields, opts.submit));
+  let result: EvidenceUpdateResult;
+  try {
+    result = await updateDisputeEvidence(ctx.admin, row.evidenceId, evidenceUpdateInput(fields, opts.submit));
+  } catch (error) {
+    // The request may have reached Shopify even though the answer never came
+    // back (timeout, dropped connection). Ask Shopify before reporting a failure.
+    if (opts.submit && (await alreadySubmittedInShopify(ctx, row))) {
+      return recordSubmitted(ctx, row, draft, "Shopify's reply was lost; a re-check showed it was submitted");
+    }
+    throw error;
+  }
+  if (result.errors.length && opts.submit && (await alreadySubmittedInShopify(ctx, row))) {
+    // "Already submitted": an earlier attempt went through but we never heard back.
+    return recordSubmitted(ctx, row, draft, "Shopify already had evidence submitted for this dispute");
+  }
   if (result.errors.length) {
     await logActivity(ctx.shop.id, "error", `Shopify rejected the evidence: ${result.errors.join("; ")}`, {
       disputeId: row.id,
@@ -260,29 +343,13 @@ export async function sendToShopify(
     );
   }
 
-  const now = new Date();
-  await prisma.evidenceDraft.update({
-    where: { id: draft.id },
-    data: { savedToShopifyAt: now, submittedAt: opts.submit ? now : null },
+  if (opts.submit) return recordSubmitted(ctx, row, draft);
+  await prisma.evidenceDraft.update({ where: { id: draft.id }, data: { savedToShopifyAt: new Date() } });
+  await logActivity(ctx.shop.id, "saved", `${label(row)}: response v${draft.version} saved to Shopify (not submitted).`, {
+    disputeId: row.id,
+    actor: ctx.actor,
   });
-  if (opts.submit) {
-    await prisma.dispute.update({
-      where: { id: row.id },
-      data: { evidenceSentOn: now, status: "UNDER_REVIEW", decision: "FIGHT" },
-    });
-    await logActivity(
-      ctx.shop.id,
-      "submitted",
-      `${label(row)}: response v${draft.version} submitted to the bank for ${formatMoney(row.amountCents, row.currencyCode)}.`,
-      { disputeId: row.id, actor: ctx.actor },
-    );
-  } else {
-    await logActivity(ctx.shop.id, "saved", `${label(row)}: response v${draft.version} saved to Shopify (not submitted).`, {
-      disputeId: row.id,
-      actor: ctx.actor,
-    });
-  }
-  return { submitted: opts.submit, version: draft.version };
+  return { submitted: false, version: draft.version };
 }
 
 /**

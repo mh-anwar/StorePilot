@@ -10,6 +10,8 @@ node_modules
 /app/public/build
 /prisma/*.sqlite
 /prisma/*.sqlite-journal
+/prisma/*.sqlite-wal
+/prisma/*.sqlite-shm
 /data
 database.sqlite
 

@@ -1,0 +1,62 @@
+# Typecheck, all test suites, the GraphQL schema check and a production build
+# on every push and pull request. Actions are pinned to commit SHAs (tag in the
+# comment); bump them together when updating.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Migrations are checked against a scratch database; the test suites make their own.
+      DATABASE_URL: file:./ci.sqlite
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      # Reads the pnpm version from package.json "packageManager".
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Prisma generate
+        run: pnpm prisma generate
+
+      - name: Migrations apply cleanly
+        run: pnpm prisma migrate deploy
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Integration tests
+        run: pnpm test:integration
+
+      - name: End-to-end tests
+        run: pnpm test:e2e
+
+      - name: GraphQL documents match the Admin API schema
+        run: pnpm graphql:check
+
+      - name: Build
+        run: pnpm build
