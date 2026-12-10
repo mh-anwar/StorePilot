@@ -1,4 +1,7 @@
-// Top and footer navigation shared by the public pages (landing, guides, tools).
+// Page frame, top and footer navigation shared by the public pages (landing,
+// guides, tools, reason codes, privacy): a skip link, a <header> banner, one
+// <main> and a <footer>, so every public page has the same landmarks.
+import type { ReactNode } from "react";
 import styles from "./styles.module.css";
 
 export const TOP_LINKS = [
@@ -42,15 +45,38 @@ export const FOOTER_LINKS = [
   { href: "/privacy", label: "Privacy" },
 ] as const;
 
-/** The footer links, minus the page you're on (`skip`). `className` adds to the nav's own class. */
+/** The footer links, minus the page you're on (`skip`). `className` adds to the footer's own class. */
 export function FooterNav({ skip, className }: { skip?: string; className?: string }) {
   return (
-    <nav className={className ? `${styles.nav} ${className}` : styles.nav} aria-label="Footer">
-      {FOOTER_LINKS.filter((l) => l.href !== skip).map((l) => (
-        <a key={l.href} className={styles.link} href={l.href}>
-          {l.label}
-        </a>
-      ))}
-    </nav>
+    <footer className={className ? `${styles.footer} ${className}` : styles.footer}>
+      <nav className={styles.nav} aria-label="Footer">
+        {FOOTER_LINKS.filter((l) => l.href !== skip).map((l) => (
+          <a key={l.href} className={styles.link} href={l.href}>
+            {l.label}
+          </a>
+        ))}
+      </nav>
+    </footer>
+  );
+}
+
+/**
+ * The frame every public page renders in. `path` is the page's own URL, left
+ * out of the footer links. Structured data and other head-ish extras go in
+ * `before` so they sit outside <main>.
+ */
+export function PublicPage({ path, before, children }: { path?: string; before?: ReactNode; children: ReactNode }) {
+  return (
+    <div className={styles.page}>
+      <a className={styles.skip} href="#main">
+        Skip to content
+      </a>
+      {before}
+      <TopNav />
+      <main id="main" tabIndex={-1} className={styles.main}>
+        {children}
+      </main>
+      <FooterNav skip={path} />
+    </div>
   );
 }
