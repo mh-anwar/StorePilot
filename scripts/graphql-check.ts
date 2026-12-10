@@ -58,9 +58,10 @@ async function loadSchema(version: string): Promise<GraphQLSchema> {
 async function main() {
   const version = apiVersion();
   const schema = await loadSchema(version);
-  const documents = Object.entries(queries).filter(
-    (entry): entry is [string, string] => typeof entry[1] === "string" && /\b(query|mutation)\b/.test(entry[1]),
-  );
+  const documents: Array<[string, string]> = [];
+  for (const [name, value] of Object.entries(queries) as Array<[string, unknown]>) {
+    if (typeof value === "string" && /\b(query|mutation)\b/.test(value)) documents.push([name, value]);
+  }
   let failed = 0;
   for (const [name, source] of documents) {
     const errors = validate(schema, parse(source));
