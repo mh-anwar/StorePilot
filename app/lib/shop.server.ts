@@ -69,7 +69,23 @@ export async function onInstalled(domain: string, client: AdminClient) {
   return ctx.shop;
 }
 
-export async function markUninstalled(domain: string) {
+/**
+ * app/uninstalled. `triggeredAt` is when Shopify raised the event
+ * (X-Shopify-Triggered-At). Deliveries can be late: an uninstall raised
+ * before the shop's latest install belongs to an earlier install, and acting
+ * on it would delete the fresh session of a merchant who just reinstalled.
+ */
+export async function markUninstalled(domain: string, triggeredAt?: string | Date | null): Promise<{ ignored: boolean }> {
+  const raisedAt = triggeredAt ? new Date(triggeredAt) : null;
+  if (raisedAt && !Number.isNaN(raisedAt.getTime())) {
+    const current = await prisma.shop.findUnique({ where: { domain }, select: { installedAt: true } });
+    if (current && current.installedAt > raisedAt) {
+      console.warn(
+        `[uninstall] ignored a late app/uninstalled for ${domain}: raised ${raisedAt.toISOString()}, reinstalled ${current.installedAt.toISOString()}`,
+      );
+      return { ignored: true };
+    }
+  }
   await prisma.session.deleteMany({ where: { shop: domain } });
   await prisma.shop.updateMany({
     where: { domain, uninstalledAt: null },
@@ -80,4 +96,5 @@ export async function markUninstalled(domain: string) {
   // someone opens the app and billing.check corrects it.
   const shop = await prisma.shop.findUnique({ where: { domain } });
   if (shop && shop.plan !== "free") await setPlan(shop, "free");
+  return { ignored: false };
 }
