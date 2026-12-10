@@ -1,26 +1,30 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
+import { useLoaderData } from "react-router";
 import { reasonLabel } from "../lib/disputes/evidence";
-import { cardTitle, GUIDE_GROUPS, GUIDES } from "../lib/guides";
-import { publicOrigin, socialImage } from "../lib/seo";
+import { cardTitle, GUIDE_GROUPS, GUIDES, pillarGuide } from "../lib/guides";
+import { breadcrumbData, jsonLd, pageMeta, publicOrigin } from "../lib/seo";
+import { FooterNav, TopNav } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 const TITLE = "Shopify chargeback guides: what evidence wins each dispute | StorePilot";
 const DESCRIPTION =
   "Plain guides to every Shopify Payments chargeback reason, plus inquiries, deadlines, what happens after you submit, and how to prevent chargebacks.";
 
-export const loader = ({ request }: LoaderFunctionArgs) => ({ origin: publicOrigin(request) });
+export const loader = ({ request }: LoaderFunctionArgs) => {
+  const origin = publicOrigin(request);
+  return { origin, breadcrumbs: jsonLd(breadcrumbData(origin, [{ name: "Chargeback guides", path: "/guides" }])) };
+};
 
-export const meta: MetaFunction<typeof loader> = ({ data }) => [
-  { title: TITLE },
-  { name: "description", content: DESCRIPTION },
-  { property: "og:title", content: TITLE },
-  { property: "og:description", content: DESCRIPTION },
-  ...socialImage(data?.origin),
-];
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  pageMeta({ title: TITLE, description: DESCRIPTION, path: "/guides", origin: data?.origin });
 
 export default function Guides() {
+  const { breadcrumbs } = useLoaderData<typeof loader>();
+  const pillar = pillarGuide();
   return (
     <main className={styles.page}>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbs }} />
+      <TopNav />
       <section className={styles.hero}>
         <p className={styles.eyebrow}>Chargeback guides</p>
         <h1 className={styles.name}>Got a chargeback on Shopify? Start here.</h1>
@@ -29,12 +33,23 @@ export default function Guides() {
           The deadline is usually 7 to 21 days, and a dispute with no response is closed as lost.
         </p>
       </section>
-      <p className={styles.small} style={{ marginTop: 24 }}>
-        Need the words, not just the checklist?{" "}
-        <a className={styles.link} href="/tools/response-letter">
-          Write a response letter for free
+      <section className={styles.section} style={{ paddingTop: 0 }} aria-label="Start here">
+        <a href={`/guides/${pillar.slug}`} className={`${styles.card} ${styles.cardlink} ${styles.featured}`}>
+          <p className={styles.eyebrow}>Just got the email? Read this first</p>
+          <h2 className={styles.featuredTitle}>{pillar.title}</h2>
+          <p>{pillar.description}</p>
         </a>
-      </p>
+        <p className={styles.small} style={{ marginTop: 24 }}>
+          Need the words, not just the checklist?{" "}
+          <a className={styles.link} href="/tools/response-letter">
+            Write a response letter for free
+          </a>
+          {" · "}
+          <a className={styles.link} href="/tools/should-i-fight">
+            Check if a dispute is worth fighting
+          </a>
+        </p>
+      </section>
       {GUIDE_GROUPS.map((group, i) => (
         <section key={group.id} className={i % 2 ? styles.section : styles.band} aria-labelledby={`group-${group.id}`}>
           <h2 id={`group-${group.id}`} className={styles.h2} style={{ textAlign: "center" }}>
@@ -44,8 +59,8 @@ export default function Guides() {
             {group.intro}
           </p>
           <div className={styles.grid3}>
-            {GUIDES.filter((g) => g.group === group.id).map((g) => (
-              <a key={g.slug} href={`/guides/${g.slug}`} className={styles.card} style={{ textDecoration: "none", color: "inherit" }}>
+            {GUIDES.filter((g) => g.group === group.id && !g.pillar).map((g) => (
+              <a key={g.slug} href={`/guides/${g.slug}`} className={`${styles.card} ${styles.cardlink}`}>
                 <h3>{cardTitle(g)}</h3>
                 <p>{g.description}</p>
                 {g.reasons.length ? (
@@ -58,20 +73,7 @@ export default function Guides() {
           </div>
         </section>
       ))}
-      <nav className={styles.nav} aria-label="Footer">
-        <a className={styles.link} href="/">
-          StorePilot
-        </a>
-        <a className={styles.link} href="/demo">
-          Demo
-        </a>
-        <a className={styles.link} href="/tools/response-letter">
-          Letter generator
-        </a>
-        <a className={styles.link} href="/privacy">
-          Privacy
-        </a>
-      </nav>
+      <FooterNav skip="/guides" />
     </main>
   );
 }

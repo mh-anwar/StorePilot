@@ -1,20 +1,45 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { reasonLabel } from "../lib/disputes/evidence";
-import { FIELD_NAMES, guideBySlug, guideJsonLd, GUIDES, relatedGuides } from "../lib/guides";
-import { publicOrigin, socialImage } from "../lib/seo";
+import {
+  cardTitle,
+  exampleLetter,
+  FIELD_NAMES,
+  guideBreadcrumbJsonLd,
+  guideBySlug,
+  guideDates,
+  guideJsonLd,
+  guidePath,
+  GUIDES,
+  PILLAR_SLUG,
+  reasonGuides,
+  relatedGuides,
+} from "../lib/guides";
+import { canonicalUrl, pageMeta, publicOrigin } from "../lib/seo";
+import { CopyBox } from "./_index/copy-box";
+import { FooterNav, TopNav } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const guide = guideBySlug(params.slug);
   if (!guide) throw new Response("Not found", { status: 404 });
   const origin = publicOrigin(request);
+  const example = exampleLetter(guide);
   return {
     origin,
     guide,
-    jsonLd: guideJsonLd(guide, `${origin}/guides/${guide.slug}`),
+    dates: guideDates(guide),
+    jsonLd: guideJsonLd(guide, canonicalUrl(origin, guidePath(guide)), origin),
+    breadcrumbs: guideBreadcrumbJsonLd(guide, origin),
+    example: example ? { letter: example.letter, reason: guide.reasons[0] } : null,
+    reasonList: guide.pillar
+      ? reasonGuides().map((g) => ({ slug: g.slug, title: cardTitle(g), description: g.description }))
+      : [],
     related: relatedGuides(guide).map((g) => ({ slug: g.slug, title: g.title })),
-    others: GUIDES.filter((g) => g.slug !== guide.slug && !guide.related?.includes(g.slug)).map((g) => ({
+    // The pillar page already lists every reason guide above.
+    others: GUIDES.filter(
+      (g) => g.slug !== guide.slug && !guide.related?.includes(g.slug) && !(guide.pillar && g.group === "reason"),
+    ).map((g) => ({
       slug: g.slug,
       title: g.title,
     })),
@@ -24,27 +49,40 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 export const meta: MetaFunction<typeof loader> = ({ data }) =>
   data
     ? [
-        { title: `${data.guide.title.replace(/[“”]/g, '"')} | StorePilot` },
-        { name: "description", content: data.guide.description },
-        { property: "og:title", content: data.guide.title },
-        { property: "og:description", content: data.guide.description },
-        { property: "og:type", content: "article" },
-        ...socialImage(data.origin),
+        ...pageMeta({
+          title: `${data.guide.title.replace(/[“”]/g, '"')} | StorePilot`,
+          description: data.guide.description,
+          path: guidePath(data.guide),
+          origin: data.origin,
+          type: "article",
+        }),
+        { property: "article:published_time", content: data.dates.published },
+        { property: "article:modified_time", content: data.dates.updated },
       ]
-    : [{ title: "Guide not found | StorePilot" }];
+    : [{ title: "Guide not found | StorePilot" }, { name: "robots", content: "noindex" }];
 
 export default function GuidePage() {
-  const { guide, related, others, jsonLd } = useLoaderData<typeof loader>();
+  const { guide, related, others, jsonLd, breadcrumbs, example, reasonList, dates } = useLoaderData<typeof loader>();
   const headings = guide.headings ?? {};
   return (
     <main className={styles.page}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbs }} />
+      <TopNav />
       <article className={styles.section}>
-        <p className={styles.eyebrow}>
+        <nav aria-label="Breadcrumb" className={styles.crumbs}>
           <a className={styles.link} href="/guides">
             Chargeback guides
           </a>
-        </p>
+          {guide.slug !== PILLAR_SLUG ? (
+            <>
+              {" / "}
+              <a className={styles.link} href={`/guides/${PILLAR_SLUG}`}>
+                Just got a chargeback? Start here
+              </a>
+            </>
+          ) : null}
+        </nav>
         <h1 className={styles.name} style={{ textAlign: "left", marginLeft: 0 }}>
           {guide.title}
         </h1>
@@ -56,8 +94,75 @@ export default function GuidePage() {
         <p className={styles.pitch} style={{ marginLeft: 0 }}>
           {guide.claim}
         </p>
+        <p className={styles.small} style={{ textAlign: "left" }}>
+          Updated <time dateTime={dates.updated}>{longDate(dates.updated)}</time>
+        </p>
 
-        <h2 className={styles.h2} style={{ textAlign: "left" }}>
+        {guide.sections?.length ? (
+          <>
+            <nav aria-label="On this page" className={styles.toc}>
+              <p className={styles.label}>On this page</p>
+              <ol>
+                {guide.sections.map((s) => (
+                  <li key={s.id}>
+                    <a className={styles.link} href={`#${s.id}`}>
+                      {s.heading}
+                    </a>
+                  </li>
+                ))}
+                {reasonList.length ? (
+                  <li>
+                    <a className={styles.link} href="#reasons">
+                      Find the guide for your dispute&apos;s reason
+                    </a>
+                  </li>
+                ) : null}
+              </ol>
+            </nav>
+            {guide.sections.map((s) => (
+              <section key={s.id} aria-labelledby={s.id}>
+                <h2 id={s.id} className={styles.h2} style={{ textAlign: "left", marginTop: 40 }}>
+                  {s.heading}
+                </h2>
+                {(s.paragraphs ?? []).map((p) => (
+                  <p key={p} className={styles.prose}>
+                    {p}
+                  </p>
+                ))}
+                {s.steps?.length ? (
+                  <ol className={styles.features}>
+                    {s.steps.map((x) => (
+                      <li key={x}>{x}</li>
+                    ))}
+                  </ol>
+                ) : null}
+                {s.bullets?.length ? (
+                  <ul className={styles.features}>
+                    {s.bullets.map((x) => (
+                      <li key={x}>{x}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                {s.id === "fight-or-accept" ? (
+                  <p className={styles.prose}>
+                    <a className={styles.link} href="/tools/should-i-fight">
+                      Check your dispute with the free “Should I fight it?” tool
+                    </a>
+                  </p>
+                ) : null}
+                {s.id === "respond" ? (
+                  <p className={styles.prose}>
+                    <a className={styles.link} href="/tools/response-letter">
+                      Write the explanation with the free response letter tool
+                    </a>
+                  </p>
+                ) : null}
+              </section>
+            ))}
+          </>
+        ) : null}
+
+        <h2 className={styles.h2} style={{ textAlign: "left", marginTop: guide.sections?.length ? 40 : undefined }}>
           {headings.evidence ?? "Evidence that wins, most important first"}
         </h2>
         <ol className={styles.features}>
@@ -84,6 +189,29 @@ export default function GuidePage() {
             <p className={styles.small} style={{ textAlign: "left" }}>
               These are the text fields Shopify's dispute evidence takes. Files, such as screenshots of emails with the
               customer, are uploaded on the dispute page in your Shopify admin.
+            </p>
+          </>
+        ) : null}
+
+        {example ? (
+          <>
+            <h2 className={styles.h2} style={{ textAlign: "left", marginTop: 40 }} id="example-letter">
+              Example response letter
+            </h2>
+            <p className={styles.prose}>
+              This is what our free letter tool writes for a made-up order (a $86 tote bag from “Fern &amp; Field
+              Supply”). Use it to see the shape of a good answer: the claim first, then the facts that answer it, then
+              what&apos;s attached. Swap in your own order&apos;s details, and leave out anything you can&apos;t show.
+            </p>
+            <CopyBox text={example.letter} label="Example letter" />
+            <p className={styles.prose}>
+              <a className={styles.link} href={`/tools/response-letter?reason=${example.reason}`}>
+                Write yours with the letter tool
+              </a>
+              {" · "}
+              <a className={styles.link} href={`/tools/should-i-fight?reason=${example.reason}`}>
+                Check whether it&apos;s worth fighting
+              </a>
             </p>
           </>
         ) : null}
@@ -121,6 +249,26 @@ export default function GuidePage() {
           </div>
         </div>
 
+        {reasonList.length ? (
+          <section aria-labelledby="reasons">
+            <h2 id="reasons" className={styles.h2} style={{ textAlign: "left", marginTop: 48 }}>
+              Find the guide for your dispute&apos;s reason
+            </h2>
+            <p className={styles.prose}>
+              The reason is in Shopify&apos;s email and at the top of the dispute in your admin. Each guide lists the
+              evidence that wins it, where it goes in Shopify&apos;s form, and an example letter.
+            </p>
+            <div className={styles.grid3}>
+              {reasonList.map((g) => (
+                <a key={g.slug} href={`/guides/${g.slug}`} className={`${styles.card} ${styles.cardlink}`}>
+                  <h3>{g.title}</h3>
+                  <p>{g.description}</p>
+                </a>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
         {related.length ? (
           <>
             <h2 className={styles.h2} style={{ textAlign: "left", marginTop: 48 }}>
@@ -139,7 +287,7 @@ export default function GuidePage() {
         ) : null}
 
         <h2 className={styles.h2} style={{ textAlign: "left", marginTop: 48 }}>
-          All chargeback guides
+          {guide.pillar ? "More guides" : "All chargeback guides"}
         </h2>
         <ul className={styles.features}>
           {others.map((o) => (
@@ -151,17 +299,14 @@ export default function GuidePage() {
           ))}
         </ul>
       </article>
-      <nav className={styles.nav} aria-label="Footer">
-        <a className={styles.link} href="/">
-          StorePilot
-        </a>
-        <a className={styles.link} href="/demo">
-          Demo
-        </a>
-        <a className={styles.link} href="/privacy">
-          Privacy
-        </a>
-      </nav>
+      <FooterNav />
     </main>
   );
+}
+
+function longDate(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  return Number.isNaN(d.getTime())
+    ? day
+    : new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(d);
 }

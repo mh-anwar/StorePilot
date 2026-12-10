@@ -277,3 +277,281 @@
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 16px;
 }
+
+/* --- top navigation ------------------------------------------------------ */
+
+.topbar {
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.topnav {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.brand {
+  font-weight: 700;
+  font-size: 1.0625rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.toplinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+}
+
+.toplink {
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 0.9375rem;
+}
+
+.toplink:hover {
+  color: var(--accent);
+}
+
+.topcta {
+  color: #fff;
+  background: var(--accent);
+  border-radius: 8px;
+  padding: 6px 14px;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  text-decoration: none;
+}
+
+.topcta:hover {
+  background: var(--accent-dark);
+}
+
+/* --- guides ---------------------------------------------------------------- */
+
+.crumbs {
+  margin: 0 0 12px;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.prose {
+  margin: 0 0 14px;
+  max-width: 720px;
+  color: var(--muted);
+}
+
+.toc {
+  margin: 28px 0 8px;
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  max-width: 640px;
+}
+
+.toc ol {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.toc li {
+  margin: 4px 0;
+}
+
+.cardlink {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+}
+
+.cardlink:hover {
+  border-color: var(--accent);
+}
+
+.featured {
+  border-width: 2px;
+  border-color: var(--accent);
+  padding: 24px;
+}
+
+.featuredTitle {
+  margin: 0 0 8px;
+  font-size: 1.375rem;
+  line-height: 1.25;
+}
+
+.copybox {
+  margin: 16px 0;
+}
+
+.copyrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+
+.status {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.lettertext {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px;
+  font: 0.9375rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--band);
+  color: var(--ink);
+  resize: vertical;
+}
+
+/* --- landing: install and after-install ------------------------------------ */
+
+.hint {
+  font-size: 0.875rem;
+  color: var(--muted);
+  margin: 0;
+}
+
+.hint summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.hint ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.error {
+  font-size: 0.875rem;
+  color: #b42318;
+  margin: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .error {
+    color: #ff8a80;
+  }
+}
+
+.code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875em;
+}
+
+/* --- tools ------------------------------------------------------------------- */
+
+.checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.checks label {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.checks input {
+  margin-top: 4px;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.meter {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--line);
+  overflow: hidden;
+  margin: 8px 0 4px;
+}
+
+.meterFill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.verdict {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin: 0 0 8px;
+}
+
+.fight {
+  color: #0a7a3d;
+}
+
+.accept {
+  color: #b42318;
+}
+
+.review {
+  color: #8a5a00;
+}
+
+@media (prefers-color-scheme: dark) {
+  .fight {
+    color: #5dd39e;
+  }
+  .accept {
+    color: #ff8a80;
+  }
+  .review {
+    color: #f5c451;
+  }
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.table th {
+  font-weight: 600;
+}
+
+.tablewrap {
+  overflow-x: auto;
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.h3 {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  margin: 0 0 12px;
+  padding: 0;
+}
