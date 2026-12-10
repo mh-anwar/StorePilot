@@ -378,6 +378,21 @@ end their turn per slice; the lead merges on report and updates this file with e
   Demo: download #1041 and #1047 packets; check no heading sits alone at a page bottom; a long table splits cleanly.
 - Next (slice 2, in progress): attach flow behind `ATTACH_PACKET=on` (off by default), only those calls on 2027-01.
 
+### Public pages a11y/mobile (W2-14 slice 1, branch `t3/public-pages-a11y-mobile` from giedi-prime, merged e48bce8)
+- `PublicPage` frame in `_index/site-nav.tsx` (skip link, header, one `<main id="main">`, footer; FooterNav inside the
+  footer, keeps cleanup r2's `className`). Shared CSS for every public page: 3px focus ring, dark-mode buttons with dark
+  text (white on blue was 2.8:1), underlined in-paragraph links, 44px tap targets, no overflow at 320-375px, tables
+  scroll in their own box. Landing on the frame; hero screenshot has width/height + async decoding.
+- New `test/unit/public-a11y.test.ts` (server-renders pages: one h1, heading order, landmarks, skip link, labels, img
+  alt+size); only `/` listed until the next slices move the other pages onto the frame.
+- Builder's axe run on `/` (prod build, headless Chromium on giedi-prime): violations 1 light / 4 dark → 0 at 360, 375
+  and dark; tap targets <44px 21 → 0; visible focus 0/14 → 14/14. Shots: `giedi-prime:~/fast-work/sp-a11y-shots/`.
+- Test: `sp-check pnpm exec vitest run test/unit/public-a11y.test.ts test/unit/landing-jsonld.test.ts test/unit/inline-styles.test.ts`.
+  By hand: Tab through `/` (skip link first), dark mode buttons readable, 360px width no sideways scroll.
+- Next slices: guides; tools + calculator (should-i-fight announces one short status line); compare/reason codes/privacy
+  (privacy scrolls sideways at 360px today). Also: root.tsx loads Inter from Shopify's CDN render-blocking on every page
+  though public pages use the system font.
+
 ---
 
 # Handoff: ultra pass (branch `t3/ultra-dec3`, 2026-12-03)
