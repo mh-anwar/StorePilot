@@ -128,6 +128,49 @@ export function breadcrumbData(origin: string, crumbs: Crumb[]) {
   };
 }
 
+export interface FaqItem {
+  q: string;
+  a: string;
+}
+
+/** schema.org FAQPage from questions and plain-text answers. */
+export function faqPageData(items: FaqItem[]) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: items.map(({ q, a }) => ({
+      "@type": "Question",
+      name: q,
+      acceptedAnswer: { "@type": "Answer", text: a },
+    })),
+  };
+}
+
+export interface DefinedTermInput {
+  /** Anchor id of the term on the page. */
+  id: string;
+  term: string;
+  definition: string;
+}
+
+/** schema.org DefinedTermSet for a glossary page; each term links to its anchor on the page. */
+export function definedTermSetData(name: string, url: string, terms: DefinedTermInput[]) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "DefinedTermSet",
+    name,
+    url,
+    hasDefinedTerm: terms.map((t) => ({
+      "@type": "DefinedTerm",
+      "@id": `${url}#${t.id}`,
+      name: t.term,
+      description: t.definition,
+      url: `${url}#${t.id}`,
+      inDefinedTermSet: url,
+    })),
+  };
+}
+
 export interface SitemapEntry {
   path: string;
   lastmod?: string;
