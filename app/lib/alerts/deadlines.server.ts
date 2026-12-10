@@ -63,19 +63,39 @@ interface AlertItem {
   hoursLeft: number;
   stage: number;
   recommendation: string | null;
+  /**
+   * An evidence pack and a draft exist for this dispute. Only Pro drafts on
+   * arrival (and only once its job has run); on Free and Growth nothing exists
+   * until the merchant opens the dispute, so the email must not say it does.
+   */
+  prepared?: boolean;
+}
+
+/** What to do next, worded from what really exists: never "a draft is waiting" when none is. */
+function nextStepLine(sorted: AlertItem[]): string {
+  const ready = sorted.filter((d) => d.prepared).length;
+  const tail = "edit anything, and submit. Nothing is sent until you do.";
+  if (ready === sorted.length) return `The evidence pack and a draft are waiting in StorePilot. Review it, ${tail}`;
+  if (ready === 0) {
+    return `Open ${sorted.length === 1 ? "it" : "each one"} in StorePilot to gather the evidence and draft a response. Review it, ${tail}`;
+  }
+  return `An evidence pack and a draft are waiting in StorePilot for ${ready} of them (marked above). Open the others to gather the evidence and draft a response. Review each one, ${tail}`;
 }
 
 export function digest(shopName: string, shopDomain: string, items: AlertItem[], plan: Plan) {
   const sorted = [...items].sort((a, b) => a.hoursLeft - b.hoursLeft);
   const first = sorted[0];
+  // Only worth marking when the digest mixes prepared and unprepared disputes.
+  const mixed = sorted.some((d) => d.prepared) && sorted.some((d) => !d.prepared);
   const subject =
     sorted.length === 1
       ? `Chargeback on ${first.orderName ?? "an order"} ${deadlinePhrase(first.hoursLeft)} (${formatMoney(first.amountCents, first.currencyCode)})`
       : `${sorted.length} chargebacks need a response, the first ${deadlinePhrase(first.hoursLeft)}`;
   const lines = sorted.map((d) => {
     const rec = d.recommendation ? ` StorePilot suggests: ${d.recommendation === "FIGHT" ? "fight" : d.recommendation === "ACCEPT" ? "accept" : "your call"}.` : "";
+    const ready = mixed && d.prepared ? " Draft ready." : "";
     return [
-      `- ${d.orderName ?? "No order"}: ${formatMoney(d.amountCents, d.currencyCode)}, ${reasonLabel(d.reason as DisputeReason)}, ${deadlinePhrase(d.hoursLeft)}.${rec}`,
+      `- ${d.orderName ?? "No order"}: ${formatMoney(d.amountCents, d.currencyCode)}, ${reasonLabel(d.reason as DisputeReason)}, ${deadlinePhrase(d.hoursLeft)}.${rec}${ready}`,
       `  ${disputeUrl(shopDomain, d.id)}`,
     ].join("\n");
   });
@@ -89,7 +109,7 @@ export function digest(shopName: string, shopDomain: string, items: AlertItem[],
     ...lines,
     "",
     "If no evidence reaches the bank by the deadline, Shopify closes the dispute as lost and the chargeback fee is not returned.",
-    "The evidence pack and a draft are waiting in StorePilot. Review it, edit anything, and submit. Nothing is sent until you do.",
+    nextStepLine(sorted),
     ...(sorted.every((d) => d.stage === 1) ? ["", "This is the last reminder before the deadline."] : []),
     ...(hasAllReminders(plan) ? [] : ["", FREE_ALERTS_NOTE]),
     "",
@@ -150,6 +170,19 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
         evidenceDueBy: { gt: now },
         OR: [{ decision: null }, { decision: { not: "ACCEPT" } }],
       },
+      // Only what the email needs: the pack itself (customer data) stays in the database.
+      select: {
+        id: true,
+        orderName: true,
+        reason: true,
+        amountCents: true,
+        currencyCode: true,
+        evidenceDueBy: true,
+        alertStage: true,
+        recommendation: true,
+        snapshotAt: true,
+        _count: { select: { drafts: true } },
+      },
     });
     const items: AlertItem[] = [];
     for (const d of open) {
@@ -165,6 +198,7 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
         hoursLeft: hours,
         stage,
         recommendation: d.recommendation,
+        prepared: d.snapshotAt !== null && d._count.drafts > 0,
       });
     }
     if (!items.length) continue;
