@@ -1,7 +1,88 @@
 # Handoff: push/dec10 (2026-12-10)
 
-Branch `push/dec10`. Development push with many agents. Not pushed. This section is mostly the **testing plan**
-for the next session; older sections below still apply.
+Branch `push/dec10` (local only, **not pushed**, nothing deployed, no production migrations run). A one-day
+multi-agent push, stopped at ~16:10 by the owner after a usage limit. This section is the **testing plan** for the
+next session; older sections further down still apply.
+
+## Status at stop
+- Push range `8c414f1..push/dec10`: ~266 commits, 46 merges. Everything finished and coherent is merged; half-done work
+  stays on its own branch (list below).
+- Final gate on giedi-prime passed: typecheck, migrations-vs-schema, unit 735/735, integration 318/318; eslint clean on
+  every app/test file changed in this push after the last fix commit (details below).
+- Not verified anywhere: a real dev store (Shopify Admin API, billing, webhooks, the embedded admin iframe), a real
+  Anthropic key, a real Resend send, any browser click-through of the embedded app, e2e. Demo/practice flows are
+  covered by integration tests against the in-memory Admin API only.
+
+## Final verification (16:25, giedi-prime, HEAD before the lint commit a9e6d07)
+- `sp-gate`: typecheck ok · migrations-vs-schema ok · unit **735/735** · integration **318/318**.
+- eslint on every app/test .ts/.tsx file changed in this push: 14 errors fixed in the last commit (BOM literals →
+  `\uFEFF`, unescaped apostrophes in JSX, unused imports, two regex rules in tests; `.eslintrc.cjs` now ignores
+  `_`-prefixed vars and rest siblings). Re-checked: eslint clean, typecheck ok, touched unit 119/119 + merchant-ux 3/3.
+  Still open: 2 `import/no-duplicates` warnings in `app/lib/disputes/records.server.ts` (two `@prisma/client` imports).
+- Not run: e2e, `pnpm build`, a full eslint over the whole repo.
+
+## What to test first (in this order)
+1. `pnpm install --frozen-lockfile` (cleanup round 3 removed prettier/@shopify/api-codegen-preset and declared
+   graphql + @shopify/app-bridge-types), then `pnpm typecheck`, `pnpm graphql:check`, `pnpm test`, integration suite.
+2. `pnpm prisma migrate dev` on a copy of a dev DB: new migrations this push are job queue, welcome email, funnel
+   events and `20261210180000_wave2_fields` (Shop.aiTrialUsedAt, Shop.timezone, Dispute.outcomeEmailedAt).
+3. /demo click-through (no store needed): inbox bulk bar, a dispute page (benchmark box, AI trial note on Free, packet
+   PDF download, due time in the shop zone), /demo/insights, the guided tour, guide → "Try the live demo" deep links.
+4. Dev store (needs the owner): install, `/app/practice`, a real `disputes/create` webhook → job → pack, deadline and
+   outcome emails, billing upgrade/downgrade, privacy export download inside the admin, uninstall/reinstall.
+5. Owner proofreading list (bank-facing and legal-ish text): see "Owner decisions and proofreading" below.
+
+## Owner decisions and proofreading
+- **Attach packet to Shopify** (W2-5): built behind `ATTACH_PACKET=on` (off). Real use needs Admin API 2027-01 and the
+  scope `write_shopify_payments_dispute_file_uploads` (every store re-approves). Decide after 2027-01 is stable and
+  test on a dev store first (upload format, files per category).
+- **Due-date wording**: Shopify's help center says on the due date Shopify submits the order data it has, and disputes
+  it marks "Not enough evidence to challenge" are accepted automatically. Guides were fixed (W2-12); app copy still saying
+  an unanswered dispute "closes as lost" remains in `network-codes.ts` (DEADLINE_NOTE, all 36 reason-code pages),
+  `_index/route.tsx`, `Inbox.tsx`, `alerts/outcome.server.ts`, `alerts/welcome.server.ts`, `pack.server.ts` — some of it
+  drives "lost without a response" counts, so it needs a product decision, not only new copy.
+- **36 reason-code pages** (`network-codes.ts`) are written from memory, all `reviewed:false`, and are live in the
+  sitemap: review before launch or noindex them.
+- Guides batch 2: fee refund on a win (Shopify's pages disagree), processing fee after a chargeback, Shopify Protect
+  eligibility, CE 3.0 wording (from the unreviewed Visa 10.4 note).
+- Plans copy: "Claude writes every response" (falls back to a template when Claude fails), Growth "Pays for itself with
+  one win over $29". Privacy page "Last updated" date and its Anthropic/email/retention sections are stale (sweep S1,
+  S14, S23, S24 — not fixed).
+- giedi-prime load: an agentweb fleet bench (not assigned there) pushed it over 7; StorePilot's runner now uses 3 slots.
+- Cleanup with the owner's OK: ~13 finished StorePilot worktrees under `/home/pippin/.t3/worktrees/storepilot/` and their
+  rsync copies `giedi-prime:~/fast-work/storepilot-*` (~7 GB); old `~/sp-wt-*` worktrees from Dec 3.
+
+## Unmerged branches (left on purpose)
+Local branches (worktrees under `/home/pippin/.t3/worktrees/storepilot/`); each tip is an auto-commit
+"WIP: push stopped by usage limit (auto-commit, unverified)":
+- `t3/review-evidence-decisions` (Fable R2: evidence/letters/AI review) — 1 WIP commit, unverified, never reported.
+- `t3/lost-dispute-review` (W2-15 "why we lost" box for LOST disputes) — 1 WIP commit, unverified.
+- `t3/dispute-evidence-packet-pdf` (old track D worktree) — 1 WIP commit, unknown content; inspect before reuse.
+- `t3/ultra-dec3-polish` 71f000e and `t3/ultra-dec3-submit-claim` 8a4ef7d — WIP from Dec 3 (their finished commits were
+  cherry-picked at the start of this push).
+Branches with no commits beyond push/dec10 (agents died before committing, nothing to recover): R5 wave-2 review
+(`t3/review-wave2-features`), R6 perf (`t3/review-admin-performance`), T1/T2 test writers
+(`t3/lifecycle-integration-tests`, `t3/money-deadline-edge-tests`), FX-A..E sweep fixes (`t3/friendly-error-boundaries`,
+`t3/settings-billing-onboarding`, `t3/merchant-dispute-ux-fixes`, `t3/harden-demo-funnel-ux`, FX-D copy).
+giedi-prime clones (`~/fast-work/sp-*`): all finished slices merged; nothing unmerged or dirty there at stop.
+Not started / not finished: W2-8 slice 3 (letters, packet PDF dates, stats months, CSV in shop zone), W2-12 slices 3-4
+(lost-chargeback + evidence-examples guides, glossary), W2-14 slices 3-4 (tools/calculator, compare/reason codes/privacy
+on the accessible frame), cleanup r3 docs + test-helper slices, W2-10 listing screenshots, CE 3.0 in the AI prompt.
+
+## Open bugs and gaps (found, not fixed)
+- **Sweep findings S1-S84** (read-only, unverified): `/home/pippin/.t3/worktrees/storepilot/SWEEP_FINDINGS.md`
+  (copy in the repo at `docs/SWEEP_FINDINGS_2026-12-10.md`). Highest: no root/app ErrorBoundary (S3, S73); redraft
+  replaces saved edits (S26); unsaved editor edits lost on navigation (S28); privacy export download fails inside the
+  admin (S49); "Reload from my store" wipes unsaved settings (S50/S80); every plan switch starts a new trial (S55);
+  Inbox loader calls Shopify billing on every 4 s revalidation (S27/S40); Activity.disputeId unindexed (S38);
+  cross-store benchmark scans all disputes per page view (S37); outcome email calls accepted disputes "nobody answered"
+  (S13). Each needs verifying against current code first (a few, e.g. S2/S61 demo links, are already fixed).
+- From R4 (traced, no fix): demo/practice "Prepare all" can skip disputes when the background worker claims the inline
+  jobs first (handler returns early for demo shops); demo draft writes are unbounded per visitor (~20 KB a version);
+  landing install form ignores `shopifyConfigured` (dead "installs not open" branch, `client_id=not-configured`);
+  `/demo/simulate` 500 on a `back` with newlines/non-Latin-1; submit/prepare leases taken before the shop check (low).
+- From the wave-2 risk review still open: Job lease (5 min) can expire mid-draft (no heartbeat); `JOBS=inline` strands
+  failed jobs; customers/redact keeps `customerHistory.recent`; Job rows survive shop/redact.
 
 ## Base: fast-forwarded onto `t3/ultra-dec3`
 `push/dec10` started at 8c414f1 (same as `growth/2026-11-26`). The Fable architecture advisor found that the local,
@@ -424,6 +505,44 @@ end their turn per slice; the lead merges on report and updates this file with e
   Shopify's help center says on the due date Shopify submits the order data it has even with nothing added (inquiries
   are accepted automatically); the existing pillar + deadlines guides say an unanswered dispute "closes as lost" —
   reconcile. (3) the guide says not to expect the processing fee back after a chargeback (no source says it directly).
+
+### Final merges at stop (16:10-16:20)
+- **Fable R4 part 1** (`t3/review-request-security`, merged 23e5a8d): `/demo/install` counts a click only with a valid
+  `sp_demo` cookie, not a crawler/prefetch, under `demoLimits.installClicksPerMinute` (120); everyone is still redirected.
+  `app/lib/app-url.ts configuredAppUrl()` shared by seo.ts and shopify.server.ts: canonical/og/sitemap/robots use the
+  configured URL (incl. Render/Fly defaults), never a client Host header. Test: `test/unit/review-r4-public-origin.test.ts`,
+  `test/integration/review-r4-install-clicks.test.ts`, `funnel.test.ts` (sends the cookie now). Check: canonical tags on
+  a Render/Fly deploy are https and your domain.
+- **W2-12 slice 2** (merged 4c41ef2): `/guides/shopify-chargeback-vs-refund`, `/guides/friendly-fraud-shopify`; due-date
+  wording in 5 places of `guides.ts` + `guides._index.tsx` now matches Shopify's help center. Test `guides.test.ts`.
+- **Cleanup r3 part 1** (merged 6d1ae28): `messageOf` wording per source (Shopify / database / other; `errors.test.ts`);
+  removed prettier + `.prettierignore`, `@shopify/api-codegen-preset` + `.graphqlrc.ts` (lockfile −220 packages);
+  declared `graphql` and `@shopify/app-bridge-types ^0.7.4`. Test: fresh install, `pnpm graphql:check`, typecheck.
+  (Strike these from the "Left for later" list under cleanup round 2.)
+- **Fable R1 fixes** (`t3/review-background-data-lifecycle`, merged bd9c6a1): Pro auto-draft goes through
+  `prepareDispute` and holds `prepare:<id>` (no second draft when the merchant clicks Prepare at the same moment; busy →
+  job retries); a redelivered `disputes/create` still counts as new (auto-draft not lost after a failed first try); the
+  disputes webhook stores a dispute even when the library gives no Admin client (stale offline token), keyed on our own
+  shop row. Tests in `test/integration/review-r1-*.test.ts`. Dev store: create a dispute on Pro and click Prepare while
+  the job runs → one draft.
+- **Fable R3 fixes** (`t3/review-email-timing-bugs`, merged 66cf724): the deadline digest only says "the evidence pack
+  and a draft are waiting" when they exist (mixed lists mark "Draft ready."); the first email about a dispute waits until
+  its webhook job has run (no "No order" arrival email). Tests `test/*/review-r3-*.test.ts`.
+- **W2-8 slice 2** (`t3/shop-time-zone`, merged e70b992; conflict with R3 resolved by keeping both): `dueByText(due,
+  zone)` in deadline.ts; Inbox rows and the dispute page show "by Dec 10, 11:59 PM EST"; deadline/welcome emails add
+  "(by …)"; outcome emails date in shop zone and "recovered in 2026" counts from the shop's Jan 1; monthly summary covers
+  the shop's own month and waits until it ends there. Shops with no zone behave as before. Tests: unit deadline,
+  alerts, outcome-email; integration summary (Tokyo/Toronto), welcome-email, outcome-email, merchant-ux. Risk: the
+  inbox deadline cell may wrap on narrow screens (not seen in a browser).
+- **W2-5 slice 2** (`t3/attach-evidence-packet`, merged a22b0d0): see "Owner decisions". `attach.server.ts` stages an
+  upload, POSTs the PDF, adds it to the dispute evidence on API 2027-01 only (per-call `apiVersion` in
+  admin-client.ts), never submits, takes the Submit lock, replaces an earlier copy with the same filename, refuses
+  >50 pages or ≥4 MB total, explains a missing scope. Routes `/app/disputes/:id/attach-packet` + demo twin; button only
+  with the flag. Tests: `test/integration/attach-packet.test.ts`, `test/unit/admin-client.test.ts`,
+  `mock-admin-calls`; `pnpm graphql:check` 15/15. Risk: one extra GET per dispute page view even with the flag off.
+- **W2-14 slice 2** (merged a9e6d07): `/guides` and every guide on the accessible `PublicPage` frame; 44px breadcrumbs
+  and link lists; `public-a11y.test.ts` renders every guide. Builder's axe run on 4 guide pages at 360/375 light/dark:
+  0 violations, no sideways scroll.
 
 ---
 

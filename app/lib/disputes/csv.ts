@@ -80,7 +80,7 @@ export function csvRow(d: CsvDispute): string[] {
 /** The whole file: a BOM so Excel reads UTF-8, a header row, CRLF line ends. */
 export function disputesCsv(rows: CsvDispute[]): string {
   const lines = [[...CSV_HEADER], ...rows.map(csvRow)].map((cells) => cells.map(csvCell).join(","));
-  return `﻿${lines.join("\r\n")}\r\n`;
+  return `\uFEFF${lines.join("\r\n")}\r\n`;
 }
 
 export function csvFilename(now = new Date()): string {

@@ -36,7 +36,7 @@ export default function ReasonCodes() {
         </p>
         <h1 className={styles.name}>What does my chargeback reason code mean?</h1>
         <p className={styles.pitch}>
-          Shopify's dispute email names a reason and, often, the card network's code: 10.4, 13.1, 4853, F29. Find yours
+          Shopify&apos;s dispute email names a reason and, often, the card network&apos;s code: 10.4, 13.1, 4853, F29. Find yours
           below to see what the cardholder told their bank and what evidence wins it.
         </p>
         <form method="get" action="/reason-codes" className={styles.form} style={{ margin: "24px auto 0" }}>
@@ -50,7 +50,7 @@ export default function ReasonCodes() {
         </form>
         {notFound ? (
           <p className={styles.small} role="status" style={{ marginTop: 12 }}>
-            We don't have a page for “{notFound}” yet. Check the network below, or read the guide for the reason
+            We don&apos;t have a page for “{notFound}” yet. Check the network below, or read the guide for the reason
             Shopify shows.
           </p>
         ) : null}

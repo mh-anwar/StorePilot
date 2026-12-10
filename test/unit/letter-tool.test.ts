@@ -57,7 +57,7 @@ function sloppy(text: string) {
     /\bnull\b/,
     /NaN/,
     /\[object/,
-    /  /, // double spaces
+    / {2}/, // double spaces
     / [.,]/, // space before punctuation
     /\.\./, // doubled full stops
     /,\./,
@@ -139,6 +139,7 @@ describe("response letter generator", () => {
   it("strips control characters, collapses whitespace and caps length", () => {
     const r = generateLetter({ ...BLANK, storeName: "  Acme\u0000\u202E  \n\t Shop  ", contactNotes: "word ".repeat(1000) });
     expect(r.letter).toContain("Sincerely,\nAcme Shop");
+    // eslint-disable-next-line no-control-regex -- checking that NUL never reaches the letter
     expect(r.letter).not.toMatch(/[\u0000\u202E]/);
     expect(r.letter.length).toBeLessThan(4000);
   });

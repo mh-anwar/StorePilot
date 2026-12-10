@@ -22,7 +22,7 @@ it("the CSV export only contains the requesting store's disputes", async () => {
   expect(res.headers.get("Content-Type")).toMatch(/text\/csv/);
   expect(res.headers.get("Content-Disposition")).toMatch(/attachment; filename="storepilot-disputes-\d{4}-\d{2}-\d{2}\.csv"/);
   const text = await res.text();
-  const lines = text.replace(/^﻿/, "").trimEnd().split("\r\n");
+  const lines = text.replace(/^\uFEFF/, "").trimEnd().split("\r\n");
   expect(lines[0]).toBe(CSV_HEADER.join(","));
   expect(lines.length - 1).toBe(await prisma.dispute.count({ where: { shopId: a.shop.id } }));
   expect(text).not.toContain("#OTHER");

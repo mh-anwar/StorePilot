@@ -5,7 +5,7 @@ import type { Dispute } from "@prisma/client";
 import prisma from "../../db.server";
 import { planFor } from "../billing/plans";
 import { logActivity, type StoreContext } from "../context.server";
-import { PlanLimitError, UserFacingError } from "../errors";
+import { UserFacingError } from "../errors";
 import {
   fetchDispute,
   fetchOrder,

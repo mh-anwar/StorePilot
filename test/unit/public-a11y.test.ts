@@ -19,7 +19,6 @@ import * as reasonCodes from "../../app/routes/reason-codes._index";
 import * as letter from "../../app/routes/tools.response-letter/route";
 import * as fight from "../../app/routes/tools.should-i-fight/route";
 import { GUIDES } from "../../app/lib/guides";
-import { NETWORK_CODES } from "../../app/lib/disputes/network-codes";
 
 type RouteModule = { default: ComponentType; loader?: unknown };
 

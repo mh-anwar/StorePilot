@@ -22,7 +22,7 @@ const base: CsvDispute = {
 function parse(csv: string): string[][] {
   // Good enough for these fixtures: no embedded newlines.
   return csv
-    .replace(/^﻿/, "")
+    .replace(/^\uFEFF/, "")
     .trimEnd()
     .split("\r\n")
     .map((line) => {
