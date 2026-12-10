@@ -36,6 +36,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 const NAV = [
   { href: "/demo", label: "Disputes" },
+  { href: "/demo/insights", label: "Insights" },
   { href: "/demo/settings", label: "Settings" },
   { href: "/demo/billing", label: "Plans" },
 ];
