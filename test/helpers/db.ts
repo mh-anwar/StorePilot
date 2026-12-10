@@ -11,6 +11,7 @@ export async function resetDb() {
   await prisma.session.deleteMany();
   await prisma.jobLock.deleteMany();
   await prisma.funnelEvent.deleteMany();
+  await prisma.job.deleteMany();
 }
 
 export { prisma };

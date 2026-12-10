@@ -4,6 +4,7 @@
 import type { Dispute } from "@prisma/client";
 import prisma from "../../db.server";
 import { planFor } from "../billing/plans";
+import { UserFacingError } from "../errors";
 import { logActivity, type StoreContext } from "../context.server";
 import { fetchAllDisputes, fetchDispute } from "../shopify/api.server";
 import { disputeFromWebhook, type DisputeWebhookPayload } from "../shopify/normalize";
@@ -139,9 +140,49 @@ export async function syncDisputes(ctx: StoreContext) {
 }
 
 /**
- * disputes/create and disputes/update. The webhook body is the REST shape and
- * lacks the evidence id, so we re-read the dispute over GraphQL and fall back
- * to the payload if that fails (the next sync fills the gap).
+ * Pro (and shops that left auto-draft on): have the pack ready before the
+ * merchant opens the app. Only for a dispute we just learned about that still
+ * needs a response. Skipped if a draft already exists, so a job that runs
+ * twice (a crash after drafting) doesn't write a second version.
+ *
+ * `onError: "swallow"` logs and moves on (a failed auto-draft is not worth
+ * failing the webhook for). `"rethrow"` lets the job queue retry errors that
+ * might be transient; errors written for the merchant (plan limit, no order)
+ * never are, so those are always swallowed.
+ */
+async function autoDraftIfDue(
+  ctx: StoreContext,
+  row: Dispute,
+  created: boolean,
+  onError: "swallow" | "rethrow" = "swallow",
+) {
+  const plan = planFor(ctx.shop.plan);
+  if (!(created && plan.autoDraft && ctx.shop.autoDraft && row.status === "NEEDS_RESPONSE")) return false;
+  if ((await prisma.evidenceDraft.count({ where: { disputeId: row.id } })) > 0) return false;
+  try {
+    if (!row.snapshotAt) await buildPack(ctx, row.id);
+    await draftEvidence(ctx, row.id);
+    return true;
+  } catch (error) {
+    if (onError === "rethrow" && !(error instanceof UserFacingError)) throw error;
+    console.warn(`[webhook] auto-draft skipped for ${row.id}`, error);
+    return false;
+  }
+}
+
+/** Stores a dispute and logs what changed. The one path for webhooks, jobs and reconciliation. */
+export async function recordDispute(ctx: StoreContext, remote: RemoteDispute): Promise<UpsertResult> {
+  const result = await upsertDispute(ctx, remote);
+  await logChanges(ctx, result);
+  return result;
+}
+
+/**
+ * disputes/create and disputes/update, all in one go (the demo and tests).
+ * The webhook body is the REST shape and lacks the evidence id, so we re-read
+ * the dispute over GraphQL and fall back to the payload if that fails (the
+ * next sync fills the gap). The live webhook route splits this in two:
+ * acceptDisputeWebhook in the request, finishDisputeWebhook in a job.
  */
 export async function handleDisputeWebhook(ctx: StoreContext, payload: DisputeWebhookPayload) {
   const fromPayload = disputeFromWebhook(payload);
@@ -151,19 +192,53 @@ export async function handleDisputeWebhook(ctx: StoreContext, payload: DisputeWe
   } catch (error) {
     console.warn(`[webhook] could not re-read ${fromPayload.id}; using payload`, error);
   }
-  const result = await upsertDispute(ctx, remote);
-  await logChanges(ctx, result);
-
-  // Pro (and shops that left auto-draft on): have the pack ready before the
-  // merchant opens the app.
-  const plan = planFor(ctx.shop.plan);
-  if (result.created && plan.autoDraft && ctx.shop.autoDraft && result.row.status === "NEEDS_RESPONSE") {
-    try {
-      await buildPack(ctx, result.row.id);
-      await draftEvidence(ctx, result.row.id);
-    } catch (error) {
-      console.warn(`[webhook] auto-draft skipped for ${result.row.id}`, error);
-    }
-  }
+  const result = await recordDispute(ctx, remote);
+  await autoDraftIfDue(ctx, result.row, result.created);
   return result;
+}
+
+/**
+ * The fast half of a webhook: store what the payload says (no Shopify calls),
+ * so the dispute shows up at once and Shopify gets its 200 in milliseconds.
+ * Only needs the shop, not an Admin API client.
+ */
+export async function acceptDisputeWebhook(ctx: Pick<StoreContext, "shop">, payload: DisputeWebhookPayload) {
+  return recordDispute(ctx as StoreContext, disputeFromWebhook(payload));
+}
+
+export interface FinishInput {
+  shopifyId: string;
+  /** acceptDisputeWebhook created the row (so this is a new dispute). */
+  created: boolean;
+}
+
+/**
+ * The slow half, run by the job queue: re-read the dispute over GraphQL (for
+ * the evidence id, order name and the latest status), then auto-draft a new
+ * dispute. `lastAttempt` decides what a failed re-read does: throw so the
+ * queue retries, or on the last try carry on with what the payload gave us,
+ * as handleDisputeWebhook always has.
+ */
+export async function finishDisputeWebhook(
+  ctx: StoreContext,
+  input: FinishInput,
+  opts: { lastAttempt?: boolean } = {},
+) {
+  let result: UpsertResult | null = null;
+  try {
+    const remote = await fetchDispute(ctx.admin, input.shopifyId);
+    if (remote) result = await recordDispute(ctx, remote);
+  } catch (error) {
+    if (!opts.lastAttempt) throw error;
+    console.warn(`[webhook] could not re-read ${input.shopifyId}; using payload`, error);
+  }
+  const row =
+    result?.row ??
+    (await prisma.dispute.findUnique({
+      where: { shopId_shopifyId: { shopId: ctx.shop.id, shopifyId: input.shopifyId } },
+    }));
+  if (!row) return { row: null, drafted: false };
+  const created = input.created || Boolean(result?.created);
+  const drafted = await autoDraftIfDue(ctx, row, created, opts.lastAttempt ? "swallow" : "rethrow");
+  return { row, drafted };
 }

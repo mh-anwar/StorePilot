@@ -122,6 +122,7 @@ distributed; Shopify doesn't allow Billing API charges from custom-distribution 
 | `ALERTS_FROM_EMAIL` | with Resend | Sender address on a domain verified in Resend, e.g. `StorePilot <alerts@yourdomain.com>` |
 | `DEADLINE_ALERTS` | no | `off` stops the built-in hourly alert run |
 | `CRON_SECRET` | no | Enables `GET/POST /cron/deadlines` (with `Authorization: Bearer <secret>`) to trigger an alert run from an outside scheduler. If a run is already going it answers `200 {"skipped":"locked"}` and sends nothing |
+| `JOBS` | no | `off` stops the built-in background worker (jobs wait in the database until it is back on); `inline` runs each webhook's job before answering, for debugging |
 
 ### Deadline alerts
 
@@ -149,6 +150,17 @@ retried a couple of times; a rejected address stops that month's summary, or
 that deadline alert, from being retried and is noted in the store's activity
 log. The "Send test email"
 button in Settings never sends from the public demo.
+
+### Background jobs
+
+Dispute webhooks answer Shopify right away: they save the dispute and queue the
+rest (reading it again from Shopify, building the evidence pack, the Pro
+auto-draft) in the `Job` table. A worker inside the server runs queued jobs
+within a few seconds, retries failures with backoff (30 s, 1 min, 2 min, 4 min,
+then gives up), and picks a job up again if the server died mid-run. Once an hour
+it also re-reads every open or under-review dispute, so a won or lost decision
+still shows up if its webhook never arrived. `/healthz` shows how many jobs are
+waiting and how late the oldest one is.
 
 ## Updating
 

@@ -189,3 +189,29 @@ model FunnelEvent {
 
   @@index([at])
 }
+
+// Durable background work (app/lib/jobs). A webhook stores the dispute and
+// queues the slow part (re-read, evidence pack, auto-draft) here, so it can
+// answer Shopify in milliseconds. A worker in the app process claims jobs with
+// a lease (lockedUntil); a crashed run's lease expires and the job runs again.
+// No customer data in payload: ids and flags only.
+model Job {
+  id          String    @id @default(cuid())
+  shopId      String?   // null for app-wide jobs (the hourly reconcile)
+  kind        String    // dispute.process | reconcile
+  payload     String    @default("{}") // JSON
+  // Same key = same job. Webhooks use the delivery id, so a redelivery is ignored.
+  dedupeKey   String?   @unique
+  status      String    @default("queued") // queued | running | done | failed
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  runAfter    DateTime  @default(now())
+  lastError   String?
+  lockedUntil DateTime?
+  lockedBy    String?   // worker id of the current lease holder
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAfter])
+  @@index([shopId])
+}
