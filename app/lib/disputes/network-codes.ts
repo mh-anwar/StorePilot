@@ -588,3 +588,32 @@ export function codesByNetwork(): Array<{ network: CardNetwork; name: string; co
 export function codeLabel(c: NetworkCode): string {
   return `${NETWORK_NAMES[c.network]} ${c.code}`;
 }
+
+/** What every code page says about deadlines: Shopify's date is the one that counts. */
+export const DEADLINE_NOTE =
+  "Shopify shows a response deadline on the dispute page and in its email, usually 7 to 21 days after the dispute opens. The card network's own time limits are longer, but Shopify's date is the one that counts: after it, Shopify can't send your evidence and the dispute is closed as lost.";
+
+/** schema.org Article + FAQ for a code page. "<" is escaped so the JSON can't close its script tag. */
+export function networkCodeJsonLd(c: NetworkCode, url: string): string {
+  const label = codeLabel(c);
+  return JSON.stringify({
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Article",
+        headline: `${label} chargeback: ${c.name}`,
+        description: c.claim,
+        url,
+        publisher: { "@type": "Organization", name: "StorePilot" },
+      },
+      {
+        "@type": "FAQPage",
+        mainEntity: [
+          { q: `What does ${label} mean?`, a: `${c.title}. ${c.claim}` },
+          { q: `What evidence wins a ${label} dispute?`, a: c.evidence.join(". ") + "." },
+          { q: `How long do I have to respond to a ${label} dispute on Shopify?`, a: DEADLINE_NOTE },
+        ].map(({ q, a }) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
+      },
+    ],
+  }).replace(/</g, "\\u003c");
+}

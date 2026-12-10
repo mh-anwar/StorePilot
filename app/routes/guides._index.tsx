@@ -68,6 +68,9 @@ export default function Guides() {
         <a className={styles.link} href="/tools/response-letter">
           Letter generator
         </a>
+        <a className={styles.link} href="/reason-codes">
+          Reason codes
+        </a>
         <a className={styles.link} href="/privacy">
           Privacy
         </a>

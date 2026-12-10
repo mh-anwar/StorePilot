@@ -79,3 +79,48 @@ describe("network reason codes", () => {
     expect(codeLabel(networkCodeBySlug("amex-f29")!)).toBe("American Express F29");
   });
 });
+
+describe("reason code pages", () => {
+  it("are all in the sitemap, with the index", async () => {
+    const { sitemapXml } = await import("../../app/routes/sitemap[.]xml");
+    const xml = sitemapXml("https://storepilot.example");
+    expect(xml).toContain("<loc>https://storepilot.example/reason-codes</loc>");
+    for (const c of NETWORK_CODES) expect(xml).toContain(`<loc>https://storepilot.example/reason-codes/${c.slug}</loc>`);
+  });
+
+  it("structured data is an Article plus FAQ that can't break out of its script tag", async () => {
+    const { networkCodeJsonLd } = await import("../../app/lib/disputes/network-codes");
+    const c = { ...networkCodeBySlug("visa-10-4")!, claim: "A </script> claim" };
+    const json = networkCodeJsonLd(c, "https://storepilot.example/reason-codes/visa-10-4");
+    expect(json).not.toContain("</script>");
+    const data = JSON.parse(json);
+    expect(data["@graph"].map((x: { "@type": string }) => x["@type"])).toEqual(["Article", "FAQPage"]);
+    expect(data["@graph"][1].mainEntity[0].name).toBe("What does Visa 10.4 mean?");
+  });
+
+  it("the lookup box redirects to a known code and reports an unknown one", async () => {
+    const { loader } = await import("../../app/routes/reason-codes._index");
+    const call = (qs: string) => loader({ request: new Request(`https://storepilot.example/reason-codes${qs}`), params: {}, context: {} } as never);
+    let thrown: unknown;
+    try {
+      call("?code=Visa+10.4");
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(Response);
+    expect((thrown as Response).headers.get("Location")).toBe("/reason-codes/visa-10-4");
+    expect(call("?code=zzz")).toMatchObject({ notFound: "zzz" });
+    expect(call("")).toMatchObject({ notFound: null });
+  });
+
+  it("detail pages 404 on unknown slugs and link a real guide", async () => {
+    const { loader } = await import("../../app/routes/reason-codes.$slug");
+    const call = (slug: string) => loader({ request: new Request(`https://storepilot.example/reason-codes/${slug}`), params: { slug }, context: {} } as never);
+    await expect(call("visa-99-9")).rejects.toMatchObject({ status: 404 });
+    const data = await call("mastercard-4853");
+    expect(data.label).toBe("Mastercard 4853");
+    expect(data.guide.slug).toBe("general-dispute");
+    // 4853 covers several Shopify reasons: each gets its own guide link.
+    expect(data.alsoGuides.map((g) => g.slug)).toEqual(["product-not-received", "product-unacceptable", "credit-not-processed", "subscription-cancelled"]);
+  });
+});
