@@ -101,7 +101,7 @@ async function main() {
     await page.getByText(/submitted\. The bank usually decides/).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
     await page.reload();
     await settle(page);
-    check(await page.getByText("Evidence submitted").filter({ visible: true }).first().isVisible(), "dispute shows as submitted");
+    check(await page.getByText("Response submitted to the bank").filter({ visible: true }).first().isVisible(), "dispute shows as submitted");
     const submittedLetter = await page.getByLabel("Rebuttal letter").inputValue();
     check(submittedLetter.includes("arrived."), "the edited letter is what was submitted");
 

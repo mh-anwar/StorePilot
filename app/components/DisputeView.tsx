@@ -60,6 +60,9 @@ export interface DetailData {
   planAllowsAi: boolean;
   outOfPacks: boolean;
   packsLimit: number | null;
+  /** The open dispute to answer after this one, for the after-submit banner. */
+  nextOpenDisputeId?: string | null;
+  nextOpenDisputeOrder?: string | null;
   isDemo: boolean;
 }
 
@@ -157,7 +160,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
 
       <s-stack gap="base">
         <Flash result={fetcher.data} base={base} />
-        <StatusBanner data={data} />
+        <StatusBanner data={data} base={base} />
         {editable && data.outOfPacks && !fetcher.data ? (
           <s-banner tone="warning" heading="Your evidence packs for this month are used up">
             <s-stack gap="small-200">
@@ -523,16 +526,11 @@ function normalizeForSubmit(fields: Fields): Record<string, string> {
   return out;
 }
 
-function StatusBanner({ data }: { data: DetailData }) {
+function StatusBanner({ data, base }: { data: DetailData; base: string }) {
   const d = data.dispute;
   if (d.status === "WON") return <s-banner tone="success" heading="You won this dispute">The funds were returned to your payout balance.</s-banner>;
   if (d.status === "LOST") return <s-banner tone="critical" heading="This dispute was lost">The bank sided with the cardholder.</s-banner>;
-  if (d.status === "UNDER_REVIEW")
-    return (
-      <s-banner tone="info" heading="Evidence submitted">
-        {`Sent ${formatDate(d.evidenceSentOn)}. Banks usually decide within 60-75 days; StorePilot updates this page when Shopify does.`}
-      </s-banner>
-    );
+  if (d.status === "UNDER_REVIEW") return <SubmittedBanner data={data} base={base} />;
   if (d.status === "NEEDS_RESPONSE" && d.hoursLeft !== null && d.hoursLeft < 0)
     return <s-banner tone="critical" heading="The evidence deadline has passed">Shopify no longer accepts a response for this dispute.</s-banner>;
   if (d.decision === "ACCEPT")
@@ -544,6 +542,42 @@ function StatusBanner({ data }: { data: DetailData }) {
       </s-banner>
     );
   return null;
+}
+
+/**
+ * After a submit: what happens next, what was sent, and the next dispute to
+ * answer, so the merchant isn't left on a finished page wondering what now.
+ */
+function SubmittedBanner({ data, base }: { data: DetailData; base: string }) {
+  const d = data.dispute;
+  // Evidence can also be submitted from Shopify admin; then no draft here carries a submittedAt.
+  const sent = data.drafts.find((v) => v.submittedAt);
+  const nextHref = data.nextOpenDisputeId ? `${base}/disputes/${data.nextOpenDisputeId}` : null;
+  return (
+    <s-banner tone="success" heading="Response submitted to the bank">
+      <s-stack gap="small-200">
+        <s-text>
+          {sent
+            ? `StorePilot sent response v${sent.version} on ${formatDate(sent.submittedAt)}.`
+            : `Evidence was sent on ${formatDate(d.evidenceSentOn)}.`}
+        </s-text>
+        <s-text>
+          The bank decides next, usually within 60-75 days. You don&apos;t need to do anything until then. When Shopify
+          reports the outcome it shows on this page, and in your monthly summary email if that&apos;s switched on.
+        </s-text>
+        {nextHref ? (
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-button variant="primary" href={nextHref}>
+              {`Answer the next one${data.nextOpenDisputeOrder ? `: ${data.nextOpenDisputeOrder}` : ""}`}
+            </s-button>
+            <s-link href={base}>Back to disputes</s-link>
+          </s-stack>
+        ) : (
+          <s-text color="subdued">No other dispute needs a response right now.</s-text>
+        )}
+      </s-stack>
+    </s-banner>
+  );
 }
 
 function Row({ label, value, badge }: { label: string; value?: string; badge?: { text: string; tone?: string } }) {
