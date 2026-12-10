@@ -14,9 +14,12 @@ import type { DisputeWebhookPayload } from "../lib/shopify/normalize";
 import { authenticate } from "../shopify.server";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { shop, admin, payload, topic, webhookId } = await authenticate.webhook(request);
-  // No admin context means the app was uninstalled; nothing to do.
-  if (!admin) return new Response();
+  const { shop, payload, topic, webhookId } = await authenticate.webhook(request);
+  // Our own shop row says whether the app is installed. The library's `admin`
+  // is no test for that: it is also missing when the shop's offline token
+  // can't be refreshed (a store nobody opened for 90 days), and that store
+  // still needs to hear about its dispute. Storing it needs no Admin API; the
+  // job looks for a client itself.
   const shopRow = await prisma.shop.findUnique({ where: { domain: shop } });
   if (!shopRow || shopRow.uninstalledAt) return new Response();
 
