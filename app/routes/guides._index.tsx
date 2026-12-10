@@ -3,7 +3,7 @@ import { useLoaderData } from "react-router";
 import { reasonLabel } from "../lib/disputes/evidence";
 import { cardTitle, GUIDE_GROUPS, GUIDES, pillarGuide } from "../lib/guides";
 import { breadcrumbData, jsonLd, pageMeta, publicOrigin } from "../lib/seo";
-import { FooterNav, TopNav } from "./_index/site-nav";
+import { PublicPage } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 const TITLE = "Shopify chargeback guides: what evidence wins each dispute | StorePilot";
@@ -22,9 +22,7 @@ export default function Guides() {
   const { breadcrumbs } = useLoaderData<typeof loader>();
   const pillar = pillarGuide();
   return (
-    <main className={styles.page}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbs }} />
-      <TopNav />
+    <PublicPage path="/guides" before={<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbs }} />}>
       <section className={styles.hero}>
         <p className={styles.eyebrow}>Chargeback guides</p>
         <h1 className={styles.name}>Got a chargeback on Shopify? Start here.</h1>
@@ -73,7 +71,6 @@ export default function Guides() {
           </div>
         </section>
       ))}
-      <FooterNav skip="/guides" />
-    </main>
+    </PublicPage>
   );
 }

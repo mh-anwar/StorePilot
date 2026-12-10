@@ -20,7 +20,7 @@ import {
 import { formatDay } from "../lib/letter-tool";
 import { canonicalUrl, pageMeta, publicOrigin } from "../lib/seo";
 import { CopyBox } from "./_index/copy-box";
-import { FooterNav, TopNav } from "./_index/site-nav";
+import { PublicPage } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
@@ -71,11 +71,16 @@ export default function GuidePage() {
   const { guide, related, others, jsonLd, faqJsonLd, breadcrumbs, example, reasonList, dates, demoHref } = useLoaderData<typeof loader>();
   const headings = guide.headings ?? {};
   return (
-    <main className={styles.page}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbs }} />
-      {faqJsonLd ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: faqJsonLd }} /> : null}
-      <TopNav />
+    <PublicPage
+      path={guidePath(guide)}
+      before={
+        <>
+          <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
+          <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbs }} />
+          {faqJsonLd ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: faqJsonLd }} /> : null}
+        </>
+      }
+    >
       <article className={styles.section}>
         <nav aria-label="Breadcrumb" className={styles.crumbs}>
           <a className={styles.link} href="/guides">
@@ -323,7 +328,7 @@ export default function GuidePage() {
             <h2 className={styles.h2} style={{ textAlign: "left", marginTop: 48 }}>
               Read next
             </h2>
-            <ul className={styles.features}>
+            <ul className={`${styles.features} ${styles.linklist}`}>
               {related.map((o) => (
                 <li key={o.slug}>
                   <a className={styles.link} href={`/guides/${o.slug}`}>
@@ -338,7 +343,7 @@ export default function GuidePage() {
         <h2 className={styles.h2} style={{ textAlign: "left", marginTop: 48 }}>
           {guide.pillar ? "More guides" : "All chargeback guides"}
         </h2>
-        <ul className={styles.features}>
+        <ul className={`${styles.features} ${styles.linklist}`}>
           {others.map((o) => (
             <li key={o.slug}>
               <a className={styles.link} href={`/guides/${o.slug}`}>
@@ -348,7 +353,6 @@ export default function GuidePage() {
           ))}
         </ul>
       </article>
-      <FooterNav />
-    </main>
+    </PublicPage>
   );
 }
