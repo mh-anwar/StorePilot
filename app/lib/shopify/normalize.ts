@@ -236,6 +236,8 @@ export interface RawShop {
   name: string;
   email: Maybe<string>;
   currencyCode: string;
+  /** "America/Toronto". Optional so fixtures written before it still type-check. */
+  ianaTimezone?: Maybe<string>;
   shopPolicies: Array<{ type: string; body: string }>;
 }
 
