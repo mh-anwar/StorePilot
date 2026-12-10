@@ -283,6 +283,37 @@ Schema for wave 2 added once by the lead (0029e2b, migration `20261210180000_wav
 - Risks: in the demo a job that loses the claim race retries 30 s later without the in-memory Admin API, so that row
   shows "Preparing…" then no draft (Prepare all offers it again); job activity is logged as "system".
 
+### Practice disputes inside the embedded app (W2-3, branch `t3/embedded-practice-disputes`, merged 19c6908; links 5290ebf)
+- `/app/practice`: the real Inbox and DisputeView on a per-shop sample store (`practice-<sha256(domain)[:32]>.storepilot.local`,
+  `isDemo`), banner "Practice mode: sample disputes, nothing is sent to Shopify or the bank" with New sample chargeback /
+  Skip ahead: the bank decides / Reset practice / Back to your disputes (`app.practice.simulate.tsx`). CSV and packet
+  routes too; `app.practice.$.tsx` sends settings/billing links to the real pages. Practice stores skip the demo seed
+  rate limit, never write funnel events, never email, and work with `DEMO_MODE=off`. Swept after 12 h / a day idle.
+- Lead wiring (5290ebf): the empty real inbox shows "Practice on sample disputes" (was: "See a sample dispute" → /demo in
+  a new tab); the setup guide links to practice once the first-dispute step is done or absent. Not in the demo/practice.
+- Test: `sp-check pnpm exec vitest run -c vitest.integration.config.ts test/integration/practice.test.ts test/integration/demo-isolation.test.ts test/integration/demo.test.ts`
+  (20: 401 without session, one store per shop, full loop, real shop untouched incl. usage/CSV/funnel/emails, reset only
+  your own, sweep never removes a real shop, other shop's practice dispute unreachable).
+- Dev store: open /app/practice, press all three banner buttons (fetch with session token), download CSV + PDF, load
+  `/app/practice/disputes/<old id>` as a full page (should land on the practice inbox still signed in), check the empty
+  inbox button and the setup-guide link. Decide whether practice "Settings" should open real settings.
+- Copy to check: fixture store name shows; actor `demo@storepilot.app`; heading "Disputes"; "Sync from Shopify" in
+  practice only re-syncs samples.
+
+### One free Claude draft on Free + plans copy (W2-2, branch `t3/free-ai-draft-trial` from giedi-prime, merged aab635f)
+- `draft/ai-trial.ts` (rule) + `ai-trial.server.ts`: `claimAiTrial` sets `Shop.aiTrialUsedAt` with `updateMany where null`
+  before calling Claude (one winner among concurrent drafts); `returnAiTrial` on fallback/timeout/rejection/save error.
+  Free's trial uses Growth's model. Demo never calls Claude unless `DEMO_AI=on`.
+- Dispute page `AiTrialNote.tsx`: after the trial draft an info banner + See plans; later Free template drafts say
+  "Growth would have Claude write this one". Plans page: Growth "Most stores choose this", "Pays for itself with one win
+  over $29"; "Claude writes every response" (Pro: "with a stronger model"); Free "Template drafts, plus one free draft
+  written by Claude". README plan table + `docs/APP_STORE_LISTING.md` match; `listing.test.ts` checks no plan names a model.
+- Test: `sp-check pnpm exec vitest run test/unit/ai-trial.test.ts test/unit/listing.test.ts` and integration
+  `test/integration/ai-trial.test.ts` (9: exactly one AI draft, 3 concurrent → 1 Claude call, error/refusal/rejection
+  return the trial, no key keeps it, paid plans never touch it, demo calls Claude 0 times).
+- Needs a real key: quality of the trial draft; real 45 s timeout returning the trial. Store downgraded from Growth that
+  never used the trial still gets one (accepted).
+
 ---
 
 # Handoff: ultra pass (branch `t3/ultra-dec3`, 2026-12-03)
