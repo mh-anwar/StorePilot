@@ -1,11 +1,21 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { data, useLoaderData } from "react-router";
+import { data, redirect, useLoaderData } from "react-router";
 import { Inbox } from "../components/Inbox";
-import { demoContext, demoHeaders } from "../lib/demo/demo.server";
+import { demoContext, demoDisputeForReason, demoHeaders } from "../lib/demo/demo.server";
 import { inboxAction, inboxLoader } from "../lib/handlers.server";
 
-export const loader = async ({ request }: LoaderFunctionArgs) =>
-  data(await inboxLoader(await demoContext(request), request), { headers: demoHeaders(request) });
+export const loader = async ({ request }: LoaderFunctionArgs) => {
+  const ctx = await demoContext(request);
+  // Links from guides and tools (lib/demo/links.ts demoLinkFor) open the
+  // dispute with that reason; with no match the visitor gets the inbox.
+  const url = new URL(request.url);
+  const reason = url.searchParams.get("reason");
+  if (reason) {
+    const id = await demoDisputeForReason(ctx, reason);
+    if (id) return redirect(`/demo/disputes/${id}`, { headers: demoHeaders(request) });
+  }
+  return data(await inboxLoader(ctx, request), { headers: demoHeaders(request) });
+};
 export const action = async ({ request }: ActionFunctionArgs) =>
   data(await inboxAction(await demoContext(request), request), { headers: demoHeaders(request) });
 
