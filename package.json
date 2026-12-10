@@ -30,7 +30,8 @@
     "test:all": "pnpm test && pnpm test:integration && pnpm test:e2e",
     "walkthrough": "tsx scripts/demo-walkthrough.ts",
     "screenshots:listing": "tsx scripts/listing-screenshots.ts",
-    "setup": "prisma generate && prisma migrate deploy"
+    "setup": "prisma generate && prisma migrate deploy",
+    "graphql:check": "tsx scripts/graphql-check.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
