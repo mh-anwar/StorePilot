@@ -48,8 +48,48 @@ outcome benchmarks, prevention insights page, bulk triage, upgrade-at-moment-of-
   Not ours: a uoft-index `next dev` (1.3 GB, up 1d10h) — mentioned to the owner.
   Advice adopted: targeted vitest files only, typecheck once per batch, no dev servers, one full run at the end.
 
+- **15:15 sietchtabr restarted from overload** (load 150, memory full): six project pushes ran ~15 full tsc/eslint/vitest
+  at once (StorePilot 4). Background test runs of 5 builders were killed; they were woken and re-ran checks.
+  Changes made (15:20):
+  - `/home/pippin/.t3/worktrees/storepilot/bin/sp-check <cmd>`: rsyncs the worktree to giedi-prime
+    (`~/fast-work/storepilot-<worktree>`, no node_modules/.git/build/sqlite), installs deps there once, runs the
+    command in one of 3 StorePilot slots (flock; giedi-prime is shared with Legacy Siege, max 7 heavy there).
+    Remote runner: `bin/sp-run.remote.sh` (copied to `giedi-prime:~/fast-work/sp-run.sh`).
+  - `bin/sp-heavy <cmd>`: local fallback, `flock /tmp/storepilot-heavy.lock nice -n 10`.
+  - Builder rules moved out of /tmp (wiped by the restart) to `/home/pippin/.t3/worktrees/storepilot/BUILDER_RULES.md`:
+    no tsc/vitest/eslint/build on sietchtabr, only touched test files, typecheck once per batch, no sleep loops.
+  - The lead runs one gate per merge (typecheck + unit + integration) on giedi-prime.
+
 ## Changes to test (merged into `push/dec10`)
-_(filled in as each track is merged)_
+
+### Cleanup (branch `t3/cleanup-unused-code-docs`, merged a7312f5) — behaviour unchanged
+- 9693c18 one `apiVersion` constant in shopify.server.ts (keep in step with shopify.app.toml).
+- 1efb645 / 3e6f674 / b53c960 style-only: scopes_update webhook, auth routes, cron.deadlines header comment.
+- 2525719 DIRECTION.md: Pro includes deadline alerts; webhooks also registered over the API.
+- cafcf87 `app/lib/disputes/status.ts` is the one map of status labels (UI + CSV; format.ts re-exports it).
+- 5a3186e `StoreContext.actor` comment mentions "staff".
+- Test: `test/unit/csv.test.ts`, `format.test.ts`; integration `merchant-ux.test.ts`. In /demo: CSV Status column.
+- Candidates found for later (in files builders own now): `OPEN_STATUSES`/`CLOSED_STATUSES` unused in records.server.ts;
+  `ComplianceTopic` unused in gdpr.server.ts; `PaidPlanName` unused in billing/plan-names.ts; DisputeView hardcodes field
+  limits (use `fieldLimit()` / `NOTES_LIMIT`); `.graphqlrc.ts` + `@shopify/api-codegen-preset` unused unless track G uses
+  them; `prettier` devDep has no script; `@shopify/app-bridge-types` in tsconfig types but not in package.json;
+  `days-left.test.ts` could merge into `deadline.test.ts`; errors.ts says "talking to Shopify" for DB errors too (copy).
+
+### Evidence packet PDF (track D, branch `t3/dispute-evidence-packet-pdf`, merged 1ee7b55)
+- `app/lib/disputes/packet/` (model.ts pure; render.server.ts with pdf-lib 1.17.1; packet.server.ts response),
+  routes `app.disputes.$id.packet[.]pdf.tsx`, `demo.disputes.$id.packet[.]pdf.tsx`, "Evidence packet" section on the
+  dispute page (PacketDownload.tsx). Sections ordered per reason; internal data (order note, staff comments, fraud
+  analysis, tags) never included; Letter for USD/CAD/MXN else A4; Latin-1 fonts only (CJK/Cyrillic → "?").
+- Test: `sp-check pnpm exec vitest run test/unit/packet-model.test.ts test/unit/packet-render.test.ts`;
+  `sp-check pnpm exec vitest run -c vitest.integration.config.ts test/integration/packet-route.test.ts` (4/4: own shop
+  PDF, other shop 404, no pack 404, erased 410).
+- Demo: build #1041 → "Download evidence packet (PDF)" → evidence-1041.pdf (lead read the 4-page sample: clean).
+  Also #1047 fraud, #1045 credit not processed, #1039 subscription, #1043 inquiry; no button before a pack exists.
+- Risks / follow-ups: route is a child of `app.disputes.$id` in flat routes (should be a resource route; hit it for real
+  in /demo); a section heading can be left alone at a page bottom (keep-with-next); #1047's packet states AVS/CVV "N"
+  plainly (true, but merchants may upload evidence that hurts them); non-Latin names need an embedded font
+  (`@pdf-lib/fontkit`). **Dev store:** download inside the admin iframe; automatic attach via staged upload +
+  `disputeEvidenceUpdate` file slot is not built (API flow unverified).
 
 ---
 
