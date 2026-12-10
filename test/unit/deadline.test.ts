@@ -24,6 +24,23 @@ describe("hoursLeft", () => {
   });
 });
 
+describe("daysLeft", () => {
+  it.each([
+    [2, 0], // two hours left: due today, not "due tomorrow"
+    [23.9, 0],
+    [24, 1],
+    [47, 1],
+    [72, 3],
+    [-1, -1], // passed an hour ago: past due, not -0 / "due today"
+    [-25, -2],
+  ])("%s hours before the deadline -> %s days left", (hours, days) => {
+    const left = daysLeft(at(hours), now)!;
+    expect(left).toBe(days);
+    expect(Object.is(left, -0)).toBe(false);
+  });
+  it("returns null without a deadline", () => expect(daysLeft(null, now)).toBeNull());
+});
+
 describe("deadlineState", () => {
   it("buckets by hours left", () => {
     expect(deadlineState(null)).toBe("none");
