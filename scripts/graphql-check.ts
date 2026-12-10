@@ -5,7 +5,7 @@
 // renamed or removed field before Shopify does at runtime.
 //
 // The schema is downloaded from Shopify's public schema proxy (the URL
-// @shopify/api-codegen-preset uses) and cached in node_modules/.cache.
+// Shopify's codegen tools use) and cached in node_modules/.cache.
 // Offline: set ADMIN_SCHEMA_FILE to an introspection JSON (or .graphql SDL).
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
