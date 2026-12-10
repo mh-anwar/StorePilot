@@ -61,6 +61,24 @@ Schema for wave 2 added once by the lead (0029e2b, migration `20261210180000_wav
 - Later: W2-8 shop time zone in letters/emails (fields exist; WIP ideas on 71f000e), W2-10 listing screenshots +
   walkthrough, CE 3.0 in the AI prompt, packet route as a resource route, PracticeLink in Inbox empty state + setup guide.
 
+## Wave 2 risk/merge review (Fable, effort high, read-only, on the wave-1 merge)
+10 findings, routed to the Fable review squad to verify + fix with tests (results land under "Changes to test"):
+1. Deadline digest always says "the evidence pack and a draft are waiting" (false on Free/Growth, and on Pro before the
+   job runs) → R3. 2. Submit refused ("Shopify hasn't opened an evidence form") until the queued job fills `evidenceId`
+   → R1. 3. Prepare racing auto-draft writes two drafts (autoDraftIfDue doesn't hold `prepare:<id>`) → R1. 4. Job lease
+   (5 min) can expire mid-draft, no heartbeat → R1. 5. Arrival email can go out before the re-read (no order name) → R3.
+6. `created` flag lost if enqueue throws then redelivery → R1. 7. `JOBS=inline` strands failed jobs → R1.
+8. Customer redact keeps `customerHistory.recent` → R1. 9. Job rows survive shop/redact → R1. 10. `/demo/install`
+   writes a FunnelEvent on every GET → R4. Checked fine: migrations vs schema, old snapshots, demo inline path,
+   shop scoping of new queries, Polaris booleans, welcome email.
+
+Full gate on 777635e (W2-6 merged): typecheck ok, migrations ok, unit 629/629, integration 252/252.
+After W2-4/W2-3/W2-2 + practice links: typecheck ok; targeted unit + integration (handlers-ui, activation, practice,
+ai-trial, bulk-prepare) 52/52.
+
+Owner rule from 16:45: keep the branch landable — builders commit each finished piece, hold at most one unmerged item,
+end their turn per slice; the lead merges on report and updates this file with each merge (added to BUILDER_RULES.md).
+
 ## Platform engineer findings
 - Wave 0 (15:00): nothing hung or orphaned, nothing killed; one build/test at a time; load 0.8/8 cores, 21 GB free.
   Not ours: a uoft-index `next dev` (1.3 GB, up 1d10h) — mentioned to the owner.
@@ -313,6 +331,24 @@ Schema for wave 2 added once by the lead (0029e2b, migration `20261210180000_wav
   return the trial, no key keeps it, paid plans never touch it, demo calls Claude 0 times).
 - Needs a real key: quality of the trial draft; real 45 s timeout returning the trial. Store downgraded from Growth that
   never used the trial still gets one (accepted).
+
+### Cleanup round 2 (branch `t3/remove-merge-duplication`, merged 5580095) — behaviour unchanged except demo links
+- Removed: unused `PaidPlanName`, `FIGHT_REASONS`; `days-left.test.ts` folded into `deadline.test.ts` (8 cases kept).
+- Deduped: DisputeView limits from `fieldLimit()`/`NOTES_LIMIT`; `networkCodeJsonLd` via `jsonLd()`/`ORGANIZATION`;
+  reason-code meta via `pageMeta()` (adds `og:url`, `og:site_name`); calculator, letter tool, reason-code pages use the
+  shared `FooterNav` (optional `className` keeps the letter tool footer hidden in print); one `dollars()` in
+  lib/calculator.ts; guide dates via `formatDay()`; one `plural()` in alerts/email.server.ts.
+- Copy: landing "Every plan emails you too"; deadlines guide says every plan gets arrival + last-day emails; DIRECTION.md
+  and README code map updated.
+- Behaviour change (allowed): demo buttons on guides/reason codes/tools use `demoLinkFor()` → `/demo?...&from=guide|tool&reason=…`
+  opens the matching demo dispute. `from=` counts in /ops/funnel will jump.
+- Test: `sp-check pnpm exec vitest run test/unit/{deadline,demo-tour,network-codes,seo,guides,letter-tool,calculator}.test.ts`.
+  Click `/guides/fraudulent` → Try the live demo → fraudulent dispute; `/reason-codes/visa-10-4` → same; on
+  `/tools/should-i-fight` pick Duplicate → duplicate dispute. Print-preview the letter tool: no footer.
+- Left for later: `safeHttpUrl` duplicated (components/format.ts and packet/model.ts); reason-code pages lack TopNav;
+  exports only used in their own file; unused `OPEN_STATUSES`/`CLOSED_STATUSES` (records.server.ts), `ComplianceTopic`
+  (gdpr.server.ts); unused `.graphqlrc.ts`/`@shopify/api-codegen-preset`(?), `prettier` devDep with no script,
+  `@shopify/app-bridge-types` in tsconfig but not package.json; errors.ts says "talking to Shopify" for DB errors.
 
 ---
 
