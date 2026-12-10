@@ -30,7 +30,7 @@ export default function Guides() {
         <h1 className={styles.name}>Got a chargeback on Shopify? Start here.</h1>
         <p className={styles.pitch}>
           Every dispute has a reason, and each reason needs different evidence. Pick the one in your dispute email.
-          The deadline is usually 7 to 21 days, and a dispute with no response is closed as lost.
+          The deadline is usually 7 to 21 days, and after it you can't add evidence.
         </p>
       </section>
       <section className={styles.section} style={{ paddingTop: 0 }} aria-label="Start here">
