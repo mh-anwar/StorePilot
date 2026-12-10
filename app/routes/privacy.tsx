@@ -179,7 +179,10 @@ export default function Privacy() {
         tracking cookies beyond the session Shopify itself manages. The public
         demo sets one cookie, <code>sp_demo</code>, holding a random id so each
         visitor gets their own demo store. The demo store is deleted after a
-        day without use.
+        day without use. Closing the demo&apos;s guided tour sets a second
+        cookie, <code>sp_tour</code>, that only remembers it is closed. We
+        count a few demo events (opened, response submitted, install clicked)
+        per day, with no IP address, browser details or cookie stored.
       </p>
 
       <h2>Security</h2>

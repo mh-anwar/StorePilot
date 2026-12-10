@@ -33,6 +33,8 @@ export interface MockAdminOptions {
    * read_returns yet, so production can't read returns either.
    */
   deniedExtras?: ExtraKey[];
+  /** Called (and awaited) after evidence is submitted, with the evidence id. The demo counts it. */
+  onSubmit?: (evidenceId: string) => void | Promise<void>;
 }
 
 export interface StoredEvidence {
@@ -53,8 +55,10 @@ export class MockShopifyAdmin implements AdminClient {
   private deniedExtras: Set<ExtraKey>;
   private shop: RawShop;
   private now: () => Date;
+  private onSubmit?: (evidenceId: string) => void | Promise<void>;
 
   constructor(opts: MockAdminOptions = {}) {
+    this.onSubmit = opts.onSubmit;
     const now = opts.now;
     this.now = () => now ?? new Date();
     this.disputes = clone(opts.disputes ?? demoDisputes(now));
@@ -74,7 +78,12 @@ export class MockShopifyAdmin implements AdminClient {
     this.calls.push({ operation, variables: clone(variables) });
     // The public demo keeps one instance for hours; don't let the call log grow without limit.
     if (this.calls.length > MAX_CALLS) this.calls.splice(0, this.calls.length - MAX_CALLS / 2);
-    return this.execute(operation, variables) as T;
+    const result = this.execute(operation, variables);
+    if (operation === "StorePilotEvidenceUpdate" && variables.input && (variables.input as Record<string, unknown>).submitEvidence === true) {
+      const update = (result as { disputeEvidenceUpdate: { userErrors: unknown[] } }).disputeEvidenceUpdate;
+      if (update.userErrors.length === 0) await this.onSubmit?.(String(variables.id));
+    }
+    return result as T;
   }
 
   /** Same as graphql() but returns the full `{data}` / `{errors}` body, for the fake fetch. */

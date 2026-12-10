@@ -14,12 +14,15 @@
 // deleted and reseeded.
 
 import prisma from "../../db.server";
+import { track } from "../funnel.server";
 import type { StoreContext } from "../context.server";
 import { buildPack, draftEvidence } from "../disputes/pack.server";
 import { handleDisputeWebhook, syncDisputes } from "../disputes/sync.server";
 import { refreshShopDetails } from "../shop.server";
 import { incomingDemoDispute } from "./fixtures";
+import { DEMO_LINK_SOURCES, INQUIRY, resolveDemoReason } from "./links";
 import { MockShopifyAdmin, webhookPayloadFor } from "./mock-admin";
+import type { TourFacts } from "./tour";
 import {
   CRAWLER_DEMO_ID,
   demoCookieHeader,
@@ -59,6 +62,8 @@ interface DemoStore {
   admin: MockShopifyAdmin;
   seq: number;
   lastSeen: number;
+  /** The demo shop's row id, once seeded (for the funnel counts). */
+  shopId?: string;
 }
 
 interface Registry {
@@ -133,12 +138,14 @@ function refuseCrawlerWrite(request: Request, id: string) {
 /** This visitor's demo store, created and seeded on first use. */
 export function demoContext(request: Request): Promise<StoreContext> {
   if (!demoEnabled()) throw new Response("Demo is disabled on this server", { status: 404 });
-  const { id } = visitor(request);
+  const { id, isNew } = visitor(request);
   refuseCrawlerWrite(request, id);
   const r = registry();
   const pending = r.inflight.get(id);
   if (pending) return pending;
-  const p = ensureStore(id).finally(() => {
+  // A visitor without a cookie is a first visit: count it when their store is made.
+  const firstVisit = isNew ? { from: arrivalSource(request) } : null;
+  const p = ensureStore(id, firstVisit).finally(() => {
     r.inflight.delete(id);
   });
   r.inflight.set(id, p);
@@ -147,7 +154,15 @@ export function demoContext(request: Request): Promise<StoreContext> {
 
 const ACTOR = "demo@storepilot.app";
 
-async function ensureStore(id: string): Promise<StoreContext> {
+/** "guide" or "tool" when the visitor followed a demoLinkFor() link, else null. */
+function arrivalSource(request: Request): string | null {
+  const from = new URL(request.url).searchParams.get("from");
+  return (DEMO_LINK_SOURCES as readonly string[]).includes(from ?? "") ? from : null;
+}
+
+type FirstVisit = { from: string | null } | null;
+
+async function ensureStore(id: string, firstVisit: FirstVisit = null): Promise<StoreContext> {
   const now = Date.now();
   const r = registry();
   if (now - r.lastSweep >= demoLimits.sweepEveryMs) await sweepDemoStores(now, id);
@@ -168,10 +183,10 @@ async function ensureStore(id: string): Promise<StoreContext> {
     store.lastSeen = now;
     return { shop, admin: store.admin, actor: ACTOR, isDemo: true };
   }
-  return createStore(id, now);
+  return createStore(id, now, firstVisit);
 }
 
-async function createStore(id: string, now: number): Promise<StoreContext> {
+async function createStore(id: string, now: number, firstVisit: FirstVisit): Promise<StoreContext> {
   const r = registry();
   r.created = r.created.filter((t) => now - t < 60_000);
   if (r.created.length >= demoLimits.newPerMinute) {
@@ -181,10 +196,17 @@ async function createStore(id: string, now: number): Promise<StoreContext> {
   await recycleOldest(id);
 
   // Registered before the shop row exists, so a sweep running meanwhile keeps it.
-  const store: DemoStore = { admin: new MockShopifyAdmin(), seq: 0, lastSeen: now };
+  const store: DemoStore = {
+    admin: new MockShopifyAdmin({ onSubmit: () => track("demo_submitted", undefined, store.shopId) }),
+    seq: 0,
+    lastSeen: now,
+  };
   r.stores.set(id, store);
   try {
-    return await seed(id, store);
+    const ctx = await seed(id, store);
+    store.shopId = ctx.shop.id;
+    if (firstVisit) await track("demo_opened", firstVisit.from ? { from: firstVisit.from } : undefined, ctx.shop.id);
+    return ctx;
   } catch (error) {
     await dropStore(id);
     throw error;
@@ -306,4 +328,48 @@ export async function simulateBankDecisions(ctx: StoreContext) {
     await handleDisputeWebhook(ctx, webhookPayloadFor(s.admin.getDispute(d.shopifyId)!));
   }
   return submitted.length;
+}
+
+/**
+ * The visitor's dispute for a reason or guide slug (links.ts), preferring one
+ * that still needs a response, soonest due first. Null when the demo has none.
+ */
+export async function demoDisputeForReason(ctx: StoreContext, reasonOrSlug: string | null): Promise<string | null> {
+  const reason = resolveDemoReason(reasonOrSlug);
+  if (!reason) return null;
+  const where = { shopId: ctx.shop.id, ...(reason === INQUIRY ? { type: "INQUIRY" } : { reason }) };
+  const row =
+    (await prisma.dispute.findFirst({ where: { ...where, status: "NEEDS_RESPONSE" }, orderBy: { evidenceDueBy: "asc" }, select: { id: true } })) ??
+    (await prisma.dispute.findFirst({ where, orderBy: { initiatedAt: "desc" }, select: { id: true } }));
+  return row?.id ?? null;
+}
+
+/** What the guided tour (tour.ts) needs from the visitor's store. Reads only. */
+export async function demoTourFacts(ctx: StoreContext, now = new Date()): Promise<TourFacts> {
+  const shopId = ctx.shop.id;
+  const open = { shopId, status: "NEEDS_RESPONSE", OR: [{ evidenceDueBy: null }, { evidenceDueBy: { gt: now } }] };
+  const select = { id: true, orderName: true } as const;
+  const [urgent, actions, submitted] = await Promise.all([
+    prisma.dispute
+      .findFirst({ where: { ...open, recommendation: "FIGHT" }, orderBy: { evidenceDueBy: "asc" }, select })
+      .then((d) => d ?? prisma.dispute.findFirst({ where: open, orderBy: { evidenceDueBy: "asc" }, select })),
+    prisma.activity.groupBy({
+      by: ["kind"],
+      where: { shopId, actor: ACTOR, kind: { in: ["decided", "edited", "saved", "submitted"] } },
+    }),
+    prisma.dispute.findMany({
+      where: { shopId, drafts: { some: { submittedAt: { not: null } } } },
+      select: { status: true },
+    }),
+  ]);
+  const kinds = new Set(actions.map((a) => a.kind));
+  const statuses = new Set(submitted.map((d) => d.status));
+  return {
+    urgentDisputeId: urgent?.id ?? null,
+    urgentLabel: urgent?.orderName ?? null,
+    worked: kinds.size > 0,
+    edited: kinds.has("edited") || kinds.has("saved"),
+    submitted: submitted.length > 0,
+    outcome: statuses.has("WON") ? "WON" : statuses.has("LOST") ? "LOST" : null,
+  };
 }
