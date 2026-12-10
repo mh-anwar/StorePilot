@@ -14,25 +14,36 @@ function plain(message: string, status: number) {
   });
 }
 
-export async function evidencePacketResponse(ctx: StoreContext, disputeId: string, now = new Date()): Promise<Response> {
-  // Another store's dispute looks exactly like a missing one.
+/**
+ * The store's packet for one dispute: its model and PDF bytes. Null when the
+ * dispute isn't this store's (another store's looks exactly like a missing
+ * one). Throws PacketUnavailableError when there's no pack or the data was erased.
+ */
+export async function packetPdfFor(ctx: StoreContext, disputeId: string, now = new Date()) {
   const row = await prisma.dispute.findFirst({ where: { id: disputeId, shopId: ctx.shop.id } });
-  if (!row) return plain("Dispute not found", 404);
+  if (!row) return null;
   const draftRow = await latestDraft(row.id);
+  const model = buildPacket({
+    dispute: rowToRemote(row),
+    snapshot: snapshotOf(row),
+    assessment: assessmentOf(row),
+    draft: draftRow ? draftView(draftRow).fields : null,
+    merchantNotes: row.evidenceNotes,
+    storeName: ctx.shop.name ?? ctx.shop.domain,
+    supportEmail: ctx.shop.supportEmail,
+    redactedAt: row.redactedAt,
+    snapshotAt: row.snapshotAt,
+    now,
+  });
+  const pdf = await renderPacketPdf(model);
+  return { row, model, pdf };
+}
+
+export async function evidencePacketResponse(ctx: StoreContext, disputeId: string, now = new Date()): Promise<Response> {
   try {
-    const model = buildPacket({
-      dispute: rowToRemote(row),
-      snapshot: snapshotOf(row),
-      assessment: assessmentOf(row),
-      draft: draftRow ? draftView(draftRow).fields : null,
-      merchantNotes: row.evidenceNotes,
-      storeName: ctx.shop.name ?? ctx.shop.domain,
-      supportEmail: ctx.shop.supportEmail,
-      redactedAt: row.redactedAt,
-      snapshotAt: row.snapshotAt,
-      now,
-    });
-    const pdf = await renderPacketPdf(model);
+    const packet = await packetPdfFor(ctx, disputeId, now);
+    if (!packet) return plain("Dispute not found", 404);
+    const { model, pdf } = packet;
     return new Response(new Uint8Array(pdf), {
       headers: {
         "Content-Type": "application/pdf",

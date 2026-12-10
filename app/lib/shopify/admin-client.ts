@@ -3,6 +3,8 @@
 // @shopify/shopify-app-react-router; the demo and tests use a mock that
 // implements the same interface.
 
+import type { ApiVersion } from "@shopify/shopify-app-react-router/server";
+
 export class AdminApiError extends Error {
   constructor(
     message: string,
@@ -13,16 +15,21 @@ export class AdminApiError extends Error {
   }
 }
 
+/** Per-call options. `apiVersion` overrides the app's version for this one request ("2027-01"). */
+export interface AdminCallOptions {
+  apiVersion?: string;
+}
+
 export interface AdminClient {
   /** Runs a query or mutation and returns `data`. Throws AdminApiError on GraphQL errors. */
-  graphql<T = unknown>(query: string, variables?: Record<string, unknown>): Promise<T>;
+  graphql<T = unknown>(query: string, variables?: Record<string, unknown>, options?: AdminCallOptions): Promise<T>;
 }
 
 /** Minimal shape of the library's admin context we rely on. */
 export interface GraphqlAdminLike {
   graphql: (
     query: string,
-    options?: { variables?: Record<string, unknown> },
+    options?: { variables?: Record<string, unknown>; apiVersion?: ApiVersion },
   ) => Promise<Response>;
 }
 
@@ -49,8 +56,12 @@ export function fromShopifyAdmin(
   opts: { sleep?: (ms: number) => Promise<void> } = {},
 ): AdminClient {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  async function once<T>(query: string, variables?: Record<string, unknown>) {
-    const response = await admin.graphql(query, { variables });
+  async function once<T>(query: string, variables?: Record<string, unknown>, options?: AdminCallOptions) {
+    const response = await admin.graphql(
+      query,
+      // The library's enum lags new versions; it sends any "YYYY-MM" string as is.
+      options?.apiVersion ? { variables, apiVersion: options.apiVersion as ApiVersion } : { variables },
+    );
     const body = (await response.json()) as { data?: T; errors?: unknown };
     if (body.errors) {
       throw new AdminApiError("Shopify Admin API returned errors", body.errors);
@@ -59,10 +70,10 @@ export function fromShopifyAdmin(
     return body.data;
   }
   return {
-    async graphql<T>(query: string, variables?: Record<string, unknown>) {
+    async graphql<T>(query: string, variables?: Record<string, unknown>, options?: AdminCallOptions) {
       for (let attempt = 0; ; attempt++) {
         try {
-          return await once<T>(query, variables);
+          return await once<T>(query, variables, options);
         } catch (error) {
           if (attempt >= THROTTLE_DELAYS_MS.length || !isThrottled(error)) throw error;
           await sleep(THROTTLE_DELAYS_MS[attempt]);

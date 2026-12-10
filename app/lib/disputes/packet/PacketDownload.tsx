@@ -1,11 +1,41 @@
 // "Download evidence packet (PDF)" on the dispute page. Fetched rather than
 // linked so the request carries App Bridge's session token inside Shopify
 // admin (same as the CSV export), then saved from a blob URL.
-import { useState } from "react";
+//
+// Next to it, "Attach to Shopify dispute" when the server has ATTACH_PACKET=on
+// (asked from ./attach-packet, so the button stays hidden otherwise). Attaching
+// saves the PDF with the dispute's evidence in Shopify; it never submits.
+import { useEffect, useState } from "react";
+
+type Status = { enabled: boolean; canAttach: boolean; reason: string | null };
+type Result = { ok: true; message: string } | { ok: false; error: string };
+
+/** /app/disputes/:id/packet.pdf -> /app/disputes/:id/attach-packet */
+export function attachHrefFor(href: string): string {
+  return href.replace(/\/packet\.pdf$/, "/attach-packet");
+}
 
 export function PacketDownload({ href }: { href: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const attachHref = attachHrefFor(href);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [attaching, setAttaching] = useState(false);
+  const [attachResult, setAttachResult] = useState<Result | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    fetch(attachHref, { headers: { Accept: "application/json" } })
+      .then((res) => (res.ok ? (res.json() as Promise<Status>) : null))
+      .then((s) => {
+        if (live) setStatus(s);
+      })
+      .catch(() => undefined); // no button is the safe answer
+    return () => {
+      live = false;
+    };
+  }, [attachHref]);
+
   const download = async () => {
     setBusy(true);
     setError(null);
@@ -28,15 +58,47 @@ export function PacketDownload({ href }: { href: string }) {
       setBusy(false);
     }
   };
+
+  const attach = async () => {
+    setAttaching(true);
+    setAttachResult(null);
+    try {
+      const res = await fetch(attachHref, { method: "POST", headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+      setAttachResult((await res.json()) as Result);
+    } catch (e) {
+      setAttachResult({ ok: false, error: `${e instanceof Error ? e.message : "Something went wrong."} Try again in a moment.` });
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  const showAttach = Boolean(status?.enabled && status.canAttach);
   return (
     <s-stack gap="small-200">
-      <s-stack direction="inline">
+      <s-stack direction="inline" gap="small-200">
         <s-button icon="download" loading={busy || undefined} onClick={() => void download()}>
           Download evidence packet (PDF)
         </s-button>
+        {showAttach ? (
+          <s-button icon="upload" loading={attaching || undefined} onClick={() => void attach()}>
+            Attach to Shopify dispute
+          </s-button>
+        ) : null}
       </s-stack>
-      <s-text color="subdued">Upload it in Shopify&apos;s dispute page as a supporting document.</s-text>
+      <s-text color="subdued">
+        {showAttach
+          ? "Attaching saves the PDF with your evidence in Shopify. Nothing goes to the bank until you submit."
+          : "Upload it in Shopify's dispute page as a supporting document."}
+      </s-text>
       {error ? <s-text tone="critical">{`The packet didn't download. ${error}`}</s-text> : null}
+      {attachResult ? (
+        attachResult.ok ? (
+          <s-text tone="success">{attachResult.message}</s-text>
+        ) : (
+          <s-text tone="critical">{`The packet wasn't attached. ${attachResult.error}`}</s-text>
+        )
+      ) : null}
     </s-stack>
   );
 }

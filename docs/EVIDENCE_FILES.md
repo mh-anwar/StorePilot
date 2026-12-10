@@ -33,6 +33,31 @@ Researched 2026-12-10 against the Admin GraphQL schemas for 2026-10 (the app's
 3. `disputeEvidenceUpdate(id: <evidence id>, input: { uploadedFiles: [{ originalSource: resourceUrl, originalFileName, disputeEvidenceFileType: UNCATEGORIZED_FILE }] })`.
    Leave out `submitEvidence` so this saves and never submits.
 
+## What StorePilot does (ATTACH_PACKET=on, off by default)
+
+- "Attach to Shopify dispute" sits next to "Download evidence packet (PDF)" on the
+  dispute page (`app/lib/disputes/packet/PacketDownload.tsx`). It only shows when
+  the server has `ATTACH_PACKET=on` and the dispute is open, has a pack and an
+  evidence form. Routes: `/app/disputes/:id/attach-packet` and the `/demo` twin
+  (GET = should the button show, POST = attach).
+- `app/lib/disputes/attach.server.ts` runs the flow above. Only these three calls
+  go to `2027-01` (`ATTACH_API_VERSION` in queries.ts, per-call `apiVersion` in
+  admin-client.ts); the rest of the app stays on 2026-10.
+- It saves and never submits (no `submitEvidence`). It takes the same lock as
+  Submit, so the two can't race.
+- An earlier copy (same file name, e.g. `evidence-1041.pdf`) is deleted in the same
+  update, so attaching twice leaves one file. Other files are left alone.
+- It refuses before uploading when the PDF has more than 50 pages, or when it and
+  the files already on the dispute would reach 4 MB.
+- Without the scope Shopify answers ACCESS_DENIED; the merchant is told to download
+  the packet and upload it on the dispute page in Shopify instead.
+
+To turn it on for real stores: add `write_shopify_payments_dispute_file_uploads` to
+`shopify.app.toml` (stores re-approve), deploy, test on a development store with a
+test dispute, then set `ATTACH_PACKET=on`. Unverified until then: the staged POST
+format for `DISPUTE_FILE_UPLOAD` targets, and whether Shopify keeps one file per
+category (the evidence object has a single `uncategorizedFile`).
+
 ## Limits
 
 - File types: PDF, JPEG, PNG. PDF portfolios are refused (`PORTFOLIO_TYPE`, 2027-01).
