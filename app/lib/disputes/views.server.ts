@@ -13,6 +13,7 @@ import { addAmount, type CurrencyAmount, type MoneyTotal } from "./money";
 import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
 import { assessmentOf, draftView, packsUsed, snapshotOf } from "./records.server";
 import type { DisputeReason } from "./types";
+import { pickMostUrgent } from "../onboarding";
 
 export type { InboxTab };
 
@@ -310,4 +311,82 @@ export async function recentActivity(ctx: StoreContext, take = 8) {
     disputeId: a.disputeId,
     createdAt: a.createdAt.toISOString(),
   }));
+}
+
+// ---- Activation: the dispute to answer first ---------------------------------
+
+/** The "Answer this one first" card on the inbox. */
+export interface FirstDispute {
+  id: string;
+  orderName: string | null;
+  /** Without an order there is nothing to build a pack from; the card just links to the dispute. */
+  hasOrder: boolean;
+  type: string;
+  reasonLabel: string;
+  amountCents: number;
+  currencyCode: string;
+  hoursLeft: number | null;
+  score: number | null;
+  recommendation: string | null;
+  packBuilt: boolean;
+  hasDraft: boolean;
+}
+
+/**
+ * The open dispute in this store to answer first (pickMostUrgent), or null.
+ * `excludeId` leaves one out: the dispute page asks for the next one after
+ * the dispute it shows.
+ */
+export async function firstDisputeToAnswer(ctx: StoreContext, excludeId?: string): Promise<FirstDispute | null> {
+  const rows = await prisma.dispute.findMany({
+    where: {
+      shopId: ctx.shop.id,
+      status: "NEEDS_RESPONSE",
+      evidenceSentOn: null,
+      redactedAt: null,
+      ...(excludeId ? { id: { not: excludeId } } : {}),
+    },
+    select: {
+      id: true,
+      orderId: true,
+      orderName: true,
+      type: true,
+      status: true,
+      reason: true,
+      amountCents: true,
+      currencyCode: true,
+      evidenceDueBy: true,
+      evidenceSentOn: true,
+      redactedAt: true,
+      decision: true,
+      score: true,
+      recommendation: true,
+      snapshotAt: true,
+      _count: { select: { drafts: true } },
+    },
+    take: 2000,
+  });
+  const r = pickMostUrgent(rows);
+  if (!r) return null;
+  return {
+    id: r.id,
+    orderName: r.orderName,
+    hasOrder: Boolean(r.orderId),
+    type: r.type,
+    reasonLabel: reasonLabel(r.reason as DisputeReason),
+    amountCents: r.amountCents,
+    currencyCode: r.currencyCode,
+    hoursLeft: hoursLeft(r.evidenceDueBy),
+    score: r.score,
+    recommendation: r.recommendation,
+    packBuilt: Boolean(r.snapshotAt),
+    hasDraft: r._count.drafts > 0,
+  };
+}
+
+/** Disputes in this store with a response submitted through StorePilot. */
+export async function submittedResponses(ctx: StoreContext): Promise<number> {
+  return prisma.dispute.count({
+    where: { shopId: ctx.shop.id, drafts: { some: { submittedAt: { not: null } } } },
+  });
 }
