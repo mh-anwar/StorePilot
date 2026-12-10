@@ -9,6 +9,7 @@ import {
   guideBreadcrumbJsonLd,
   guideBySlug,
   guideDates,
+  guideFaqJsonLd,
   guideJsonLd,
   guidePath,
   GUIDES,
@@ -32,8 +33,9 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     guide,
     dates: guideDates(guide),
     // Straight to the demo dispute with this guide's reason, when the demo has one.
-    demoHref: demoLinkFor(guide.slug),
+    demoHref: demoLinkFor(guide.demoReason ?? guide.slug),
     jsonLd: guideJsonLd(guide, canonicalUrl(origin, guidePath(guide)), origin),
+    faqJsonLd: guideFaqJsonLd(guide),
     breadcrumbs: guideBreadcrumbJsonLd(guide, origin),
     example: example ? { letter: example.letter, reason: guide.reasons[0] } : null,
     reasonList: guide.pillar
@@ -66,12 +68,13 @@ export const meta: MetaFunction<typeof loader> = ({ data }) =>
     : [{ title: "Guide not found | StorePilot" }, { name: "robots", content: "noindex" }];
 
 export default function GuidePage() {
-  const { guide, related, others, jsonLd, breadcrumbs, example, reasonList, dates, demoHref } = useLoaderData<typeof loader>();
+  const { guide, related, others, jsonLd, faqJsonLd, breadcrumbs, example, reasonList, dates, demoHref } = useLoaderData<typeof loader>();
   const headings = guide.headings ?? {};
   return (
     <main className={styles.page}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbs }} />
+      {faqJsonLd ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: faqJsonLd }} /> : null}
       <TopNav />
       <article className={styles.section}>
         <nav aria-label="Breadcrumb" className={styles.crumbs}>
@@ -114,6 +117,13 @@ export default function GuidePage() {
                     </a>
                   </li>
                 ))}
+                {guide.faq?.length ? (
+                  <li>
+                    <a className={styles.link} href="#faq">
+                      Questions merchants ask
+                    </a>
+                  </li>
+                ) : null}
                 {reasonList.length ? (
                   <li>
                     <a className={styles.link} href="#reasons">
@@ -146,6 +156,19 @@ export default function GuidePage() {
                       <li key={x}>{x}</li>
                     ))}
                   </ul>
+                ) : null}
+                {s.links?.length ? (
+                  <p className={styles.prose}>
+                    Read more:{" "}
+                    {s.links.map((l, i) => (
+                      <span key={l.href}>
+                        {i ? " · " : null}
+                        <a className={styles.link} href={l.href}>
+                          {l.label}
+                        </a>
+                      </span>
+                    ))}
+                  </p>
                 ) : null}
                 {s.id === "fight-or-accept" ? (
                   <p className={styles.prose}>
@@ -236,13 +259,35 @@ export default function GuidePage() {
           ))}
         </ul>
 
+        {guide.faq?.length ? (
+          <section aria-labelledby="faq">
+            <h2 id="faq" className={styles.h2} style={{ textAlign: "left", marginTop: 40 }}>
+              Questions merchants ask
+            </h2>
+            {guide.faq.map((f) => (
+              <div key={f.q}>
+                <h3 className={styles.prose} style={{ fontWeight: 600, marginBottom: 4 }}>
+                  {f.q}
+                </h3>
+                <p className={styles.prose} style={{ marginTop: 0 }}>
+                  {f.a}
+                </p>
+              </div>
+            ))}
+          </section>
+        ) : null}
+
         <div className={styles.card} style={{ marginTop: 40 }}>
-          <h3>Let StorePilot put this together for you</h3>
+          <h3>{guide.closing ? "StorePilot builds this for you" : "Let StorePilot put this together for you"}</h3>
+          {guide.closing ? (
+            <p>{guide.closing}</p>
+          ) : (
           <p>
             StorePilot reads the order, payment checks, tracking, refunds and your policies from Shopify, scores them
             against {guide.reasons.length ? "this checklist" : "the checklist for the dispute's reason"}, tells you
             whether to fight, and drafts the response. You review it and press submit.
           </p>
+          )}
           <div className={styles.ctas} style={{ justifyContent: "flex-start", marginTop: 16 }}>
             <a className={styles.primary} href={demoHref}>
               Try the live demo
