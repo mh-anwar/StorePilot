@@ -6,9 +6,13 @@ import { type EntryContext } from "react-router";
 import { isbot } from "isbot";
 import { addDocumentResponseHeaders } from "./shopify.server";
 import { startAlertScheduler } from "./lib/alerts/scheduler.server";
+import { startJobWorker } from "./lib/jobs/worker.server";
 
 // Hourly deadline alert emails (no-op without email configured, or in tests).
 startAlertScheduler();
+// Background jobs: webhook follow-ups and the hourly dispute reconcile
+// (off in tests, or with JOBS=off / JOBS=inline).
+startJobWorker();
 
 export const streamTimeout = 5000;
 
