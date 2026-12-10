@@ -14,13 +14,15 @@
 // runJobsOnce().
 
 import type { Job } from "@prisma/client";
-import { DISPUTE_PROCESS, runDisputeProcess } from "./dispute-jobs.server";
+import type { StoreContext } from "../context.server";
+import { DISPUTE_PREPARE, DISPUTE_PROCESS, runDisputePrepare, runDisputeProcess } from "./dispute-jobs.server";
 import { claimJob, completeJob, extendJob, failJob, JOB_LEASE_MS, newWorkerId, pruneJobs } from "./queue.server";
 import { queueHourlyReconcile, RECONCILE, runReconcile } from "./reconcile.server";
 import { PermanentJobError, type JobHandler } from "./types";
 
 export const JOB_HANDLERS: Record<string, JobHandler> = {
   [DISPUTE_PROCESS]: runDisputeProcess,
+  [DISPUTE_PREPARE]: (run) => runDisputePrepare(run),
   [RECONCILE]: async (run) => {
     await runReconcile(run);
   },
@@ -92,6 +94,24 @@ export async function runJobsOnce(opts: RunOptions = {}) {
     counts[await runClaimed(job, workerId, opts)]++;
   }
   return counts;
+}
+
+/**
+ * Runs a request's just-queued prepare jobs. The demo always runs them here,
+ * in the request (its Admin API lives in memory, and the visitor should see
+ * the drafts at once), as does JOBS=inline. Otherwise the background worker
+ * is kicked and the inbox shows "Preparing…" until each one is done.
+ * Returns true when the jobs ran here.
+ */
+export async function runPrepareJobs(ctx: StoreContext, jobIds: string[]): Promise<boolean> {
+  if (!jobIds.length) return false;
+  if (!ctx.isDemo && jobsMode() !== "inline") {
+    kickJobWorker();
+    return false;
+  }
+  const handlers = { ...JOB_HANDLERS, [DISPUTE_PREPARE]: (run: Parameters<JobHandler>[0]) => runDisputePrepare(run, { ctx }) };
+  for (const id of jobIds) await runJobsOnce({ id, handlers });
+  return true;
 }
 
 // ---- in-process loop ----
