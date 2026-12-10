@@ -16,5 +16,8 @@ export default defineConfig({
     pool: "forks",
     maxWorkers: 1,
     fileParallelism: false,
+    // Each test seeds a store and syncs it through the mock Admin API (1-2 s alone);
+    // on a busy shared machine the 5 s default timed out healthy tests.
+    testTimeout: 20_000,
   },
 });
