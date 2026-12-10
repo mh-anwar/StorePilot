@@ -258,13 +258,42 @@ export function asReason(value: Maybe<string>): DisputeReason {
   return DISPUTE_REASONS.includes(upper as DisputeReason) ? (upper as DisputeReason) : "GENERAL";
 }
 
+export function isKnownStatus(value: Maybe<string>): boolean {
+  return DISPUTE_STATUSES.includes((value ?? "").trim().toUpperCase() as DisputeStatus);
+}
+
+/**
+ * An unknown or missing status reads as NEEDS_RESPONSE, so a new dispute is
+ * never hidden. For a dispute we already have, mergeDisputeUpdate keeps the
+ * stored status instead (see disputeProvenance).
+ */
 export function asStatus(value: Maybe<string>): DisputeStatus {
-  const upper = (value ?? "").toUpperCase() as DisputeStatus;
+  const upper = (value ?? "").trim().toUpperCase() as DisputeStatus;
   return DISPUTE_STATUSES.includes(upper) ? upper : "NEEDS_RESPONSE";
 }
 
+/** Where a normalized dispute came from, for merging it into a stored row. */
+export interface DisputeProvenance {
+  /** Built from a REST webhook body (possibly late or stale), not a fresh GraphQL read. */
+  fromPayload: boolean;
+  /** False when Shopify's status wasn't one we know and `status` is only the NEEDS_RESPONSE default. */
+  statusKnown: boolean;
+}
+
+const provenance = new WeakMap<RemoteDispute, DisputeProvenance>();
+
+/** Provenance of a dispute from normalizeDispute or disputeFromWebhook; anything else counts as a fresh, known read. */
+export function disputeProvenance(remote: RemoteDispute): DisputeProvenance {
+  return provenance.get(remote) ?? { fromPayload: false, statusKnown: true };
+}
+
+function tagged(remote: RemoteDispute, p: DisputeProvenance): RemoteDispute {
+  provenance.set(remote, p);
+  return remote;
+}
+
 export function normalizeDispute(raw: RawDispute): RemoteDispute {
-  return {
+  return tagged({
     id: raw.id,
     evidenceId: raw.disputeEvidence?.id ?? null,
     type: raw.type?.toUpperCase() === "INQUIRY" ? "INQUIRY" : "CHARGEBACK",
@@ -278,7 +307,7 @@ export function normalizeDispute(raw: RawDispute): RemoteDispute {
     evidenceSentOn: raw.evidenceSentOn ?? null,
     finalizedOn: raw.finalizedOn ?? null,
     order: raw.order ? { id: raw.order.id, name: raw.order.name } : null,
-  };
+  }, { fromPayload: false, statusKnown: isKnownStatus(raw.status) });
 }
 
 /**
@@ -304,7 +333,7 @@ export interface DisputeWebhookPayload {
 
 export function disputeFromWebhook(payload: DisputeWebhookPayload): RemoteDispute {
   const orderId = payload.order_id ? `gid://shopify/Order/${payload.order_id}` : null;
-  return {
+  return tagged({
     id: payload.admin_graphql_api_id ?? `gid://shopify/ShopifyPaymentsDispute/${payload.id}`,
     evidenceId: null,
     type: payload.type?.toUpperCase() === "INQUIRY" ? "INQUIRY" : "CHARGEBACK",
@@ -318,7 +347,7 @@ export function disputeFromWebhook(payload: DisputeWebhookPayload): RemoteDisput
     evidenceSentOn: payload.evidence_sent_on ?? null,
     finalizedOn: payload.finalized_on ?? null,
     order: orderId ? { id: orderId, name: "" } : null,
-  };
+  }, { fromPayload: true, statusKnown: isKnownStatus(payload.status) });
 }
 
 function address(raw: Maybe<RawAddress>): Address | null {
