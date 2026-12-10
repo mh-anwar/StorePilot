@@ -258,7 +258,7 @@ New integration test `test/integration/merchant-ux.test.ts` not run yet (shop sc
   in the URL (`?tab=won&q=1046`); old `?tab=closed` still works. Demo: `/demo`, click Won, search `1046`, reload, clear.
 - ea671e4 "Due today · 5 h left", banners for due within 24h and past deadline (`app/lib/disputes/deadline.ts`,
   `hoursLeft`). Demo #1046. Risk: overlaps dd1ed49 (days-left rounding) and the alerts "within 24 hours" wording;
-  test all three together. `dueLabel` in format.ts is now unused.
+  test all three together. (`dueLabel` in format.ts has since been removed.)
 - f2de7be CSV export (`app/routes/app.disputes[.]csv.tsx`, `demo.disputes[.]csv.tsx`, `app/lib/disputes/csv.ts`):
   shop-scoped, no customer PII, formula injection neutralised, BOM. Demo: "Export CSV" → 10 rows; `/demo/disputes.csv?tab=won` → 1.
   **Owner/dev store:** download through App Bridge fetch inside the admin iframe.
