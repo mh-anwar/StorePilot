@@ -5,6 +5,7 @@ import { buildPack, draftEvidence, saveEdits } from "../../app/lib/disputes/pack
 import { packsUsed } from "../../app/lib/disputes/records.server";
 import { syncDisputes } from "../../app/lib/disputes/sync.server";
 import { PlanLimitError } from "../../app/lib/errors";
+import { detailAction } from "../../app/lib/handlers.server";
 import type { AdminClient } from "../../app/lib/shopify/admin-client";
 import { prisma, resetDb } from "../helpers/db";
 import { makeStore } from "../helpers/store";
@@ -93,4 +94,11 @@ it("concurrent saves of a draft get consecutive versions instead of a unique-con
   expect(saved.map((x) => x.version).sort()).toEqual([2, 3, 4]);
   const versions = (await prisma.evidenceDraft.findMany({ where: { disputeId: d.id }, orderBy: { version: "asc" } })).map((x) => x.version);
   expect(versions).toEqual([1, 2, 3, 4]);
+});
+
+it("the draft intent keeps the plan_limit code when drafting has to build a pack and none are left", async () => {
+  const { ctx, open } = await freeStoreWithTwoUsed();
+  await prisma.usageCounter.updateMany({ where: { shopId: ctx.shop.id }, data: { packs: 3 } });
+  const r = await detailAction(ctx, open[0].id, new Request("http://app.test/x", { method: "POST", body: new URLSearchParams({ intent: "draft" }) }));
+  expect(r).toMatchObject({ ok: false, code: "plan_limit" });
 });

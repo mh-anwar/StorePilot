@@ -288,6 +288,24 @@ export interface MessagesClient {
   beta: { messages: { parse: Anthropic["beta"]["messages"]["parse"] } };
 }
 
+/**
+ * The draft runs inside the merchant's request (and a webhook), so it can't
+ * take minutes. The SDK default (2 retries of up to 90 s each) could hang for
+ * over 4 minutes. Now: one attempt of up to 40 s, one retry only if that
+ * failed fast (overloaded, dropped connection), and 45 s in total, after which
+ * the template writes the draft instead.
+ */
+export const AI_ATTEMPT_TIMEOUT_MS = 40_000;
+export const AI_MAX_RETRIES = 1;
+export const AI_TOTAL_TIMEOUT_MS = 45_000;
+
+class AiTimeoutError extends Error {
+  constructor() {
+    super(`Claude took longer than ${AI_TOTAL_TIMEOUT_MS / 1000} s`);
+    this.name = "AiTimeoutError";
+  }
+}
+
 let client: MessagesClient | null = null;
 export function setAnthropicClient(c: MessagesClient | null) {
   client = c;
@@ -295,7 +313,7 @@ export function setAnthropicClient(c: MessagesClient | null) {
 function getClient(): MessagesClient | null {
   if (client) return client;
   if (!process.env.ANTHROPIC_API_KEY) return null;
-  client = new Anthropic({ maxRetries: 2, timeout: 90_000 });
+  client = new Anthropic({ maxRetries: AI_MAX_RETRIES, timeout: AI_ATTEMPT_TIMEOUT_MS });
   return client;
 }
 
@@ -319,8 +337,17 @@ export async function draftWithClaude(
     ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }
     : {};
 
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Also enforced outside the SDK, so a client that ignores the signal can't hang the request.
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new AiTimeoutError());
+    }, AI_TOTAL_TIMEOUT_MS);
+  });
   try {
-    const response = await anthropic.beta.messages.parse({
+    const request = anthropic.beta.messages.parse({
       model,
       max_tokens: 8000,
       system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
@@ -332,7 +359,10 @@ export async function draftWithClaude(
         },
       ],
       ...fallback,
-    });
+    }, { signal: controller.signal, maxRetries: AI_MAX_RETRIES, timeout: AI_ATTEMPT_TIMEOUT_MS });
+    // After a timeout the aborted request rejects later; nobody is waiting for it then.
+    Promise.resolve(request).catch(() => undefined);
+    const response = await Promise.race([request, deadline]);
 
     if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
       console.warn(`[draft] ${model} stopped with ${response.stop_reason}; using template`);
@@ -352,7 +382,9 @@ export async function draftWithClaude(
       merchantNotes: (notes.length ? notes : templateNotes(ctx)).slice(0, 4),
     };
   } catch (error) {
-    if (error instanceof Anthropic.RateLimitError) {
+    if (error instanceof AiTimeoutError || controller.signal.aborted) {
+      console.warn(`[draft] ${model} timed out after ${AI_TOTAL_TIMEOUT_MS / 1000} s; using template`);
+    } else if (error instanceof Anthropic.RateLimitError) {
       console.warn("[draft] rate limited; using template");
     } else if (error instanceof Anthropic.APIError) {
       console.error(`[draft] Anthropic API error ${error.status}: ${error.message}`);
@@ -360,5 +392,7 @@ export async function draftWithClaude(
       console.error("[draft] failed", error);
     }
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
