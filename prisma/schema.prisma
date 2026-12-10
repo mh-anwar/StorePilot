@@ -175,3 +175,17 @@ model JobLock {
   acquiredAt DateTime @default(now())
   expiresAt  DateTime
 }
+
+// Anonymous funnel counts for the public demo (app/lib/funnel.server.ts):
+// demo_opened, demo_submitted, demo_install_clicked. No IPs, user agents or
+// cookies. shopId is the demo shop's row id when there is one (no relation:
+// demo shops are deleted after a day, the counts stay).
+model FunnelEvent {
+  id     String   @id @default(cuid())
+  kind   String
+  shopId String?
+  at     DateTime @default(now())
+  meta   String?  // JSON, small and free of personal data
+
+  @@index([at])
+}
