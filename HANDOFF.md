@@ -115,6 +115,15 @@ end their turn per slice; the lead merges on report and updates this file with e
   shadow DB (a stale `file:./` shadow gave P3006 "table Session already exists"). Remote rules for giedi-prime builders:
   `/home/pippin/.t3/worktrees/storepilot/REMOTE_BUILDER_RULES.md` (also in `giedi-prime:~/fast-work/`).
 
+- **16:45 platform engineer (wave 2):** no StorePilot heavy check on sietchtabr since ~15:25 (before then 9 worktrees
+  and the lead ran tsc/vitest locally: 5-20 times each); sietchtabr load came from clockwork/extensions. giedi-prime
+  load 10 vs 7: StorePilot 2 of 4 slots, plus an a11y builder's Chrome + server outside any slot, plus Legacy Siege and
+  an agentweb fleet bench that isn't assigned to giedi-prime (told the lead/owner). 16 pnpm installs in 12 minutes after
+  a lockfile change. Applied: 3 slots (`SP_SLOTS`), installs serialized (`flock /tmp/storepilot-install.lock`),
+  Chrome/servers/audits must run inside a slot (REMOTE_BUILDER_RULES), "never repeat an identical check" (BUILDER_RULES).
+  Not needed: worker caps already live in vitest.config.ts (2) and vitest.integration.config.ts (1 file at a time).
+  To clean with the owner's OK: ~13 finished StorePilot worktrees + their giedi-prime rsync copies (~7 GB).
+
 ## Changes to test (merged into `push/dec10`)
 
 ### Cleanup (branch `t3/cleanup-unused-code-docs`, merged a7312f5) — behaviour unchanged
@@ -392,6 +401,29 @@ end their turn per slice; the lead merges on report and updates this file with e
 - Next slices: guides; tools + calculator (should-i-fight announces one short status line); compare/reason codes/privacy
   (privacy scrolls sideways at 360px today). Also: root.tsx loads Inter from Shopify's CDN render-blocking on every page
   though public pages use the system font.
+
+### Shop time zone, slice 1 (W2-8, branch `t3/shop-time-zone` from giedi-prime, merged 9981bdf)
+- `app/lib/shop-time.ts`: `isValidZone`, `cleanZone`, `shopZone` (UTC fallback), `formatShopDate` (styles date,
+  datetime, deadline, iso, month, monthShort), `shopMonthKey`, `monthLabel`, `endOfShopDay`, `startOfShopMonth`.
+  Toronto, due 2026-12-11T04:59Z → "Dec 10, 11:59 PM EST"; no zone → "Dec 11, 4:59 AM UTC".
+- `Shop.timezone` filled from `shop { ianaTimezone }` (SHOP_QUERY) in `refreshShopDetails` (install, re-auth, settings
+  refresh, demo seed) when Intl accepts it; hourly reconcile fills a missing zone once per shop. Demo zone
+  America/Los_Angeles (store ships from Bend, OR; one line in demo fixtures).
+- Test: `sp-check pnpm exec vitest run test/unit/shop-time.test.ts` (16: DST both ways, Santiago midnight change,
+  null/invalid) + integration `jobs-reconcile`, `webhooks-gdpr-billing` (21). `pnpm graphql:check` 12/12.
+- Next: slice 2 emails + deadline labels; slice 3 letters (one line in pack.server.ts `draftCtx` approved), packet, stats months, CSV.
+
+### SEO guides batch 2, slice 1 (W2-12, branch `t3/seo-guides-batch-2` from giedi-prime, merged c9275ba)
+- `/guides/shopify-chargeback-fee` and `/guides/how-long-does-a-shopify-chargeback-take` (FAQ + closing card each);
+  guides can carry FAQ, "Read more" links per section, a closing line, a demo reason; new group "Fees, refunds, fraud
+  and outcomes" on /guides; FAQPage + DefinedTermSet JSON-LD builders in seo.ts.
+- Tests (guides.test.ts): every guide link resolves to a sitemap page or an anchor; new guides 4+ sections, 3-6 FAQs,
+  700-1300 words, no placeholders; FAQ JSON-LD parses with no `<`. Lead check after both merges: typecheck ok, unit
+  (shop-time, guides, seo, public-a11y, inline-styles) 59/59, integration (reconcile, gdpr-billing) 21/21.
+- **Owner proofreading:** (1) fee refund on a win — Shopify's pages disagree; the guide says both. (2) **Conflict:**
+  Shopify's help center says on the due date Shopify submits the order data it has even with nothing added (inquiries
+  are accepted automatically); the existing pillar + deadlines guides say an unanswered dispute "closes as lost" —
+  reconcile. (3) the guide says not to expect the processing fee back after a chargeback (no source says it directly).
 
 ---
 
