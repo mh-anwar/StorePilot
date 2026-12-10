@@ -256,3 +256,50 @@ export const DISPUTE_EVIDENCE_UPDATE = `#graphql
     }
   }
 `;
+
+// ---- Attaching the evidence packet PDF (ATTACH_PACKET=on) -------------------
+// See docs/EVIDENCE_FILES.md. The three documents below are valid on the app's
+// version, but `uploadedFiles` / `deletedFileIds` inside the update's
+// $input only exist from 2027-01, so attach.server.ts sends all three on
+// ATTACH_API_VERSION. Adding or deleting files also needs the
+// write_shopify_payments_dispute_file_uploads scope, which the app does NOT
+// request yet: until it does, Shopify answers ACCESS_DENIED.
+//
+// read_shopify_payments_dispute_evidences  -> DISPUTE_EVIDENCE_FILES_QUERY
+// (staged uploads need no extra scope)     -> STAGED_UPLOADS_CREATE
+// write_shopify_payments_dispute_evidences
+//   + write_shopify_payments_dispute_file_uploads -> DISPUTE_EVIDENCE_ATTACH_FILE
+
+export const ATTACH_API_VERSION = "2027-01";
+
+export const DISPUTE_EVIDENCE_FILES_QUERY = `#graphql
+  query StorePilotEvidenceFiles($id: ID!) {
+    disputeEvidence(id: $id) {
+      id
+      submitted
+      disputeFileUploads { id originalFileName fileSize fileType disputeEvidenceType }
+    }
+  }
+`;
+
+export const STAGED_UPLOADS_CREATE = `#graphql
+  mutation StorePilotStagedUploadsCreate($input: [StagedUploadInput!]!) {
+    stagedUploadsCreate(input: $input) {
+      stagedTargets { url resourceUrl parameters { name value } }
+      userErrors { field message }
+    }
+  }
+`;
+
+export const DISPUTE_EVIDENCE_ATTACH_FILE = `#graphql
+  mutation StorePilotEvidenceAttachFile($id: ID!, $input: ShopifyPaymentsDisputeEvidenceUpdateInput!) {
+    disputeEvidenceUpdate(id: $id, input: $input) {
+      disputeEvidence {
+        id
+        submitted
+        disputeFileUploads { id originalFileName fileSize disputeEvidenceType }
+      }
+      userErrors { field message code }
+    }
+  }
+`;

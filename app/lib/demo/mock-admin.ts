@@ -1,10 +1,11 @@
-// An in-memory Shopify Admin GraphQL API that answers the five operations in
-// ../shopify/queries.ts. The demo store runs on it, and the tests use it both
+// An in-memory Shopify Admin GraphQL API that answers the operations in
+// ../shopify/queries.ts (including the 2027-01 dispute file uploads, with
+// staged uploads taken by receiveStagedUpload). The demo store runs on it, and the tests use it both
 // directly (as an AdminClient) and behind a fake `fetch` for the end-to-end
 // install flow. It enforces the same rules Shopify does where they matter to
 // us: unknown evidence ids and second submissions are rejected.
 
-import { AdminApiError, type AdminClient } from "../shopify/admin-client";
+import { AdminApiError, type AdminCallOptions, type AdminClient } from "../shopify/admin-client";
 import type { DisputeWebhookPayload, RawDispute, RawOrder, RawOrderExtras, RawShop } from "../shopify/normalize";
 import { demoDisputes, demoOrderExtras, demoOrders, demoShop } from "./fixtures";
 
@@ -35,7 +36,37 @@ export interface MockAdminOptions {
   deniedExtras?: ExtraKey[];
   /** Called (and awaited) after evidence is submitted, with the evidence id. The demo counts it. */
   onSubmit?: (evidenceId: string) => void | Promise<void>;
+  /**
+   * Answer file adds/deletes with ACCESS_DENIED, like a store that hasn't
+   * granted write_shopify_payments_dispute_file_uploads. Off by default: the
+   * attach feature is behind ATTACH_PACKET, which is only turned on with the scope.
+   */
+  denyFileUploads?: boolean;
 }
+
+/** A file on dispute evidence, as StorePilotEvidenceFiles returns it. */
+export interface MockDisputeFile {
+  id: string;
+  originalFileName: string;
+  fileSize: number;
+  fileType: string;
+  disputeEvidenceType: string | null;
+}
+
+interface StagedFile {
+  url: string;
+  resourceUrl: string;
+  filename: string;
+  mimeType: string;
+  /** Bytes received by receiveStagedUpload, or null before the upload. */
+  size: number | null;
+}
+
+/** Shopify's limit for all files on one dispute together (REST DisputeFileUpload docs). */
+const MAX_DISPUTE_FILES_BYTES = 4 * 1024 * 1024;
+const DISPUTE_FILE_TYPES = new Set(["application/pdf", "image/jpeg", "image/png"]);
+/** First API version whose ShopifyPaymentsDisputeEvidenceUpdateInput has uploadedFiles / deletedFileIds. */
+const FILE_INPUT_VERSION = "2027-01";
 
 export interface StoredEvidence {
   input: Record<string, unknown>;
@@ -47,8 +78,13 @@ const MAX_CALLS = 1000;
 
 export class MockShopifyAdmin implements AdminClient {
   readonly __storepilot = true;
-  calls: Array<{ operation: string; variables: Record<string, unknown> }> = [];
+  calls: Array<{ operation: string; variables: Record<string, unknown>; apiVersion?: string }> = [];
   evidence = new Map<string, StoredEvidence>();
+  /** Files on each evidence id. */
+  files = new Map<string, MockDisputeFile[]>();
+  private staged = new Map<string, StagedFile>();
+  private fileSeq = 0;
+  private denyFileUploads: boolean;
   private disputes: RawDispute[];
   private orders: Record<string, RawOrder>;
   private extras: Record<string, RawOrderExtras>;
@@ -59,6 +95,7 @@ export class MockShopifyAdmin implements AdminClient {
 
   constructor(opts: MockAdminOptions = {}) {
     this.onSubmit = opts.onSubmit;
+    this.denyFileUploads = Boolean(opts.denyFileUploads);
     const now = opts.now;
     this.now = () => now ?? new Date();
     this.disputes = clone(opts.disputes ?? demoDisputes(now));
@@ -73,12 +110,12 @@ export class MockShopifyAdmin implements AdminClient {
     }
   }
 
-  async graphql<T = unknown>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+  async graphql<T = unknown>(query: string, variables: Record<string, unknown> = {}, options: AdminCallOptions = {}): Promise<T> {
     const operation = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? "anonymous";
-    this.calls.push({ operation, variables: clone(variables) });
+    this.calls.push({ operation, variables: clone(variables), ...(options.apiVersion ? { apiVersion: options.apiVersion } : {}) });
     // The public demo keeps one instance for hours; don't let the call log grow without limit.
     if (this.calls.length > MAX_CALLS) this.calls.splice(0, this.calls.length - MAX_CALLS / 2);
-    const result = this.execute(operation, variables);
+    const result = this.execute(operation, variables, options);
     if (operation === "StorePilotEvidenceUpdate" && variables.input && (variables.input as Record<string, unknown>).submitEvidence === true) {
       const update = (result as { disputeEvidenceUpdate: { userErrors: unknown[] } }).disputeEvidenceUpdate;
       if (update.userErrors.length === 0) await this.onSubmit?.(String(variables.id));
@@ -95,7 +132,7 @@ export class MockShopifyAdmin implements AdminClient {
     }
   }
 
-  private execute(operation: string, v: Record<string, unknown>): unknown {
+  private execute(operation: string, v: Record<string, unknown>, options: AdminCallOptions = {}): unknown {
     switch (operation) {
       case "StorePilotDisputes": {
         const sorted = [...this.disputes].sort((a, b) => b.initiatedAt.localeCompare(a.initiatedAt));
@@ -118,6 +155,12 @@ export class MockShopifyAdmin implements AdminClient {
         return { shop: clone(this.shop) };
       case "StorePilotEvidenceUpdate":
         return { disputeEvidenceUpdate: this.updateEvidence(String(v.id), (v.input ?? {}) as Record<string, unknown>) };
+      case "StorePilotEvidenceFiles":
+        return { disputeEvidence: this.evidenceFiles(String(v.id)) };
+      case "StorePilotStagedUploadsCreate":
+        return { stagedUploadsCreate: this.stageUploads((v.input ?? []) as Array<Record<string, unknown>>) };
+      case "StorePilotEvidenceAttachFile":
+        return { disputeEvidenceUpdate: this.attachFiles(String(v.id), (v.input ?? {}) as Record<string, unknown>, options) };
       default: {
         const extra = EXTRA_OPERATIONS[operation];
         if (extra) return this.orderExtra(extra, String(v.id));
@@ -217,6 +260,93 @@ export class MockShopifyAdmin implements AdminClient {
       if (dispute.disputeEvidence) dispute.disputeEvidence.submitted = true;
     }
     return { disputeEvidence: { id, submitted: stored.submitted }, userErrors: [] };
+  }
+
+  private evidenceFiles(id: string) {
+    const stored = this.evidence.get(id);
+    if (!stored) return null;
+    return { id, submitted: stored.submitted, disputeFileUploads: clone(this.files.get(id) ?? []) };
+  }
+
+  private stageUploads(inputs: Array<Record<string, unknown>>) {
+    const stagedTargets = inputs.map((input) => {
+      const n = ++this.fileSeq;
+      const filename = String(input.filename ?? "file");
+      const key = `tmp/${n}/${filename}`;
+      const target: StagedFile = {
+        url: `https://mock-staged-uploads.storepilot.test/upload/${n}`,
+        resourceUrl: `https://mock-staged-uploads.storepilot.test/${key}`,
+        filename,
+        mimeType: String(input.mimeType ?? ""),
+        size: null,
+      };
+      this.staged.set(target.resourceUrl, target);
+      return {
+        url: target.url,
+        resourceUrl: target.resourceUrl,
+        parameters: [
+          { name: "key", value: key },
+          { name: "Content-Type", value: target.mimeType },
+        ],
+      };
+    });
+    return { stagedTargets, userErrors: [] };
+  }
+
+  /** Stands in for the POST of the file to a staged target's url. */
+  async receiveStagedUpload(url: string, parameters: Array<{ name: string; value: string }>, bytes: Uint8Array) {
+    const target = [...this.staged.values()].find((t) => t.url === url);
+    const key = parameters.find((p) => p.name === "key")?.value;
+    if (!target || !key || !target.resourceUrl.endsWith(key)) throw new Error(`MockShopifyAdmin: no staged upload at ${url}`);
+    target.size = bytes.byteLength;
+  }
+
+  /** disputeEvidenceUpdate with uploadedFiles / deletedFileIds (2027-01). Never submits. */
+  private attachFiles(id: string, input: Record<string, unknown>, options: AdminCallOptions) {
+    const uploaded = (input.uploadedFiles ?? []) as Array<Record<string, unknown>>;
+    const deleted = (input.deletedFileIds ?? []) as string[];
+    if ((input.uploadedFiles !== undefined || input.deletedFileIds !== undefined) && (options.apiVersion ?? "") < FILE_INPUT_VERSION) {
+      throw new AdminApiError(
+        `Variable $input of type ShopifyPaymentsDisputeEvidenceUpdateInput! was provided invalid value for uploadedFiles (Field is not defined on ShopifyPaymentsDisputeEvidenceUpdateInput)`,
+      );
+    }
+    if (this.denyFileUploads) {
+      throw new AdminApiError(
+        "Access denied for uploadedFiles field. Required access: `write_shopify_payments_dispute_file_uploads` access scope.",
+        [{ extensions: { code: "ACCESS_DENIED" } }],
+      );
+    }
+    const stored = this.evidence.get(id);
+    const dispute = this.disputes.find((d) => d.disputeEvidence?.id === id);
+    const error = (code: string, message: string, field: string[] | null = null) => ({
+      disputeEvidence: stored ? this.evidenceFiles(id) : null,
+      userErrors: [{ field, message, code }],
+    });
+    if (!stored || !dispute) return error("DISPUTE_EVIDENCE_NOT_FOUND", "Dispute evidence could not be found.", ["id"]);
+    if (stored.submitted || dispute.evidenceSentOn) return error("EVIDENCE_UNDER_REVIEW", "The provider is reviewing the dispute.");
+    if (dispute.status !== "NEEDS_RESPONSE") return error("EVIDENCE_ALREADY_ACCEPTED", "Evidence already accepted.");
+    const current = this.files.get(id) ?? [];
+    const unknown = deleted.filter((fid) => !current.some((f) => f.id === fid));
+    if (unknown.length) return error("INVALID", `File upload ${unknown[0]} does not exist.`, ["input", "deletedFileIds"]);
+    const kept = current.filter((f) => !deleted.includes(f.id));
+    const added: MockDisputeFile[] = [];
+    for (const [i, file] of uploaded.entries()) {
+      const staged = this.staged.get(String(file.originalSource));
+      if (!staged || staged.size === null) return error("FILE_NOT_FOUND", "File upload failed. Please try again.", ["input", "uploadedFiles", String(i)]);
+      if (!DISPUTE_FILE_TYPES.has(staged.mimeType)) return error("UNSUPPORTED_TYPE", "File type is not valid.", ["input", "uploadedFiles", String(i)]);
+      added.push({
+        id: `gid://shopify/ShopifyPaymentsDisputeFileUpload/${++this.fileSeq}`,
+        originalFileName: String(file.originalFileName),
+        fileSize: staged.size,
+        fileType: staged.mimeType,
+        disputeEvidenceType: file.disputeEvidenceFileType ? String(file.disputeEvidenceFileType) : null,
+      });
+    }
+    const total = [...kept, ...added].reduce((sum, f) => sum + f.fileSize, 0);
+    if (total >= MAX_DISPUTE_FILES_BYTES) return error("FILES_SIZE_EXCEEDED_LIMIT", "Combined files size is too large.");
+    for (const file of uploaded) this.staged.delete(String(file.originalSource));
+    this.files.set(id, [...kept, ...added]);
+    return { disputeEvidence: this.evidenceFiles(id), userErrors: [] };
   }
 
   getDispute(id: string): RawDispute | undefined {
