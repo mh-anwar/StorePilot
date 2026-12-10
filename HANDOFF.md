@@ -269,7 +269,7 @@ Schema for wave 2 added once by the lead (0029e2b, migration `20261210180000_wav
 - Risks: cross-store groupBy scans by reason+status across all stores (fine now; add an index when Dispute is large);
   one extra DB round trip per detail page.
 
-### Bulk triage: Prepare all + Accept small ones (W2-4, branch `t3/bulk-dispute-triage`, merged after 777635e)
+### Bulk triage: Prepare all + Accept small ones (W2-4, branch `t3/bulk-dispute-triage`, merged d246669)
 - `app/lib/disputes/prepare.server.ts` `prepareDispute(ctx,id)` (shared by the card's Prepare and the new
   `dispute.prepare` job; takes `prepare:<id>` claim, keeps existing drafts). Inbox bar on Needs response (≥2 open, no
   search): "Prepare all (N)" queues jobs nearest deadline first, skips ones already queued, counts packs already promised
