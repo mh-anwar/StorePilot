@@ -52,6 +52,7 @@
   },
   "devDependencies": {
     "@react-router/dev": "7.18.2",
+    "@shopify/app-bridge-types": "^0.7.4",
     "@shopify/polaris-types": "^2.0.0",
     "@types/node": "^22.20.5",
     "@types/react": "^18.3.31",
