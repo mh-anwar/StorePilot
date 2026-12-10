@@ -12,7 +12,7 @@ import {
   type FieldSpec,
   type LetterInput,
 } from "../../lib/letter-tool";
-import { publicOrigin, socialImage } from "../../lib/seo";
+import { pageMeta, publicOrigin } from "../../lib/seo";
 import styles from "../_index/styles.module.css";
 import tool from "./letter.module.css";
 
@@ -29,15 +29,8 @@ export const loader = ({ request }: LoaderFunctionArgs) => {
   };
 };
 
-export const meta: MetaFunction<typeof loader> = ({ data }) => [
-  { title: TITLE },
-  { name: "description", content: DESCRIPTION },
-  { property: "og:title", content: TITLE },
-  { property: "og:description", content: DESCRIPTION },
-  { property: "og:type", content: "website" },
-  ...(data?.origin ? [{ property: "og:url", content: `${data.origin}/tools/response-letter` }] : []),
-  ...socialImage(data?.origin),
-];
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  pageMeta({ title: TITLE, description: DESCRIPTION, path: "/tools/response-letter", origin: data?.origin });
 
 // Static structured data only: nothing the visitor types goes in here.
 const JSON_LD = JSON.stringify({
@@ -310,6 +303,11 @@ export default function ResponseLetterTool() {
                 ))}
               </ul>
             ) : null}
+            <p className={tool.noPrint} style={{ marginTop: 20 }}>
+              <a className={styles.link} href={`/tools/should-i-fight?reason=${input.reason}${input.inquiry ? "&type=inquiry" : ""}`}>
+                Not sure it&apos;s worth fighting? Check your evidence
+              </a>
+            </p>
             {guide ? (
               <p className={tool.noPrint} style={{ marginTop: 20 }}>
                 <a className={styles.link} href={`/guides/${guide.slug}`}>
@@ -356,6 +354,9 @@ export default function ResponseLetterTool() {
         </a>
         <a className={styles.link} href="/calculator">
           Fee calculator
+        </a>
+        <a className={styles.link} href="/tools/should-i-fight">
+          Should I fight it?
         </a>
         <a className={styles.link} href="/privacy">
           Privacy

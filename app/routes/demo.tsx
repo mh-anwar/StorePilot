@@ -4,7 +4,18 @@ import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { data, Form, Outlet, useLoaderData, useLocation } from "react-router";
 import { demoContext, demoHeaders } from "../lib/demo/demo.server";
 
-export const meta: MetaFunction = () => [{ title: "StorePilot demo" }];
+const DEMO_TITLE = "StorePilot demo: answer Shopify chargebacks on a sample store";
+const DEMO_DESCRIPTION =
+  "Try StorePilot without installing: a sample store with ten Shopify Payments disputes. See the evidence, the fight or accept call, and the drafted response.";
+
+// Meta only: this layout's loader has no public origin, so there's no canonical link here.
+export const meta: MetaFunction = () => [
+  { title: DEMO_TITLE },
+  { name: "description", content: DEMO_DESCRIPTION },
+  { property: "og:title", content: DEMO_TITLE },
+  { property: "og:description", content: DEMO_DESCRIPTION },
+  { property: "og:type", content: "website" },
+];
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const ctx = await demoContext(request);

@@ -1,7 +1,7 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useState } from "react";
 import { calculate, CALCULATOR_DEFAULTS, type CalculatorInput } from "../lib/calculator";
-import { publicOrigin, socialImage } from "../lib/seo";
+import { pageMeta, publicOrigin } from "../lib/seo";
 import styles from "./_index/styles.module.css";
 
 const TITLE = "Chargeback service fee calculator: keep 100% vs pay 25% | StorePilot";
@@ -10,13 +10,8 @@ const DESCRIPTION =
 
 export const loader = ({ request }: LoaderFunctionArgs) => ({ origin: publicOrigin(request) });
 
-export const meta: MetaFunction<typeof loader> = ({ data }) => [
-  { title: TITLE },
-  { name: "description", content: DESCRIPTION },
-  { property: "og:title", content: TITLE },
-  { property: "og:description", content: DESCRIPTION },
-  ...socialImage(data?.origin),
-];
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  pageMeta({ title: TITLE, description: DESCRIPTION, path: "/calculator", origin: data?.origin });
 
 const dollars = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
@@ -108,6 +103,15 @@ export default function Calculator() {
           Estimates only. Win rates depend on the dispute reason and the evidence you have. StorePilot doesn&apos;t
           guarantee outcomes.
         </p>
+        <p className={styles.small} style={{ marginTop: 12 }}>
+          <a className={styles.link} href="/compare/percentage-fee-chargeback-services">
+            Flat fee vs percentage services: the full comparison
+          </a>
+          {" · "}
+          <a className={styles.link} href="/tools/should-i-fight">
+            Is this dispute worth fighting?
+          </a>
+        </p>
       </section>
 
       <nav className={styles.nav} aria-label="Footer">
@@ -119,6 +123,9 @@ export default function Calculator() {
         </a>
         <a className={styles.link} href="/tools/response-letter">
           Letter generator
+        </a>
+        <a className={styles.link} href="/tools/should-i-fight">
+          Should I fight it?
         </a>
         <a className={styles.link} href="/privacy">
           Privacy

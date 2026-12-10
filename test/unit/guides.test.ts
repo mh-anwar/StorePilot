@@ -113,3 +113,97 @@ describe("guide structure", () => {
     expect(relatedGuides(g).map((x) => x.slug)).toEqual(["inquiry"]);
   });
 });
+
+describe("pillar guide", () => {
+  it("is a process guide that links to every reason guide", async () => {
+    const { pillarGuide, reasonGuides, PILLAR_SLUG } = await import("../../app/lib/guides");
+    const p = pillarGuide();
+    expect(p.slug).toBe(PILLAR_SLUG);
+    expect(p.slug).toBe("shopify-chargeback-what-to-do");
+    expect(p.group).toBe("process");
+    expect(p.pillar).toBe(true);
+    expect(GUIDES.filter((g) => g.pillar)).toHaveLength(1);
+    // Every reason is covered by one of the guides the pillar lists.
+    const covered = reasonGuides().flatMap((g) => g.reasons);
+    for (const r of DISPUTE_REASONS) expect(covered, r).toContain(r);
+  });
+
+  it("covers the questions a merchant has after the email, each section with content", async () => {
+    const { pillarGuide } = await import("../../app/lib/guides");
+    const ids = (pillarGuide().sections ?? []).map((s) => s.id);
+    expect(ids).toEqual(
+      expect.arrayContaining(["money", "fee", "deadline", "inquiry-or-chargeback", "fight-or-accept", "respond", "after"]),
+    );
+    for (const s of pillarGuide().sections ?? []) {
+      expect(s.id).toMatch(/^[a-z0-9-]+$/);
+      const words = [...(s.paragraphs ?? []), ...(s.steps ?? []), ...(s.bullets ?? [])].join(" ");
+      expect(words.length, s.id).toBeGreaterThan(100);
+    }
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("states StorePilot's real thresholds and default minimum", async () => {
+    const { pillarGuide } = await import("../../app/lib/guides");
+    const { ACCEPT_THRESHOLD, FIGHT_THRESHOLD } = await import("../../app/lib/disputes/evidence");
+    const { DEFAULT_MIN_FIGHT_CENTS } = await import("../../app/lib/should-i-fight");
+    const text = (pillarGuide().sections ?? []).find((s) => s.id === "fight-or-accept")!.bullets!.join(" ");
+    expect(text).toContain(`${FIGHT_THRESHOLD} or more`);
+    expect(text).toContain(`Under ${ACCEPT_THRESHOLD}`);
+    expect(text).toContain(`${FIGHT_THRESHOLD + 15} or more`);
+    expect(text).toContain(`${DEFAULT_MIN_FIGHT_CENTS / 100} in your store's currency`);
+  });
+});
+
+describe("example response letters", () => {
+  it("every reason guide has a complete example with no unfilled placeholders", async () => {
+    const { exampleLetter } = await import("../../app/lib/guides");
+    for (const g of GUIDES.filter((x) => x.reasons.length)) {
+      const ex = exampleLetter(g);
+      expect(ex, g.slug).not.toBeNull();
+      expect(ex!.letter.length, g.slug).toBeGreaterThan(400);
+      expect(ex!.letter, g.slug).not.toMatch(/\[[^\]]*\]/);
+      expect(ex!.letter, g.slug).not.toMatch(/undefined|null|NaN|unknown date/);
+      expect(ex!.letter, g.slug).toContain("Fern & Field Supply");
+      expect(ex!.letter, g.slug).toContain("#1042");
+    }
+  });
+
+  it("process guides have none", async () => {
+    const { exampleLetter } = await import("../../app/lib/guides");
+    for (const g of GUIDES.filter((x) => !x.reasons.length)) expect(exampleLetter(g), g.slug).toBeNull();
+  });
+});
+
+describe("guide dates and structured data", () => {
+  it("have valid dates, never modified before published", async () => {
+    const { guideDates } = await import("../../app/lib/guides");
+    for (const g of GUIDES) {
+      const { published, updated } = guideDates(g);
+      expect(published, g.slug).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(updated >= published, g.slug).toBe(true);
+    }
+  });
+
+  it("Article JSON-LD carries the dates and breadcrumbs name the guide", async () => {
+    const { guideBreadcrumbJsonLd, guideDates } = await import("../../app/lib/guides");
+    const g = guideBySlug("fraudulent")!;
+    const article = JSON.parse(guideJsonLd(g, "https://s.example/guides/fraudulent"));
+    expect(article.datePublished).toBe(guideDates(g).published);
+    expect(article.dateModified).toBe(guideDates(g).updated);
+    expect(article.author).toMatchObject({ "@type": "Organization" });
+    expect(article.image).toBe("https://s.example/og.png");
+    const crumbs = JSON.parse(guideBreadcrumbJsonLd(g, "https://s.example"));
+    expect(crumbs.itemListElement.map((c: { item: string }) => c.item)).toEqual([
+      "https://s.example/",
+      "https://s.example/guides",
+      "https://s.example/guides/fraudulent",
+    ]);
+  });
+
+  it("sitemap gives every guide a lastmod", () => {
+    const xml = sitemapXml("https://storepilot.example");
+    for (const g of GUIDES) {
+      expect(xml).toMatch(new RegExp(`<loc>https://storepilot.example/guides/${g.slug}</loc><lastmod>\\d{4}-\\d{2}-\\d{2}</lastmod>`));
+    }
+  });
+});
