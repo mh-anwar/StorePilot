@@ -198,3 +198,27 @@ leaving it on is harmless (the handlers are idempotent).
   **Sync from Shopify** on the inbox to re-import, and check the Render logs for
   `[install]` lines.
 - **Webhooks return 401.** The server's `SHOPIFY_API_SECRET` isn't this app's secret.
+
+## Backups
+
+All of StorePilot's data is one SQLite file (`DATABASE_URL`, `/data/storepilot.sqlite` on the
+volume). The app runs it in WAL mode, so next to it you'll see `storepilot.sqlite-wal` and
+`storepilot.sqlite-shm`. Don't copy the `.sqlite` file on its own while the app runs: recent
+writes may still be in the `-wal` file. Use SQLite's online backup instead, which is safe while
+the app is running:
+
+```bash
+# On the server (Fly: `fly ssh console`; Render: the Shell tab).
+# The image is Alpine without the sqlite3 tool: `apk add sqlite` first (lasts until the next restart).
+sqlite3 /data/storepilot.sqlite ".backup '/data/backup-$(date +%F).sqlite'"
+sqlite3 /data/backup-$(date +%F).sqlite "PRAGMA integrity_check;"   # prints "ok"
+```
+
+Then copy the backup off the volume (`fly ssh sftp get /data/backup-….sqlite`) and delete it
+there. Run it daily from cron or a scheduled machine, and keep a week or two. To restore, stop
+the app, put the backup at the `DATABASE_URL` path (remove any old `-wal` and `-shm` files next
+to it), and start the app.
+
+For continuous backups to S3-compatible storage, run [Litestream](https://litestream.io) next to
+the app (`litestream replicate /data/storepilot.sqlite s3://bucket/storepilot`). It needs WAL
+mode, which StorePilot already uses. Either way, test a restore once before you rely on it.

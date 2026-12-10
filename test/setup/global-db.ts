@@ -7,7 +7,8 @@ export default function setup({ provide }: { provide?: unknown } = {}) {
   void provide;
   const url = process.env.DATABASE_URL!;
   const file = path.join("prisma", url.replace(/^file:\.?\/?/, ""));
-  for (const suffix of ["", "-journal"]) rmSync(file + suffix, { force: true });
+  // -wal/-shm: the app runs SQLite in WAL mode; a stale WAL must never meet a new database file.
+  for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(file + suffix, { force: true });
   execFileSync("npx", ["prisma", "migrate", "deploy"], {
     stdio: "pipe",
     env: { ...process.env, DATABASE_URL: url },
