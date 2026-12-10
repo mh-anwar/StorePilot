@@ -6,6 +6,7 @@ import { useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import { FIELD_LABELS, TEXT_FIELDS } from "../lib/disputes/evidence-input";
 import { evidenceProgress, fixHint } from "../lib/disputes/fix-hints";
+import { codeLabel, lookupNetworkCode } from "../lib/disputes/network-codes";
 import { disputeTimeline } from "../lib/disputes/timeline";
 import type { DraftView } from "../lib/disputes/records.server";
 import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disputes/types";
@@ -138,6 +139,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   const progress = assessment ? evidenceProgress(assessment.checklist) : null;
   const timeline = useMemo(() => disputeTimeline(d, data.activity), [d, data.activity]);
   const heading = `${d.orderName ?? "Dispute"} · ${capitalize(d.reasonLabel)}`;
+  const netCode = lookupNetworkCode(d.networkReasonCode, snapshot?.payment.cardBrand);
 
   return (
     <s-page heading={heading} inlineSize="large">
@@ -444,7 +446,15 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                   <Row label="Evidence due" value={formatDate(d.evidenceDueBy)} badge={{ text: due.text, tone: due.tone }} />
                 ) : null}
                 <Row label="Type" value={d.type === "INQUIRY" ? "Inquiry" : "Chargeback"} />
-                <Row label="Reason" value={`${capitalize(d.reasonLabel)}${d.networkReasonCode ? ` (code ${d.networkReasonCode})` : ""}`} />
+                <Row label="Reason" value={`${capitalize(d.reasonLabel)}${d.networkReasonCode && !netCode ? ` (code ${d.networkReasonCode})` : ""}`} />
+                {netCode ? (
+                  <s-stack direction="inline" justifyContent="space-between" gap="small-200">
+                    <s-text color="subdued">Network code</s-text>
+                    <s-link href={`/reason-codes/${netCode.slug}`} target="_blank">
+                      {codeLabel(netCode)}: {netCode.title}
+                    </s-link>
+                  </s-stack>
+                ) : null}
                 <Row label="Opened" value={formatDate(d.initiatedAt)} />
                 {d.evidenceSentOn ? <Row label="Evidence sent" value={formatDate(d.evidenceSentOn)} /> : null}
                 {d.finalizedOn ? <Row label="Closed" value={formatDate(d.finalizedOn)} /> : null}
