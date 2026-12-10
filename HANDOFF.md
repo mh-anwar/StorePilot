@@ -75,6 +75,80 @@ outcome benchmarks, prevention insights page, bulk triage, upgrade-at-moment-of-
   them; `prettier` devDep has no script; `@shopify/app-bridge-types` in tsconfig types but not in package.json;
   `days-left.test.ts` could merge into `deadline.test.ts`; errors.ts says "talking to Shopify" for DB errors too (copy).
 
+### Durable job queue, fast webhooks, hourly reconcile (track A, branch `t3/durable-dispute-job-queue`)
+- `Job` table (migration `20261210100000_job_queue`), `app/lib/jobs/{queue,worker,dispute-jobs,reconcile,admin,types}`.
+  `webhooks.disputes.tsx` → `acceptDisputeWebhook` (store from payload, enqueue `dispute.process` deduped on the
+  webhook id, else topic+dispute+state) → 200. The job re-reads from Shopify, builds the pack, auto-drafts (skips if a
+  draft exists). Retries 30 s, 1 min, 2 min…, failed after 5; lease `lockedUntil` so a crashed job reruns once.
+  Hourly `reconcile` (JobLock `reconcile`) re-reads open/under-review disputes per installed shop via
+  `unauthenticated.admin` (`jobs/admin.server.ts`). `handleDisputeWebhook` still runs inline for the demo.
+  `/healthz` shows job counts + oldest queued age. Env `JOBS=off|inline` (INSTALL.md "Background jobs").
+- Test: integration `jobs-queue` (10), `jobs-webhook` (7), `jobs-reconcile` (6), plus `sync-edge-cases`, `loop`,
+  `webhooks-gdpr-billing`, `demo*`, `job-lock`. /demo: simulate new dispute / bank decisions still instant.
+- Risks: webhook payload write + job re-read can log two activities if they disagree; one worker, so a long reconcile
+  delays auto-drafts; reconcile doesn't discover disputes whose create webhook was missed (full sync does).
+  **Dev store:** offline token for `unauthenticated.admin`, `webhookId` present from `authenticate.webhook`, real
+  response time, reconcile against the live API.
+
+### Lifecycle emails (track B, branch `t3/free-dispute-emails`)
+- `plans.ts`: `alertStages` + `planAlertStage()` replace the `deadlineAlerts` boolean. Free: arrival + last day;
+  Growth/Pro: arrival + 7/3/1 days. The first email about a dispute always goes out whatever stage it's first seen at.
+  HTML version of every email (`textToHtml`), settings link at the end. Welcome email once per shop after the first
+  sync (`alerts/welcome.server.ts`, `Shop.welcomeSentAt`, migration `20261210110000_welcome_email`, key
+  `welcome/<shop id>`), skipped for demo/uninstalled/opted-out (both switches off)/no address/installed >7 days ago.
+  Loader field `planHasAlerts` → `planAllReminders`.
+- Test: unit `alerts`, `summary-email`, `listing`, `email-transport`; integration `alerts`, `summary`, `job-lock`,
+  `welcome-email`. /demo/settings on Free: banner "Your Free plan emails you when a dispute arrives and on its last
+  day…", alerts switch enabled; /demo/billing plan bullets.
+- **Expect on deploy:** every existing Free shop with alerts on gets one digest of its open disputes in the first
+  hourly run (never emailed before); new installs get the digest + welcome in their first run.
+- Unverified: HTML rendering in a real inbox (one real Resend send); settings link needs `SHOPIFY_API_KEY`.
+- Owner: privacy page names alerts + monthly summary, not the welcome email; GROWTH_PLAN/DIRECTION still say alerts
+  are paid-only (history).
+
+### Activation: answer the first dispute (track C, branch `t3/first-dispute-activation`)
+- Inbox "Answer this one first" card (`AnswerFirst` in Inbox.tsx: nearest deadline, ties → larger amount) with
+  "Prepare response" → detail intent `prepare` (own claim `prepare:<id>`, builds pack if needed + drafts once, keeps
+  an existing draft, `plan_limit` on Free when out of packs, refuses locked/other shop). Setup guide: "Get your first
+  dispute answered" first; "Use <shop email>" (`use_shop_email` inbox intent). One banner max (due today > due within
+  3 days > past deadline > lost unanswered). No Status column on Needs response; Sync moved to secondary; Free
+  wording "Disputes you can prepare this month: N of 3". Review ask after first win OR second submission.
+  `SubmittedBanner` after submit (what was sent, 60-75 days, "Answer the next one: #…" via `nextOpenDisputeId`).
+- Test: unit `onboarding`, `review-request`; integration `activation` (18), `onboarding`, `handlers-ui`, `submit-claim`.
+  /demo: card → Prepare → lands on dispute with a draft; back → "Review response"; clear support email in settings →
+  guide offers "Use <email>"; submit #1041 → banner + next link.
+- Risks: card posts to `${base}/disputes/:id` then navigates (check inside the admin iframe); listing shot 01 changes;
+  walkthrough selector changed to "Response submitted to the bank" (not run). Submissions counted from drafts only.
+
+### Card-network reason codes, Visa CE 3.0, /reason-codes (track E, branch `t3/reason-code-guides-ce3`)
+- `app/lib/disputes/network-codes.ts`: 36 Visa/MC/Amex/Discover codes, all `reviewed: false`, `lookupNetworkCode()`
+  ("10.4", "Visa 10.4", "MC 4853", "visa-10-4"). Earlier-orders query adds `name`, `clientIp`,
+  `shippingAddress{address1 zip countryCodeV2}`; the pack keeps only name/date/flags (undisputed, same IP, same address),
+  no IPs or addresses. `visa_ce3` check (Visa 10.4, or fraud with no code on a Visa card): ≥2 orders 120-365 days old,
+  undisputed, paid, fulfilled, same IP AND same address → strong (+20); fewer → weak (0). Template paragraph cites them;
+  the AI prompt does not know CE 3.0 yet. Dispute page "Network code" row links to `/reason-codes/<slug>`.
+  `/reason-codes` index (lookup box) + 36 pages (Article + FAQ JSON-LD), sitemap, guides footer link.
+- Test: unit `network-codes`, `visa-ce3`, `evidence`, `template`, `guides`, `normalize`, `fix-hints` (259 passed);
+  integration `demo`, `loop` (fixtures changed). /demo #1044: CE 3.0 strong with 3 orders, paragraph in the letter, link
+  to /reason-codes/visa-10-4 (score rises: listing shot 02 changes). #1047 (MC 4837): no CE 3.0 item.
+  /reason-codes: "Mastercard 4853" redirects, "zzz" → "no page yet".
+- **Owner proofread:** every code's wording; CE 3.0 rules (window, data points, same-card requirement not checkable);
+  MC 4855/4860 still in use? Discover NF/UA05 left out. **Dev store:** `clientIp` + `shippingAddress` on earlier orders,
+  query cost.
+
+### Guided demo + funnel counters (track I, branch `t3/guided-demo-install-funnel`)
+- Demo bar: "Install on my store" (→ `/#install`, or `SHOPIFY_APP_STORE_URL` if https), "Pretend a new chargeback
+  arrives", "Skip ahead: the bank decides", "Start over", tooltips. Tour strip (`app/lib/demo/tour.ts`, pure): open the
+  recommended-fight dispute → decide → edit → submit → bank decides → "That's the whole loop" + plan prices; close sets
+  cookie `sp_tour`. `/demo?reason=<slug>` opens the matching dispute (`demoLinkFor()` in `app/lib/demo/links.ts`, not
+  yet used by guides/tools). `FunnelEvent` (migration `20261210160000_funnel_event`), `track()`, events demo_opened,
+  demo_submitted, demo_install_clicked (`/demo/install` redirect), `/ops/funnel` (Bearer CRON_SECRET; 404 unset, 401
+  wrong), prune >180 days. mock-admin gains an `onSubmit` hook. Privacy page names `sp_tour` + anonymous counts.
+- Test: unit `demo-tour`, `privacy-copy`, `demo-visitor`, `mock-admin-calls`; integration `funnel`, `demo`,
+  `demo-isolation`, `demo-guards`. Browser (not done): bar wrap at phone width, tooltips, tour steps, `?listing=1`
+  hides bar+tour, `/demo?from=guide&reason=duplicate-charge`.
+- Risks: cookieless scripts count a demo_opened per request (crawlers excluded); layout loader adds 3 small queries.
+
 ### Evidence packet PDF (track D, branch `t3/dispute-evidence-packet-pdf`, merged 1ee7b55)
 - `app/lib/disputes/packet/` (model.ts pure; render.server.ts with pdf-lib 1.17.1; packet.server.ts response),
   routes `app.disputes.$id.packet[.]pdf.tsx`, `demo.disputes.$id.packet[.]pdf.tsx`, "Evidence packet" section on the
