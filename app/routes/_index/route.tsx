@@ -45,7 +45,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 const STEPS = [
   {
     title: "A dispute arrives",
-    body: "StorePilot picks it up from Shopify within seconds and puts the deadline at the top of your inbox. Paid plans email you too.",
+    body: "StorePilot picks it up from Shopify within seconds and puts the deadline at the top of your inbox. Every plan emails you too.",
   },
   {
     title: "The evidence is gathered for you",
