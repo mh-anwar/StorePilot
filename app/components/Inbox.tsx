@@ -6,10 +6,10 @@ import { useFetcher, useNavigate } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import { deadlineLabel } from "../lib/disputes/deadline";
 import { INBOX_TAB_LABEL, inboxHref, type InboxTab } from "../lib/disputes/inbox-query";
-import type { DashboardStats, InboxRow } from "../lib/disputes/views.server";
+import type { DashboardStats, FirstDispute, InboxRow } from "../lib/disputes/views.server";
 import { moneyWithOthers } from "../lib/disputes/money";
 import { monthLabel } from "../lib/disputes/stats";
-import { setupGuide, type SetupInput } from "../lib/onboarding";
+import { inboxBanner, setupGuide, type SetupInput } from "../lib/onboarding";
 import { Flash } from "./Flash";
 import { SetupGuide } from "./SetupGuide";
 import {
@@ -30,6 +30,7 @@ export interface InboxData {
   rows: InboxRow[];
   activity: Array<{ id: string; kind: string; message: string; disputeId: string | null; createdAt: string }>;
   setup: SetupInput;
+  firstDispute: FirstDispute | null;
   askForReview: boolean;
   isDemo: boolean;
 }
@@ -68,12 +69,16 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
   const csv = useCsvDownload(`${base}/disputes.csv`);
   useReviewRequest(data.askForReview);
   const noDisputesYet = stats.total === 0 && tab === "open" && !q;
+  // On "Needs response" every row has the same status; the column is noise there.
+  const showStatus = tab !== "open";
+  const banner = inboxBanner(stats);
+  const free = stats.plan.key === "free" && stats.plan.packsLimit !== null;
 
   return (
     <s-page heading="Disputes" inlineSize="large">
+      {/* New disputes arrive by webhook; a manual sync is the exception, not the page's main job. */}
       <s-button
-        slot="primary-action"
-        variant="primary"
+        slot="secondary-actions"
         loading={(syncing) || undefined}
         onClick={() => fetcher.submit({ intent: "sync" }, { method: "post" })}
       >
@@ -100,14 +105,21 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
             {csv.error}
           </s-banner>
         ) : null}
-        {guide.visible ? <SetupGuide guide={guide} /> : null}
-        {stats.unanswered > 0 && stats.open > 0 ? (
-          <s-banner tone="info" heading={`${moneyWithOthers(stats.unansweredCents, cur, stats.other.unanswered)} was lost to disputes nobody answered`}>
-            {`${stats.unanswered} past dispute${stats.unanswered === 1 ? "" : "s"} closed as lost without a response. `}
-            The open ones below each show their deadline and how strong your evidence is, so they don't have to go the same way.
-          </s-banner>
+        {data.firstDispute && tab === "open" && !q ? (
+          <AnswerFirst d={data.firstDispute} base={base} outOfPacks={stats.plan.packsLeft === 0} free={free} />
         ) : null}
-        {stats.overdue > 0 ? (
+        {banner === "dueToday" ? (
+          <s-banner
+            tone="critical"
+            heading={`${stats.dueToday} dispute${stats.dueToday === 1 ? "" : "s"} due in the next 24 hours`}
+          >
+            {`Submit a response or accept ${stats.dueToday === 1 ? "it" : "them"} today. Shopify closes a dispute as lost if no evidence arrives by the deadline.`}
+          </s-banner>
+        ) : banner === "dueSoon" ? (
+          <s-banner tone="warning" heading={`${stats.dueSoon} dispute${stats.dueSoon === 1 ? "" : "s"} due in the next 3 days`}>
+            Shopify closes a dispute as lost if no evidence arrives by the deadline.
+          </s-banner>
+        ) : banner === "overdue" ? (
           <s-banner
             tone="critical"
             heading={`${stats.overdue} dispute${stats.overdue === 1 ? " is" : "s are"} past the evidence deadline`}
@@ -115,19 +127,13 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
             Shopify no longer accepts a response for {stats.overdue === 1 ? "it" : "them"} and will close{" "}
             {stats.overdue === 1 ? "it" : "them"} as lost. Sync from Shopify to update the status here.
           </s-banner>
-        ) : null}
-        {stats.dueToday > 0 ? (
-          <s-banner
-            tone="critical"
-            heading={`${stats.dueToday} dispute${stats.dueToday === 1 ? "" : "s"} due in the next 24 hours`}
-          >
-            {`Submit a response or accept ${stats.dueToday === 1 ? "it" : "them"} today. Shopify closes a dispute as lost if no evidence arrives by the deadline.`}
-          </s-banner>
-        ) : stats.dueSoon > 0 ? (
-          <s-banner tone="warning" heading={`${stats.dueSoon} dispute${stats.dueSoon === 1 ? "" : "s"} due in the next 3 days`}>
-            Shopify closes a dispute as lost if no evidence arrives by the deadline.
+        ) : banner === "unanswered" ? (
+          <s-banner tone="info" heading={`${moneyWithOthers(stats.unansweredCents, cur, stats.other.unanswered)} was lost to disputes nobody answered`}>
+            {`${stats.unanswered} past dispute${stats.unanswered === 1 ? "" : "s"} closed as lost without a response. `}
+            The open ones below each show their deadline and how strong your evidence is, so they don&apos;t have to go the same way.
           </s-banner>
         ) : null}
+        {guide.visible ? <SetupGuide guide={guide} /> : null}
 
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(180px, 1fr))" gap="base">
           <Stat
@@ -150,15 +156,23 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
             value={stats.winRate === null ? "–" : `${stats.winRate}%`}
             detail={`${stats.won} won, ${stats.lost} lost`}
           />
-          <Stat
-            label={`${stats.plan.label} plan`}
-            value={stats.plan.packsLimit === null ? "Unlimited" : `${stats.plan.packsLeft} left`}
-            detail={
-              stats.plan.packsLimit === null
-                ? `${stats.plan.packsUsed} packs this month`
-                : `${stats.plan.packsUsed} of ${stats.plan.packsLimit} packs used this month`
-            }
-          />
+          {free ? (
+            <Stat
+              label="Disputes you can prepare this month"
+              value={`${stats.plan.packsLeft} of ${stats.plan.packsLimit}`}
+              detail="Free plan"
+            />
+          ) : (
+            <Stat
+              label={`${stats.plan.label} plan`}
+              value={stats.plan.packsLimit === null ? "Unlimited" : `${stats.plan.packsLeft} left`}
+              detail={
+                stats.plan.packsLimit === null
+                  ? `${stats.plan.packsUsed} packs this month`
+                  : `${stats.plan.packsUsed} of ${stats.plan.packsLimit} packs used this month`
+              }
+            />
+          )}
         </s-grid>
 
         <s-section padding="none" accessibilityLabel="Disputes">
@@ -226,9 +240,9 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                 <s-table-header listSlot="primary">Order</s-table-header>
                 <s-table-header>Reason</s-table-header>
                 <s-table-header format="currency">Amount</s-table-header>
-                <s-table-header>Deadline</s-table-header>
+                <s-table-header listSlot={showStatus ? undefined : "secondary"}>Deadline</s-table-header>
                 <s-table-header>Evidence</s-table-header>
-                <s-table-header listSlot="secondary">Status</s-table-header>
+                {showStatus ? <s-table-header listSlot="secondary">Status</s-table-header> : null}
               </s-table-header-row>
               <s-table-body>
                 {rows.map((r) => {
@@ -241,6 +255,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                           {r.orderName ?? "No order"}
                         </s-link>
                         {r.type === "INQUIRY" ? <s-badge tone="info">Inquiry</s-badge> : null}
+                        {!showStatus && r.decision === "ACCEPT" ? <s-badge tone="neutral">Accepting</s-badge> : null}
                       </s-table-cell>
                       <s-table-cell>{capitalize(r.reasonLabel)}</s-table-cell>
                       <s-table-cell>{formatMoney(r.amountCents, r.currencyCode)}</s-table-cell>
@@ -269,11 +284,13 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                           </s-stack>
                         )}
                       </s-table-cell>
-                      <s-table-cell>
-                        <s-badge tone={STATUS_TONE[r.status]}>
-                          {r.decision === "ACCEPT" && r.status === "NEEDS_RESPONSE" ? "Accepting" : STATUS_LABEL[r.status] ?? r.status}
-                        </s-badge>
-                      </s-table-cell>
+                      {showStatus ? (
+                        <s-table-cell>
+                          <s-badge tone={STATUS_TONE[r.status]}>
+                            {r.decision === "ACCEPT" && r.status === "NEEDS_RESPONSE" ? "Accepting" : STATUS_LABEL[r.status] ?? r.status}
+                          </s-badge>
+                        </s-table-cell>
+                      ) : null}
                     </s-table-row>
                   );
                 })}
@@ -302,6 +319,89 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
         ) : null}
       </s-stack>
     </s-page>
+  );
+}
+
+/**
+ * "Answer this one first": the open dispute with the nearest deadline, and
+ * one button that gathers the evidence and drafts the response, then opens
+ * the dispute so the merchant only has to read and submit.
+ */
+function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: string; outOfPacks: boolean; free: boolean }) {
+  const prep = useFetcher<ActionResult>();
+  const navigate = useNavigate();
+  const href = `${base}/disputes/${d.id}`;
+  const done = prep.data?.ok === true;
+  useEffect(() => {
+    if (done) navigate(href);
+  }, [done, href, navigate]);
+  // Stays busy after success until the dispute page has loaded.
+  const preparing = prep.state !== "idle" || done;
+  const due = deadlineLabel(d.hoursLeft);
+  const blocked = outOfPacks && !d.packBuilt;
+  const inquiry = d.type === "INQUIRY";
+  return (
+    <s-section heading="Answer this one first" accessibilityLabel="Answer this one first">
+      <s-stack gap="base">
+        {prep.data && !prep.data.ok ? <Flash result={prep.data} base={base} /> : null}
+        <s-stack direction="inline" gap="small-200" alignItems="center">
+          <s-text fontWeight="semibold">{d.orderName ?? "Dispute with no order"}</s-text>
+          <s-text fontVariantNumeric="tabular-nums">{formatMoney(d.amountCents, d.currencyCode)}</s-text>
+          <s-badge tone={due.tone} icon={due.state === "today" ? "alert-triangle" : undefined}>
+            {due.text}
+          </s-badge>
+          {inquiry ? <s-badge tone="info">Inquiry</s-badge> : null}
+        </s-stack>
+        <s-paragraph>
+          {inquiry
+            ? `The customer's bank is asking about this charge: ${d.reasonLabel}. A good answer now often stops it from becoming a chargeback.`
+            : `The customer told their bank: ${d.reasonLabel}. Answer before the deadline or Shopify closes it as lost.`}
+        </s-paragraph>
+        {d.score !== null && d.recommendation ? (
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-text color="subdued">Evidence</s-text>
+            <s-badge tone={scoreTone(d.score)}>{`${d.score}/100`}</s-badge>
+            <s-text color="subdued">We recommend</s-text>
+            <s-badge tone={RECOMMENDATION_TONE[d.recommendation]}>{RECOMMENDATION_LABEL[d.recommendation]}</s-badge>
+          </s-stack>
+        ) : null}
+        {!d.hasOrder ? (
+          <s-paragraph color="subdued">Shopify didn&apos;t link this dispute to an order, so there&apos;s no evidence to gather automatically.</s-paragraph>
+        ) : blocked ? (
+          <s-paragraph color="subdued">
+            {free
+              ? "You've prepared every dispute the Free plan covers this month. Growth covers 30 and has a 7-day free trial, so you can still answer this one in time."
+              : "You've used this month's evidence packs. A bigger plan lets you answer this one in time."}
+          </s-paragraph>
+        ) : !d.hasDraft ? (
+          <s-paragraph color="subdued">
+            StorePilot gathers the order, payment and shipping evidence and drafts the response. Nothing goes to the bank until you read it and press Submit.
+          </s-paragraph>
+        ) : null}
+        <s-stack direction="inline" gap="small-200">
+          {!d.hasOrder || d.hasDraft ? (
+            <s-button variant="primary" href={href}>
+              {d.hasDraft ? "Review response" : "Open dispute"}
+            </s-button>
+          ) : blocked ? (
+            <>
+              <s-button variant="primary" href={`${base}/billing`}>
+                See plans
+              </s-button>
+              <s-button href={href}>Open dispute</s-button>
+            </>
+          ) : (
+            <s-button
+              variant="primary"
+              loading={preparing || undefined}
+              onClick={() => prep.submit({ intent: "prepare" }, { method: "post", action: href })}
+            >
+              Prepare response
+            </s-button>
+          )}
+        </s-stack>
+      </s-stack>
+    </s-section>
   );
 }
 
