@@ -126,6 +126,12 @@ export default function Privacy() {
           Session tokens, stored server side and tied to your Shopify session.
         </li>
       </ul>
+      <p>
+        Outcome benchmarks: we use anonymized, aggregated outcome counts (how
+        many disputes of each reason were won or lost across stores) to show
+        win rates, and only when at least five stores contribute. No store
+        names, order details, customer details or amounts are shared.
+      </p>
 
       <h2>AI drafting (Anthropic)</h2>
       <p>

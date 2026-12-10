@@ -12,6 +12,7 @@ import { csvFilename, disputesCsv } from "./disputes/csv";
 import { lockedReason } from "./disputes/deadline";
 import {
   dashboardStats,
+  disputeBenchmark,
   disputeDetail,
   exportDisputes,
   firstDisputeToAnswer,
@@ -142,6 +143,8 @@ export async function detailLoader(ctx: StoreContext, id: string) {
     aiDrafts: plan.aiDrafts && aiAvailable(),
     planAllowsAi: plan.aiDrafts,
     isDemo: ctx.isDemo,
+    /** This shop's record on the dispute's reason, and the cross-store rate when there's enough data (Benchmark.tsx). */
+    benchmark: await disputeBenchmark(ctx, detail.dispute.reason),
   };
 }
 

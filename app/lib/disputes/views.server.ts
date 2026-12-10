@@ -8,7 +8,15 @@ import { UserFacingError } from "../errors";
 import type { CsvDispute } from "./csv";
 import { countUrgent, daysLeft, hoursLeft, lockedReason } from "./deadline";
 import { reasonLabel } from "./evidence";
-import { outcomesByMonth, outcomesByReason, type MonthBucket, type ReasonBucket } from "./stats";
+import {
+  crossStoreRate,
+  outcomesByMonth,
+  outcomesByReason,
+  reasonHistory,
+  type DisputeBenchmark,
+  type MonthBucket,
+  type ReasonBucket,
+} from "./stats";
 import { addAmount, type CurrencyAmount, type MoneyTotal } from "./money";
 import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
 import { assessmentOf, draftView, packsUsed, snapshotOf } from "./records.server";
@@ -389,4 +397,53 @@ export async function submittedResponses(ctx: StoreContext): Promise<number> {
   return prisma.dispute.count({
     where: { shopId: ctx.shop.id, drafts: { some: { submittedAt: { not: null } } } },
   });
+}
+
+/**
+ * Outcome benchmarks for a dispute of `reason`: the shop's own record on that
+ * reason (answered, won, lost, pending, and which strong evidence went with
+ * wins), plus the anonymized win rate across non-demo stores when enough of
+ * them contribute (see crossStoreRate). Nothing about another store leaves
+ * this function except that one rate and its dispute count.
+ */
+export async function disputeBenchmark(ctx: StoreContext, reason: string): Promise<DisputeBenchmark> {
+  const [rows, counts] = await Promise.all([
+    prisma.dispute.findMany({
+      where: { shopId: ctx.shop.id, reason },
+      select: {
+        status: true,
+        reason: true,
+        amountCents: true,
+        currencyCode: true,
+        initiatedAt: true,
+        finalizedOn: true,
+        evidenceSentOn: true,
+        assessment: true,
+      },
+    }),
+    prisma.dispute.groupBy({
+      by: ["shopId", "status"],
+      where: { reason, status: { in: ["WON", "LOST"] }, evidenceSentOn: { not: null }, shop: { isDemo: false } },
+      _count: { _all: true },
+    }),
+  ]);
+  const own = reasonHistory(
+    rows.map((r) => {
+      let checklist: Array<{ key: string; label: string; status: string }> | null = null;
+      try {
+        const parsed = r.assessment ? JSON.parse(r.assessment) : null;
+        if (Array.isArray(parsed?.checklist)) checklist = parsed.checklist;
+      } catch {
+        // A damaged assessment only loses its evidence breakdown.
+      }
+      return { ...r, checklist };
+    }),
+    reason,
+    ctx.shop.currencyCode,
+  );
+  const network = crossStoreRate(
+    counts.map((c) => ({ shopId: c.shopId, status: c.status, count: c._count._all })),
+    reason,
+  );
+  return { reason, reasonLabel: reasonLabel(reason as DisputeReason), currencyCode: ctx.shop.currencyCode, own, network };
 }
