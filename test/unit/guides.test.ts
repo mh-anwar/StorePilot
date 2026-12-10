@@ -214,7 +214,12 @@ describe("guide dates and structured data", () => {
 // --- Batch 2: long-form guides with FAQs, and the glossary --------------------
 
 /** The long-form guides from batch 2 (W2-12). Each has sections, an FAQ, links and a closing line. */
-const LONG_FORM = ["shopify-chargeback-fee", "how-long-does-a-shopify-chargeback-take"];
+const LONG_FORM = [
+  "shopify-chargeback-fee",
+  "how-long-does-a-shopify-chargeback-take",
+  "shopify-chargeback-vs-refund",
+  "friendly-fraud-shopify",
+];
 
 /** Every word a reader sees on a guide page, from the guide's own data. */
 function guideText(g: (typeof GUIDES)[number]): string {
