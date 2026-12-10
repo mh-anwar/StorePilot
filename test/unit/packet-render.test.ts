@@ -79,9 +79,21 @@ describe("text helpers", () => {
     const font = await doc.embedFont(StandardFonts.Helvetica);
     expect(toDrawable("Café – “quoted” … 12 × 3 · ok", font)).toBe("Café – “quoted” … 12 × 3 · ok");
     expect(toDrawable("a → b ≥ c", font)).toBe("a -> b >= c");
-    expect(toDrawable("Łódź", font)).toBe("?ódz"); // ó is Latin-1; Ł has no decomposition
+    expect(toDrawable("Łódź", font)).toBe("Lódz"); // ó is Latin-1; Ł has no decomposition, so it is spelled out
     expect(toDrawable("東京 😀", font)).toBe("?? ?");
     expect(() => font.encodeText(toDrawable("any ✓ text 東", font))).not.toThrow();
+  });
+
+  it("spells Cyrillic, Greek and other Latin letters in Latin instead of ?", async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    expect(toDrawable("Иван Щукин, Москва", font)).toBe("Ivan Shchukin, Moskva");
+    expect(toDrawable("Йошкар-Ола, ул. Ленина", font)).toBe("Yoshkar-Ola, ul. Lenina");
+    expect(toDrawable("Αθήνα, Ψυχή", font)).toBe("Athina, Psychi");
+    expect(toDrawable("Đorđe Łukasz, İstanbul ığdır", font)).toBe("Dorde Lukasz, Istanbul igdir");
+    // No Latin spelling: still "?", never a crash.
+    expect(toDrawable("東京 مرحبا 😀", font)).toBe("?? ????? ?");
+    expect(() => font.encodeText(toDrawable("Щ ψ ł 東", font))).not.toThrow();
   });
 
   it("wraps to the width and hard-breaks long words", async () => {
