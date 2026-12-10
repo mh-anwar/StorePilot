@@ -119,18 +119,19 @@ it("opens the demo dispute for a reason or guide slug, else the inbox", async ()
 }, 60_000);
 
 it("counts install clicks and redirects to the landing page or the listing", async () => {
-  let res = (await installLoader(args(get("/demo/install?from=bar")))) as Response;
+  // Clicks come from the demo bar, so they carry the visitor's cookie (review-r4-install-clicks.test.ts).
+  let res = (await installLoader(args(asVisitor("/demo/install?from=bar")))) as Response;
   expect(res.status).toBe(302);
   expect(res.headers.get("Location")).toBe("/#install");
 
   process.env.SHOPIFY_APP_STORE_URL = "https://apps.shopify.com/storepilot";
-  res = (await installLoader(args(get("/demo/install?from=somewhere")))) as Response;
+  res = (await installLoader(args(asVisitor("/demo/install?from=somewhere")))) as Response;
   expect(res.headers.get("Location")).toBe("https://apps.shopify.com/storepilot");
   process.env.SHOPIFY_APP_STORE_URL = "javascript:alert(1)";
-  res = (await installLoader(args(get("/demo/install")))) as Response;
+  res = (await installLoader(args(asVisitor("/demo/install")))) as Response;
   expect(res.headers.get("Location")).toBe("/#install");
 
-  await installLoader(args(get("/demo/install", { "User-Agent": BOT_UA })));
+  await installLoader(args(get("/demo/install", { "User-Agent": BOT_UA, Cookie: `sp_demo=${VISITOR}` })));
   const clicks = await events("demo_install_clicked");
   expect(clicks).toHaveLength(3);
   expect(clicks.map((c) => c.meta).filter(Boolean)).toEqual([JSON.stringify({ from: "bar" })]);

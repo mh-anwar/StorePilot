@@ -5,11 +5,14 @@ import {
   FIELD_NAMES,
   GUIDE_GROUPS,
   guideBySlug,
+  guideFaqJsonLd,
   guideForReason,
   guideJsonLd,
+  guideLinks,
   GUIDES,
   relatedGuides,
 } from "../../app/lib/guides";
+import { demoLinkFor } from "../../app/lib/demo/links";
 import { sitemapXml } from "../../app/routes/sitemap[.]xml";
 
 describe("chargeback guides", () => {
@@ -204,6 +207,135 @@ describe("guide dates and structured data", () => {
     const xml = sitemapXml("https://storepilot.example");
     for (const g of GUIDES) {
       expect(xml).toMatch(new RegExp(`<loc>https://storepilot.example/guides/${g.slug}</loc><lastmod>\\d{4}-\\d{2}-\\d{2}</lastmod>`));
+    }
+  });
+});
+
+// --- Batch 2: long-form guides with FAQs, and the glossary --------------------
+
+/** The long-form guides from batch 2 (W2-12). Each has sections, an FAQ, links and a closing line. */
+const LONG_FORM = [
+  "shopify-chargeback-fee",
+  "how-long-does-a-shopify-chargeback-take",
+  "shopify-chargeback-vs-refund",
+  "friendly-fraud-shopify",
+];
+
+/** Every word a reader sees on a guide page, from the guide's own data. */
+function guideText(g: (typeof GUIDES)[number]): string {
+  return [
+    g.title,
+    g.claim,
+    ...(g.sections ?? []).flatMap((s) => [s.heading, ...(s.paragraphs ?? []), ...(s.steps ?? []), ...(s.bullets ?? [])]),
+    ...g.evidence.flatMap((e) => [e.item, e.why]),
+    g.accept,
+    ...g.mistakes,
+    ...(g.faq ?? []).flatMap((f) => [f.q, f.a]),
+    ...(g.glossary ?? []).flatMap((t) => [t.term, t.definition]),
+    g.closing ?? "",
+  ].join(" ");
+}
+
+const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+
+/** Paths the sitemap lists, plus the demo: what a guide may link to. */
+function knownPaths(): Set<string> {
+  const xml = sitemapXml("https://s.example");
+  const paths = [...xml.matchAll(/<loc>https:\/\/s\.example([^<]*)<\/loc>/g)].map((m) => m[1] || "/");
+  return new Set([...paths, "/demo"]);
+}
+
+describe("batch 2 long-form guides", () => {
+  it("are published, in a group, with sections, an FAQ and a closing line", () => {
+    for (const slug of LONG_FORM) {
+      const g = guideBySlug(slug);
+      expect(g, slug).toBeDefined();
+      expect(g!.reasons, slug).toEqual([]);
+      expect(GUIDE_GROUPS.map((x) => x.id), slug).toContain(g!.group);
+      expect(g!.published, slug).toBe("2026-12-10");
+      expect(g!.sections?.length ?? 0, slug).toBeGreaterThanOrEqual(4);
+      for (const s of g!.sections ?? []) {
+        expect(s.id, slug).toMatch(/^[a-z0-9-]+$/);
+        const text = [...(s.paragraphs ?? []), ...(s.steps ?? []), ...(s.bullets ?? [])].join(" ");
+        expect(text.length, `${slug}#${s.id}`).toBeGreaterThan(100);
+      }
+      const ids = (g!.sections ?? []).map((s) => s.id);
+      expect(new Set(ids).size, slug).toBe(ids.length);
+      expect(g!.faq?.length ?? 0, slug).toBeGreaterThanOrEqual(3);
+      expect(g!.faq!.length, slug).toBeLessThanOrEqual(6);
+      for (const f of g!.faq!) {
+        expect(f.q, slug).toMatch(/\?$/);
+        expect(f.a.length, `${slug}: ${f.q}`).toBeGreaterThan(30);
+      }
+      expect(g!.closing?.length ?? 0, slug).toBeGreaterThan(60);
+      expect(g!.related?.length ?? 0, slug).toBeGreaterThan(0);
+    }
+  });
+
+  it("are 700 to 1300 words of content", () => {
+    for (const slug of LONG_FORM) {
+      const n = words(guideText(guideBySlug(slug)!));
+      expect(n, slug).toBeGreaterThanOrEqual(700);
+      expect(n, slug).toBeLessThanOrEqual(1300);
+    }
+  });
+
+  it("link to guides, tools and reason-code pages", () => {
+    for (const slug of LONG_FORM) {
+      const links = guideLinks(guideBySlug(slug)!);
+      expect(links.length, slug).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("have no placeholder text", () => {
+    for (const slug of LONG_FORM) {
+      const text = guideText(guideBySlug(slug)!);
+      expect(text, slug).not.toMatch(/\b(TODO|TBD|FIXME|lorem|ipsum|XXX)\b|\[[^\]]*\]|\{\{|\}\}|\bundefined\b|\bnull\b|NaN/i);
+    }
+  });
+
+  it("publish their questions as FAQPage JSON-LD that can't break out of its script tag", () => {
+    for (const slug of LONG_FORM) {
+      const g = guideBySlug(slug)!;
+      const raw = guideFaqJsonLd(g)!;
+      expect(raw, slug).not.toContain("<");
+      const data = JSON.parse(raw);
+      expect(data["@type"]).toBe("FAQPage");
+      expect(data.mainEntity).toHaveLength(g.faq!.length);
+      expect(data.mainEntity[0]).toMatchObject({ "@type": "Question", name: g.faq![0].q, acceptedAnswer: { text: g.faq![0].a } });
+    }
+    expect(guideFaqJsonLd(guideBySlug("fraudulent")!)).toBeNull();
+    const evil = { ...GUIDES[0], faq: [{ q: "</script>?", a: "<b>" }] };
+    expect(guideFaqJsonLd(evil)).not.toContain("<");
+  });
+
+  it("open the demo through demoLinkFor", () => {
+    for (const slug of LONG_FORM) {
+      const g = guideBySlug(slug)!;
+      expect(demoLinkFor(g.demoReason ?? g.slug), slug).toMatch(/^\/demo\?from=guide/);
+    }
+  });
+});
+
+describe("links inside guides", () => {
+  it("point at pages and anchors that exist", () => {
+    const known = knownPaths();
+    for (const g of GUIDES) {
+      for (const link of guideLinks(g)) {
+        const where = `${g.slug} -> ${link.href}`;
+        expect(link.label.trim().length, where).toBeGreaterThan(2);
+        const url = new URL(link.href, "https://s.example");
+        expect(url.origin, where).toBe("https://s.example");
+        expect(known.has(url.pathname), where).toBe(true);
+        if (url.hash) {
+          const target = guideBySlug(url.pathname.replace(/^\/guides\//, ""));
+          const anchors = [...(target?.sections ?? []).map((s) => s.id), ...(target?.glossary ?? []).map((t) => t.id)];
+          expect(anchors, where).toContain(url.hash.slice(1));
+        }
+        if (url.searchParams.has("reason")) {
+          expect(DISPUTE_REASONS as readonly string[], where).toContain(url.searchParams.get("reason"));
+        }
+      }
     }
   });
 });

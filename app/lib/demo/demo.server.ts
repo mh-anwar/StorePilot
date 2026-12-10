@@ -91,6 +91,8 @@ export const demoLimits = {
   newPerMinute: 120,
   /** How often an ordinary request also sweeps idle stores. */
   sweepEveryMs: 60 * 1000,
+  /** "Install on my store" clicks counted per minute at most. Past it the click still redirects, uncounted. */
+  installClicksPerMinute: 120,
 };
 
 /**
@@ -116,6 +118,8 @@ interface Registry {
   visitors: WeakMap<Request, Visitor>;
   created: number[];
   lastSweep: number;
+  /** When each counted install click happened, for the per-minute cap. */
+  installClicks: number[];
 }
 
 interface Visitor {
@@ -133,6 +137,7 @@ function registry(): Registry {
     visitors: new WeakMap(),
     created: [],
     lastSweep: 0,
+    installClicks: [],
   };
   return g.__storepilotDemoStores;
 }
@@ -164,6 +169,27 @@ export function demoHeaders(request: Request): Headers {
   const v = visitor(request);
   if (v.isNew) headers.append("Set-Cookie", demoCookieHeader(v.id, request));
   return headers;
+}
+
+/**
+ * Whether a /demo/install request is a visitor's click worth counting. The
+ * URL is public, so prefetchers, link scanners and scripts fetch it too, and
+ * each hit used to add a FunnelEvent row: the count meant nothing and the
+ * table grew with every request. Only someone who has been in the demo counts
+ * (they carry its cookie). Anyone can send a well-formed cookie, so counted
+ * clicks are also capped per minute.
+ */
+export function countsAsInstallClick(request: Request, now = Date.now()): boolean {
+  if (request.method !== "GET") return false;
+  if (isCrawler(request.headers.get("User-Agent"))) return false;
+  const purpose = `${request.headers.get("Sec-Purpose") ?? ""} ${request.headers.get("Purpose") ?? ""}`;
+  if (/prefetch|prerender|preview/i.test(purpose)) return false;
+  if (!demoIdFromCookie(request.headers.get("Cookie"))) return false;
+  const r = registry();
+  r.installClicks = (r.installClicks ?? []).filter((t) => now - t < 60_000);
+  if (r.installClicks.length >= demoLimits.installClicksPerMinute) return false;
+  r.installClicks.push(now);
+  return true;
 }
 
 /**
@@ -359,6 +385,7 @@ export async function resetAllDemoStores() {
   r.stores.clear();
   r.created = [];
   r.lastSweep = 0;
+  r.installClicks = [];
   await prisma.shop.deleteMany({ where: { isDemo: true } });
 }
 

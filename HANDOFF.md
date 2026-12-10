@@ -61,6 +61,24 @@ Schema for wave 2 added once by the lead (0029e2b, migration `20261210180000_wav
 - Later: W2-8 shop time zone in letters/emails (fields exist; WIP ideas on 71f000e), W2-10 listing screenshots +
   walkthrough, CE 3.0 in the AI prompt, packet route as a resource route, PracticeLink in Inbox empty state + setup guide.
 
+## Wave 2 risk/merge review (Fable, effort high, read-only, on the wave-1 merge)
+10 findings, routed to the Fable review squad to verify + fix with tests (results land under "Changes to test"):
+1. Deadline digest always says "the evidence pack and a draft are waiting" (false on Free/Growth, and on Pro before the
+   job runs) → R3. 2. Submit refused ("Shopify hasn't opened an evidence form") until the queued job fills `evidenceId`
+   → R1. 3. Prepare racing auto-draft writes two drafts (autoDraftIfDue doesn't hold `prepare:<id>`) → R1. 4. Job lease
+   (5 min) can expire mid-draft, no heartbeat → R1. 5. Arrival email can go out before the re-read (no order name) → R3.
+6. `created` flag lost if enqueue throws then redelivery → R1. 7. `JOBS=inline` strands failed jobs → R1.
+8. Customer redact keeps `customerHistory.recent` → R1. 9. Job rows survive shop/redact → R1. 10. `/demo/install`
+   writes a FunnelEvent on every GET → R4. Checked fine: migrations vs schema, old snapshots, demo inline path,
+   shop scoping of new queries, Polaris booleans, welcome email.
+
+Full gate on 777635e (W2-6 merged): typecheck ok, migrations ok, unit 629/629, integration 252/252.
+After W2-4/W2-3/W2-2 + practice links: typecheck ok; targeted unit + integration (handlers-ui, activation, practice,
+ai-trial, bulk-prepare) 52/52.
+
+Owner rule from 16:45: keep the branch landable — builders commit each finished piece, hold at most one unmerged item,
+end their turn per slice; the lead merges on report and updates this file with each merge (added to BUILDER_RULES.md).
+
 ## Platform engineer findings
 - Wave 0 (15:00): nothing hung or orphaned, nothing killed; one build/test at a time; load 0.8/8 cores, 21 GB free.
   Not ours: a uoft-index `next dev` (1.3 GB, up 1d10h) — mentioned to the owner.
@@ -96,6 +114,15 @@ Schema for wave 2 added once by the lead (0029e2b, migration `20261210180000_wav
   schema mid-gate → 87 false integration failures); sp-gate's migrations check uses a unique `/tmp/sp-shadow-*.sqlite`
   shadow DB (a stale `file:./` shadow gave P3006 "table Session already exists"). Remote rules for giedi-prime builders:
   `/home/pippin/.t3/worktrees/storepilot/REMOTE_BUILDER_RULES.md` (also in `giedi-prime:~/fast-work/`).
+
+- **16:45 platform engineer (wave 2):** no StorePilot heavy check on sietchtabr since ~15:25 (before then 9 worktrees
+  and the lead ran tsc/vitest locally: 5-20 times each); sietchtabr load came from clockwork/extensions. giedi-prime
+  load 10 vs 7: StorePilot 2 of 4 slots, plus an a11y builder's Chrome + server outside any slot, plus Legacy Siege and
+  an agentweb fleet bench that isn't assigned to giedi-prime (told the lead/owner). 16 pnpm installs in 12 minutes after
+  a lockfile change. Applied: 3 slots (`SP_SLOTS`), installs serialized (`flock /tmp/storepilot-install.lock`),
+  Chrome/servers/audits must run inside a slot (REMOTE_BUILDER_RULES), "never repeat an identical check" (BUILDER_RULES).
+  Not needed: worker caps already live in vitest.config.ts (2) and vitest.integration.config.ts (1 file at a time).
+  To clean with the owner's OK: ~13 finished StorePilot worktrees + their giedi-prime rsync copies (~7 GB).
 
 ## Changes to test (merged into `push/dec10`)
 
@@ -313,6 +340,90 @@ Schema for wave 2 added once by the lead (0029e2b, migration `20261210180000_wav
   return the trial, no key keeps it, paid plans never touch it, demo calls Claude 0 times).
 - Needs a real key: quality of the trial draft; real 45 s timeout returning the trial. Store downgraded from Growth that
   never used the trial still gets one (accepted).
+
+### Cleanup round 2 (branch `t3/remove-merge-duplication`, merged 5580095) — behaviour unchanged except demo links
+- Removed: unused `PaidPlanName`, `FIGHT_REASONS`; `days-left.test.ts` folded into `deadline.test.ts` (8 cases kept).
+- Deduped: DisputeView limits from `fieldLimit()`/`NOTES_LIMIT`; `networkCodeJsonLd` via `jsonLd()`/`ORGANIZATION`;
+  reason-code meta via `pageMeta()` (adds `og:url`, `og:site_name`); calculator, letter tool, reason-code pages use the
+  shared `FooterNav` (optional `className` keeps the letter tool footer hidden in print); one `dollars()` in
+  lib/calculator.ts; guide dates via `formatDay()`; one `plural()` in alerts/email.server.ts.
+- Copy: landing "Every plan emails you too"; deadlines guide says every plan gets arrival + last-day emails; DIRECTION.md
+  and README code map updated.
+- Behaviour change (allowed): demo buttons on guides/reason codes/tools use `demoLinkFor()` → `/demo?...&from=guide|tool&reason=…`
+  opens the matching demo dispute. `from=` counts in /ops/funnel will jump.
+- Test: `sp-check pnpm exec vitest run test/unit/{deadline,demo-tour,network-codes,seo,guides,letter-tool,calculator}.test.ts`.
+  Click `/guides/fraudulent` → Try the live demo → fraudulent dispute; `/reason-codes/visa-10-4` → same; on
+  `/tools/should-i-fight` pick Duplicate → duplicate dispute. Print-preview the letter tool: no footer.
+- Left for later: `safeHttpUrl` duplicated (components/format.ts and packet/model.ts); reason-code pages lack TopNav;
+  exports only used in their own file; unused `OPEN_STATUSES`/`CLOSED_STATUSES` (records.server.ts), `ComplianceTopic`
+  (gdpr.server.ts); unused `.graphqlrc.ts`/`@shopify/api-codegen-preset`(?), `prettier` devDep with no script,
+  `@shopify/app-bridge-types` in tsconfig but not package.json; errors.ts says "talking to Shopify" for DB errors.
+
+### Prevention insights page (W2-9, branch `t3/prevention-insights` from giedi-prime, merged 0e87003)
+- `/app/insights` and `/demo/insights` (nav link in both). Pure model `app/lib/disputes/insights.ts` over the last 12
+  months: reason mix (count + amount per currency, never summed across currencies), repeat disputers by order name (no
+  emails/customer ids), top 5 products ("only disputes with an evidence pack (x of y)"), shipping countries, sales
+  channels, median days order→dispute, win rate by reason; one prevention step per insight linking an existing guide.
+  Query `insights.server.ts` shop-scoped, capped at 5,000 rows. Free sees the top 3 reasons + upgrade banner only
+  (nothing else sent to the page). Plan flag `insights`; `INSIGHTS_FEATURE` line on Growth and Pro (merged with W2-2's
+  plan copy by the lead). Not yet in README plan table / APP_STORE_LISTING (cleanup r3 checks docs).
+- Test: `sp-check pnpm exec vitest run test/unit/insights.test.ts` and integration `test/integration/insights.test.ts`
+  (other shop never visible, Free gating, demo shows data). Lead check after merge: typecheck + 8 unit files + insights/ai-trial integration green.
+- Demo: Insights → 10 disputes, fraudulent on top with the AVS/CVV step, 8 of 10 with a pack, median 14 days, Insulated
+  Camp Mug + Ultralight Tent 2P top products, country tip without a country (all US). Switch to Free → preview + banner.
+- Not verified: visual check; embedded `/app/insights` in a dev store; guide links open a new tab from the admin frame.
+- Also in this merge: `.tsbuildinfo` (sp-run's incremental cache) had been committed by two remote builders; now untracked
+  and in .gitignore and every giedi-prime clone's .git/info/exclude.
+
+### Evidence packet PDF polish (W2-5 slice 1, branch `t3/attach-evidence-packet` from giedi-prime, merged d657561)
+- render.server.ts: a heading only starts on a page if the first 3 lines of what follows fit (keep-with-next, per
+  content kind); table rows taller than the space left split across pages with the header repeated; Cyrillic, Greek and
+  letters like Ł/Đ/ı transliterated to Latin (CJK/Arabic/emoji still "?"); optional `onDraw` hook for layout tests.
+- Research `docs/EVIDENCE_FILES.md`: on Admin API 2026-10 there is no way to attach a new file to dispute evidence
+  (staged upload exists, evidence file fields only reference existing files). 2027-01 adds `uploadedFiles` with scope
+  `write_shopify_payments_dispute_file_uploads` (every store must re-approve). Limits: PDF/JPEG/PNG, 4 MB total per
+  dispute, 50 pages per file. **Owner decision:** whether to add that scope after 2027-01 is stable.
+- Test: `sp-check pnpm exec vitest run test/unit/packet-render.test.ts test/unit/packet-layout.test.ts test/unit/packet-model.test.ts` (40).
+  Demo: download #1041 and #1047 packets; check no heading sits alone at a page bottom; a long table splits cleanly.
+- Next (slice 2, in progress): attach flow behind `ATTACH_PACKET=on` (off by default), only those calls on 2027-01.
+
+### Public pages a11y/mobile (W2-14 slice 1, branch `t3/public-pages-a11y-mobile` from giedi-prime, merged e48bce8)
+- `PublicPage` frame in `_index/site-nav.tsx` (skip link, header, one `<main id="main">`, footer; FooterNav inside the
+  footer, keeps cleanup r2's `className`). Shared CSS for every public page: 3px focus ring, dark-mode buttons with dark
+  text (white on blue was 2.8:1), underlined in-paragraph links, 44px tap targets, no overflow at 320-375px, tables
+  scroll in their own box. Landing on the frame; hero screenshot has width/height + async decoding.
+- New `test/unit/public-a11y.test.ts` (server-renders pages: one h1, heading order, landmarks, skip link, labels, img
+  alt+size); only `/` listed until the next slices move the other pages onto the frame.
+- Builder's axe run on `/` (prod build, headless Chromium on giedi-prime): violations 1 light / 4 dark → 0 at 360, 375
+  and dark; tap targets <44px 21 → 0; visible focus 0/14 → 14/14. Shots: `giedi-prime:~/fast-work/sp-a11y-shots/`.
+- Test: `sp-check pnpm exec vitest run test/unit/public-a11y.test.ts test/unit/landing-jsonld.test.ts test/unit/inline-styles.test.ts`.
+  By hand: Tab through `/` (skip link first), dark mode buttons readable, 360px width no sideways scroll.
+- Next slices: guides; tools + calculator (should-i-fight announces one short status line); compare/reason codes/privacy
+  (privacy scrolls sideways at 360px today). Also: root.tsx loads Inter from Shopify's CDN render-blocking on every page
+  though public pages use the system font.
+
+### Shop time zone, slice 1 (W2-8, branch `t3/shop-time-zone` from giedi-prime, merged 9981bdf)
+- `app/lib/shop-time.ts`: `isValidZone`, `cleanZone`, `shopZone` (UTC fallback), `formatShopDate` (styles date,
+  datetime, deadline, iso, month, monthShort), `shopMonthKey`, `monthLabel`, `endOfShopDay`, `startOfShopMonth`.
+  Toronto, due 2026-12-11T04:59Z → "Dec 10, 11:59 PM EST"; no zone → "Dec 11, 4:59 AM UTC".
+- `Shop.timezone` filled from `shop { ianaTimezone }` (SHOP_QUERY) in `refreshShopDetails` (install, re-auth, settings
+  refresh, demo seed) when Intl accepts it; hourly reconcile fills a missing zone once per shop. Demo zone
+  America/Los_Angeles (store ships from Bend, OR; one line in demo fixtures).
+- Test: `sp-check pnpm exec vitest run test/unit/shop-time.test.ts` (16: DST both ways, Santiago midnight change,
+  null/invalid) + integration `jobs-reconcile`, `webhooks-gdpr-billing` (21). `pnpm graphql:check` 12/12.
+- Next: slice 2 emails + deadline labels; slice 3 letters (one line in pack.server.ts `draftCtx` approved), packet, stats months, CSV.
+
+### SEO guides batch 2, slice 1 (W2-12, branch `t3/seo-guides-batch-2` from giedi-prime, merged c9275ba)
+- `/guides/shopify-chargeback-fee` and `/guides/how-long-does-a-shopify-chargeback-take` (FAQ + closing card each);
+  guides can carry FAQ, "Read more" links per section, a closing line, a demo reason; new group "Fees, refunds, fraud
+  and outcomes" on /guides; FAQPage + DefinedTermSet JSON-LD builders in seo.ts.
+- Tests (guides.test.ts): every guide link resolves to a sitemap page or an anchor; new guides 4+ sections, 3-6 FAQs,
+  700-1300 words, no placeholders; FAQ JSON-LD parses with no `<`. Lead check after both merges: typecheck ok, unit
+  (shop-time, guides, seo, public-a11y, inline-styles) 59/59, integration (reconcile, gdpr-billing) 21/21.
+- **Owner proofreading:** (1) fee refund on a win — Shopify's pages disagree; the guide says both. (2) **Conflict:**
+  Shopify's help center says on the due date Shopify submits the order data it has even with nothing added (inquiries
+  are accepted automatically); the existing pillar + deadlines guides say an unanswered dispute "closes as lost" —
+  reconcile. (3) the guide says not to expect the processing fee back after a chargeback (no source says it directly).
 
 ---
 

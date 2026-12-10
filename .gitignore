@@ -38,3 +38,6 @@ yarn.lock
 # Personal handoff notes
 .brain/
 BRAIN.md
+
+# incremental typecheck cache (sp-check / sp-run on giedi-prime)
+.tsbuildinfo

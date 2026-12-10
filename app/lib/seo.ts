@@ -2,11 +2,25 @@
 // page dates for the sitemap and Article data, and schema.org JSON-LD.
 // Client-safe except publicOrigin, which reads the server's environment.
 
+import { configuredAppUrl } from "./app-url";
+
 export const SITE_NAME = "StorePilot";
 
-/** The public origin, preferring the configured app URL over the request (proxies may rewrite it). */
+/**
+ * The public origin for canonical links, the sitemap, robots.txt and
+ * structured data. The configured app URL whenever there is one, including
+ * the URL Render and Fly provide when SHOPIFY_APP_URL isn't set (the documented
+ * deploys): behind their proxies the request arrives as http:// with whatever
+ * Host header the client sent, and neither belongs in a canonical URL.
+ * Only a server with no configured URL (local development) falls back to the
+ * request, taking https from the proxy when it says so.
+ */
 export function publicOrigin(request: Request): string {
-  return (process.env.SHOPIFY_APP_URL || new URL(request.url).origin).replace(/\/$/, "");
+  const configured = configuredAppUrl();
+  if (configured) return configured;
+  const url = new URL(request.url);
+  const https = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https";
+  return (https ? `https://${url.host}` : url.origin).replace(/\/$/, "");
 }
 
 /** Open Graph + Twitter image tags. Crawlers need an absolute image URL. */
@@ -124,6 +138,49 @@ export function breadcrumbData(origin: string, crumbs: Crumb[]) {
       position: i + 1,
       name: c.name,
       item: canonicalUrl(origin, c.path),
+    })),
+  };
+}
+
+export interface FaqItem {
+  q: string;
+  a: string;
+}
+
+/** schema.org FAQPage from questions and plain-text answers. */
+export function faqPageData(items: FaqItem[]) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: items.map(({ q, a }) => ({
+      "@type": "Question",
+      name: q,
+      acceptedAnswer: { "@type": "Answer", text: a },
+    })),
+  };
+}
+
+export interface DefinedTermInput {
+  /** Anchor id of the term on the page. */
+  id: string;
+  term: string;
+  definition: string;
+}
+
+/** schema.org DefinedTermSet for a glossary page; each term links to its anchor on the page. */
+export function definedTermSetData(name: string, url: string, terms: DefinedTermInput[]) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "DefinedTermSet",
+    name,
+    url,
+    hasDefinedTerm: terms.map((t) => ({
+      "@type": "DefinedTerm",
+      "@id": `${url}#${t.id}`,
+      name: t.term,
+      description: t.definition,
+      url: `${url}#${t.id}`,
+      inDefinedTermSet: url,
     })),
   };
 }

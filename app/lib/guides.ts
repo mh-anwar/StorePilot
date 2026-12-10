@@ -7,7 +7,7 @@
 import { FIELD_LABELS } from "./disputes/evidence-input";
 import type { DisputeReason, EvidenceFields } from "./disputes/types";
 import { generateLetter, type LetterInput, type LetterResult } from "./letter-tool";
-import { articleData, breadcrumbData, jsonLd } from "./seo";
+import { articleData, breadcrumbData, definedTermSetData, faqPageData, jsonLd } from "./seo";
 
 export type EvidenceField = keyof EvidenceFields;
 
@@ -19,8 +19,11 @@ export const FIELD_NAMES: Record<EvidenceField, string> = {
 
 export interface Guide {
   slug: string;
-  /** "reason": one chargeback reason code (or a few). "process": inquiries, deadlines, prevention. */
-  group: "reason" | "process";
+  /**
+   * "reason": one chargeback reason code (or a few). "process": inquiries, deadlines, prevention.
+   * "money": fees, refunds, friendly fraud, losing, and the glossary.
+   */
+  group: "reason" | "process" | "money";
   reasons: DisputeReason[];
   title: string; // <title> and <h1>
   short?: string; // card title on /guides when the title doesn't start with "How to answer"
@@ -44,6 +47,34 @@ export interface Guide {
   updated?: string;
   /** Order details for the example response letter on reason guides, over EXAMPLE_ORDER. */
   example?: Partial<LetterInput>;
+  /** Short questions and answers shown near the end, also published as FAQPage JSON-LD. */
+  faq?: GuideFaq[];
+  /** Terms for the glossary page, shown as a definition list and published as DefinedTermSet JSON-LD. */
+  glossary?: GlossaryTerm[];
+  /** A Shopify reason or guide slug for the demo link (demoLinkFor). Defaults to the guide's slug. */
+  demoReason?: string;
+  /** The closing "StorePilot builds this for you" line, in place of the default. */
+  closing?: string;
+}
+
+export interface GuideLink {
+  /** A site path: "/guides/fraudulent", "/reason-codes/visa-10-4", "/guides/chargeback-glossary#arn". */
+  href: string;
+  label: string;
+}
+
+export interface GuideFaq {
+  q: string;
+  a: string;
+}
+
+export interface GlossaryTerm {
+  /** Anchor id, URL-safe. */
+  id: string;
+  term: string;
+  /** One to three sentences. */
+  definition: string;
+  links?: GuideLink[];
 }
 
 export interface GuideSection {
@@ -54,6 +85,8 @@ export interface GuideSection {
   /** Numbered steps. */
   steps?: string[];
   bullets?: string[];
+  /** "Read more" links shown under the section. */
+  links?: GuideLink[];
 }
 
 /** When the first guides went up, and when every guide last changed. */
@@ -70,6 +103,11 @@ export const GUIDE_GROUPS: Array<{ id: Guide["group"]; title: string; intro: str
     id: "process",
     title: "Inquiries, deadlines and prevention",
     intro: "What to do before a chargeback, how long you have, what happens after you submit, and how to get fewer of them.",
+  },
+  {
+    id: "money",
+    title: "Fees, refunds, fraud and outcomes",
+    intro: "What a chargeback costs, when a refund is the better move, how to handle friendly fraud, what happens if you lose, and the words banks use.",
   },
 ];
 
@@ -116,7 +154,7 @@ export const GUIDES: Guide[] = [
         heading: "Your deadline",
         paragraphs: [
           "The dispute in your Shopify admin shows the date your evidence is due. It's usually 7 to 21 days after the dispute opens. It comes from the cardholder's bank and card network, so Shopify can't extend it.",
-          "If nothing is submitted by then, the dispute closes as lost. Start today: tracking details and old customer emails take longer to find than you expect.",
+          "If you add nothing by then, Shopify sends only the order details it already has, and that rarely answers the bank's claim. Start today: tracking details and old customer emails take longer to find than you expect.",
         ],
       },
       {
@@ -181,7 +219,7 @@ export const GUIDES: Guide[] = [
       { item: "Submit once, before the deadline", why: "Check every field first: there's no second chance to add something." },
     ],
     accept:
-      "If you can't show what the reason needs, or the amount is smaller than the time it would take, let it go. Don't submit anything, and the dispute closes as lost at the deadline: the same result as answering and losing. Don't refund the order instead. Then look at what caused it, so the next one doesn't happen.",
+      "If you can't show what the reason needs, or the amount is smaller than the time it would take, let it go: accept the chargeback from the dispute in Shopify, or leave it. If you add no evidence, Shopify sends only the order details it already has on the due date, or accepts the chargeback for you on disputes it marks “Not enough evidence to challenge this chargeback”. Either way, expect the same result as answering and losing. Don't refund the order instead. Then look at what caused it, so the next one doesn't happen.",
     mistakes: [
       "Refunding the order after the chargeback opened. The customer gets paid twice.",
       "Waiting until the last day, then finding the tracking number or emails are hard to get.",
@@ -218,7 +256,7 @@ export const GUIDES: Guide[] = [
     mistakes: [
       "Sending tracking for a different order, or only the number without the carrier.",
       "Writing a long story instead of pointing at the delivery scan.",
-      "Missing the deadline: Shopify closes the dispute as lost if nothing is submitted.",
+      "Missing the deadline: after it you can't add evidence, and Shopify sends only the order details it already has, which rarely wins.",
     ],
     related: ["product-unacceptable", "deadlines", "prevent-chargebacks"],
   },
@@ -675,9 +713,9 @@ export const GUIDES: Guide[] = [
       { item: "The decision", why: "If you win, the disputed amount goes back into your Shopify balance. If you lose, the cardholder keeps it. Whether the chargeback fee comes back when you win depends on your country, so check Shopify's help center for yours. StorePilot picks up the outcome from Shopify automatically." },
     ],
     accept:
-      "If the evidence is thin or the amount is small, not answering is a fair choice: the dispute closes as lost when the deadline passes, which is the same result as answering and losing. Don't refund the order instead, because the money has already been taken back and a refund pays it twice. In StorePilot, “Accept the chargeback” records the decision so the dispute stops showing as needing a response.",
+      "If the evidence is thin or the amount is small, not answering is a fair choice. If you add no evidence, Shopify sends only the order details it already has on the due date, or accepts the chargeback for you on disputes it marks “Not enough evidence to challenge this chargeback”. That rarely wins, so expect the same result as answering and losing. Don't refund the order instead, because the money has already been taken back and a refund pays it twice. In StorePilot, “Accept the chargeback” records the decision so the dispute stops showing as needing a response.",
     mistakes: [
-      "Waiting until the last day. Shopify won't take a response after the deadline, and the dispute closes as lost.",
+      "Waiting until the last day. After the deadline you can't add evidence, and Shopify sends only the order details it already has.",
       "Submitting before the evidence is complete. There's no second chance to add a delivery scan or a customer email.",
       "Refunding the order while the chargeback is open, which pays the customer twice.",
       "Trying to contact the cardholder's bank directly. Everything goes through the response you submit in Shopify.",
@@ -717,6 +755,498 @@ export const GUIDES: Guide[] = [
       "Refunding after a chargeback has opened. Before it opens, a refund prevents it; after, it pays the customer twice.",
     ],
     related: ["unrecognized-charge", "fraudulent", "deadlines"],
+  },
+  // --- Batch 2 (2026-12-10): fees, timeline, refunds, friendly fraud, losing, evidence, glossary.
+  // Shopify specifics follow help.shopify.com/en/manual/payments/chargebacks (chargeback-process,
+  // resolve-chargeback, chargebacks-in-admin, network-dispute-resolution-programs), read 2026-12-10.
+  {
+    slug: "shopify-chargeback-fee",
+    group: "money",
+    reasons: [],
+    published: "2026-12-10",
+    title: "Shopify chargeback fee: what it costs and when you get it back",
+    short: "The chargeback fee: what it costs, when it comes back",
+    description:
+      "What Shopify Payments charges per chargeback in your country, when it's taken, when you get it back, and why it shouldn't decide whether you fight.",
+    claim:
+      "Every Shopify Payments chargeback comes with a fee on top of the disputed amount. Here is what the fee is in your country, when Shopify takes it, when it comes back, and what a chargeback really costs your store.",
+    sections: [
+      {
+        id: "amounts",
+        heading: "How much the fee is, by country",
+        paragraphs: [
+          "Shopify sets one fee per chargeback, depending on the country your store is in. Shopify's help center lists these amounts:",
+        ],
+        bullets: [
+          "United States: $15 USD.",
+          "Canada: $15 CAD, or $15 USD.",
+          "United Kingdom: £10 GBP.",
+          "Australia: $25 AUD. New Zealand: $20 NZD.",
+          "Most eurozone countries, including Germany, France, Spain, Italy and the Netherlands: €15 EUR. Ireland: €15 EUR plus 23% VAT.",
+          "Switzerland, Sweden, Norway, Denmark and Poland: €15 EUR, or 15 CHF, 150 SEK, 200 NOK, 115 DKK or 75 PLN.",
+          "Japan: ¥1,300 JPY. Hong Kong: $85 HKD. Singapore: $16.35 SGD. Mexico: $200 MXN. United Arab Emirates: 60 AED plus 5% VAT.",
+        ],
+      },
+      {
+        id: "when-taken",
+        heading: "When Shopify takes it",
+        paragraphs: [
+          "As soon as a chargeback opens, Shopify withdraws the disputed amount and the fee from your Shopify Payments balance. You don't have to do anything, and it happens before anyone has looked at your evidence.",
+          "If your balance can't cover it, Shopify takes it from your future payouts. In many countries, including the US, UK, Canada and Australia, Shopify can debit your bank account directly instead of waiting for the next payout.",
+          "An inquiry is different. Shopify says no money is taken while the bank asks its questions. If the inquiry becomes a chargeback, the amount and the fee are taken then.",
+        ],
+        links: [{ href: "/guides/inquiry", label: "How to answer an inquiry before it becomes a chargeback" }],
+      },
+      {
+        id: "get-it-back",
+        heading: "When you get the fee back",
+        paragraphs: [
+          "Shopify's help center says that if you win, the disputed amount and the chargeback fee come back to you in your next payout after the decision. One older Shopify page says the fee refund can depend on your country or region, so check the payout after a win.",
+          "If you lose, the fee stays with Shopify. If you accept the chargeback instead of fighting it, the fee isn't returned either. A partial win returns part of the disputed amount.",
+        ],
+      },
+      {
+        id: "real-cost",
+        heading: "What a chargeback really costs",
+        paragraphs: ["The fee is the smallest part. A lost chargeback costs you:"],
+        bullets: [
+          "The disputed amount, which the cardholder keeps.",
+          "The chargeback fee.",
+          "The product and the shipping, which usually don't come back.",
+          "The processing fee on the original payment. Shopify Payments doesn't return it when you refund an order, so don't expect it back after a chargeback either.",
+          "Your time, and a higher chargeback rate.",
+        ],
+        steps: [
+          "Example: an $80 order in the US is disputed. Shopify takes $80 plus the $15 fee, so $95 leaves your balance.",
+          "If you win, the $95 comes back in your next payout after the decision.",
+          "If you lose, you're out $95 plus what the product and shipping cost you.",
+        ],
+      },
+      {
+        id: "rate",
+        heading: "When chargebacks start costing more",
+        paragraphs: [
+          "Shopify watches your chargeback rate. If it reaches 1.5% or more over 90 days, counting disputes resolved through its network program, Shopify can enroll your store in its network dispute resolution program. Small stores below a minimum number of orders are left out.",
+          "In the program, new Visa disputes under $500 USD are usually resolved automatically in the customer's favour, with the same per-dispute fee, and Shopify places a 10% reserve on your payouts. You leave once the rate drops below 1% and stays there for 30 days in a row.",
+        ],
+        links: [
+          { href: "/guides/prevent-chargebacks", label: "How to prevent chargebacks on Shopify" },
+        ],
+      },
+      {
+        id: "fee-and-fighting",
+        heading: "Should the fee change whether you fight?",
+        paragraphs: [
+          "No. It's taken whether you answer or not, and winning is the only way to get it back. Answering through Shopify costs nothing but your time. Decide on the two things that matter: can you show what the dispute's reason needs, and is the amount worth an hour of your time?",
+          "If you pay a chargeback service a share of what it wins back, that cut usually costs far more than the fee. The calculator shows how much.",
+        ],
+        links: [
+          { href: "/tools/should-i-fight", label: "Check whether a dispute is worth fighting" },
+          { href: "/calculator", label: "Chargeback service fee calculator" },
+          { href: "/compare/percentage-fee-chargeback-services", label: "Flat fee vs percentage chargeback services" },
+        ],
+      },
+    ],
+    headings: {
+      evidence: "Ways to pay the fee less often",
+      accept: "If you decide not to fight",
+      mistakes: "Mistakes that cost more than the fee",
+    },
+    evidence: [
+      { item: "Refund fair complaints before they become chargebacks", why: "A refund costs you the order. A chargeback costs the order plus the fee." },
+      { item: "Answer every inquiry", why: "No money moves during an inquiry, and a clear answer can stop it becoming a chargeback." },
+      { item: "Use a statement name customers recognize", why: "Customers who don't recognize a charge often dispute it instead of asking you." },
+      { item: "Ship with tracking", why: "Delivery proof heads off “not received” claims and wins them when they happen." },
+    ],
+    accept:
+      "Accepting closes the dispute in the cardholder's favour. The disputed amount and the fee don't come back, so only accept when your evidence can't answer the bank's claim or the amount is too small to be worth the time.",
+    mistakes: [
+      "Refunding the order after the chargeback opened. Shopify blocks refunds once a chargeback starts, because the money has already gone back.",
+      "Not answering because “the fee is gone anyway”. Winning is the only way to get the fee back.",
+      "Paying a percentage of every win to a service when the evidence was already in your Shopify admin.",
+    ],
+    faq: [
+      {
+        q: "How much is the Shopify chargeback fee in the US?",
+        a: "$15 USD per chargeback with Shopify Payments, according to Shopify's help center. It's taken from your balance together with the disputed amount when the chargeback opens.",
+      },
+      {
+        q: "Do I get the chargeback fee back if I win?",
+        a: "Shopify's help center says the disputed amount and the fee are returned in your next payout after a win. One older Shopify page says this can depend on your country, so check that payout.",
+      },
+      {
+        q: "Is there a fee for an inquiry?",
+        a: "Shopify says no money is taken during an inquiry. If the bank turns it into a chargeback, the amount and the fee are taken at that point.",
+      },
+      {
+        q: "Does refunding the customer avoid the fee?",
+        a: "Before a chargeback opens, yes: a full refund means there's nothing left to charge back. After it opens, Shopify won't let you refund the order, and the fee has already been taken.",
+      },
+    ],
+    closing:
+      "StorePilot reads the order, payment checks and tracking from Shopify, tells you which chargebacks are worth fighting, and drafts the response for the ones that are.",
+    related: ["shopify-chargeback-vs-refund", "deadlines", "prevent-chargebacks"],
+  },
+  {
+    slug: "how-long-does-a-shopify-chargeback-take",
+    group: "process",
+    reasons: [],
+    published: "2026-12-10",
+    title: "How long does a Shopify chargeback take? The timeline from email to decision",
+    short: "How long a chargeback takes, step by step",
+    description:
+      "From Shopify's dispute email to the bank's decision: your 7 to 21 day deadline, a review of up to 75 days, payouts after a win, and the second round.",
+    claim:
+      "Expect up to about three months from Shopify's first email to the bank's decision. You get 7 to 21 days of that to act, and the rest is waiting. Here is each step, with the times Shopify gives.",
+    sections: [
+      {
+        id: "day-zero",
+        heading: "Day 0: the dispute opens",
+        paragraphs: [
+          "The cardholder contacts their bank, the bank opens a dispute, and Shopify emails you. The dispute also shows on the order in your Shopify admin with its reason and due date.",
+          "For a chargeback, Shopify withdraws the disputed amount and the chargeback fee from your balance straight away. For an inquiry, no money is taken yet: the bank is asking questions before deciding whether to file a chargeback.",
+        ],
+        links: [
+          { href: "/guides/shopify-chargeback-what-to-do", label: "Got the email? What to do now" },
+          { href: "/guides/shopify-chargeback-fee", label: "The chargeback fee and when it comes back" },
+        ],
+      },
+      {
+        id: "response-window",
+        heading: "Days 1 to 21: your response window",
+        paragraphs: [
+          "The due date is usually 7 to 21 days after the dispute opens. It comes from the cardholder's bank and card network, so Shopify can't extend it. If no time is shown next to the date, the deadline is 11:59 PM on that day in your store's time zone.",
+          "Use the first few days. Tracking pages, customer emails and screenshots of your product page take longer to find than you expect. You can save your response in Shopify and come back to it, but once you submit, you can't change it or add to it.",
+        ],
+        links: [
+          { href: "/guides/deadlines", label: "Shopify chargeback deadlines" },
+        ],
+      },
+      {
+        id: "due-date",
+        heading: "On the due date",
+        paragraphs: [
+          "Shopify's help center says that, with Shopify Payments, Shopify collects the order details it has (products, customer, addresses, payment checks, fulfillment and tracking, refunds) and sends them to the card company on the due date, even if you add nothing yourself.",
+          "There's an exception. For some disputes Shopify shows “Not enough evidence to challenge this chargeback”, and if you don't add evidence before the due date, the chargeback is accepted automatically. Either way, order data on its own rarely answers the bank's claim, so don't rely on it.",
+        ],
+      },
+      {
+        id: "review",
+        heading: "Up to 75 days: the bank reviews it",
+        paragraphs: [
+          "Once your response is in, the cardholder's bank reviews it. Shopify says this can take up to 75 days after you submit. Inquiries usually take 65 to 75 days to close, and can take longer.",
+          "There's nothing more to send while you wait, and Shopify can't speed up or influence the decision. The bank decides.",
+        ],
+      },
+      {
+        id: "decision",
+        heading: "The decision, and your money",
+        bullets: [
+          "Won: the disputed amount and the chargeback fee come back in your next payout after the decision.",
+          "Partial win: part of the disputed amount comes back.",
+          "Lost: the cardholder keeps the money and the fee isn't returned. There's no appeal through Shopify.",
+        ],
+      },
+      {
+        id: "second-round",
+        heading: "After a win: the bank can dispute again",
+        paragraphs: [
+          "Shopify warns that winning the first round doesn't guarantee you keep the money. The cardholder's bank can dispute the same payment again, and you get a new due date in your Shopify admin. Card networks call this pre-arbitration. Answer it the same way, with anything new you have.",
+          "If the customer instead withdraws the dispute with their bank, the update can take 30 to 90 days to reach Shopify.",
+        ],
+      },
+    ],
+    headings: {
+      evidence: "The timeline at a glance",
+      accept: "If you decide not to answer",
+      mistakes: "Mistakes that cost time",
+    },
+    evidence: [
+      { item: "Day 0", why: "Shopify emails you. For a chargeback, the amount and fee leave your balance." },
+      { item: "Days 1 to 21", why: "Gather evidence and submit before the due date shown on the dispute." },
+      { item: "Due date", why: "Your response goes to the card company. Nothing can be added after this." },
+      { item: "Up to 75 days after you submit", why: "The cardholder's bank decides." },
+      { item: "Next payout after a win", why: "The disputed amount and the fee come back." },
+    ],
+    accept:
+      "If you can't answer the reason, you can accept the chargeback from the dispute in your Shopify admin. That ends it early: the cardholder keeps the money and the fee isn't returned. Don't refund the order instead.",
+    mistakes: [
+      "Starting on the last day and finding the tracking or emails are hard to get.",
+      "Submitting early with half the evidence. There's no second chance to add to it.",
+      "Contacting the cardholder's bank directly. Everything goes through your response in Shopify.",
+      "Spending the refund money before the second round is over.",
+    ],
+    faq: [
+      {
+        q: "How long do I have to respond to a Shopify chargeback?",
+        a: "Usually 7 to 21 days after the dispute opens. The exact due date is on the dispute in your Shopify admin and in Shopify's email.",
+      },
+      {
+        q: "How long does the bank take to decide a Shopify chargeback?",
+        a: "Shopify says up to 75 days after you submit your response. Inquiries usually take 65 to 75 days.",
+      },
+      {
+        q: "When do I get the money back if I win?",
+        a: "In your next Shopify Payments payout after the decision, together with the chargeback fee.",
+      },
+      {
+        q: "Can Shopify extend my deadline or speed up the decision?",
+        a: "No. The deadline comes from the card network and the cardholder's bank, and the bank makes the decision. Shopify can't change either.",
+      },
+    ],
+    closing:
+      "StorePilot sorts your disputes by due date, gathers the evidence from Shopify and drafts the response, so you can submit well inside the window.",
+    related: ["deadlines", "inquiry", "shopify-chargeback-what-to-do"],
+  },
+  {
+    slug: "shopify-chargeback-vs-refund",
+    group: "money",
+    reasons: [],
+    published: "2026-12-10",
+    title: "Chargeback vs refund: should you just refund the customer?",
+    short: "Chargeback or refund: which costs less?",
+    description:
+      "When refunding a Shopify order costs less than a chargeback, when it's too late to refund, and what to do when a customer threatens to dispute.",
+    claim:
+      "A refund and a chargeback both send the money back to the customer. The difference is who decides, what it costs you, and when. Before a chargeback opens, a refund is often the cheaper move. Once it opens, Shopify won't let you refund, and you answer the dispute instead.",
+    sections: [
+      {
+        id: "difference",
+        heading: "What each one costs you",
+        bullets: [
+          "Refund: you decide. You lose the order amount, and Shopify Payments doesn't return the original processing fee. There's no chargeback fee, and it doesn't count toward your chargeback rate.",
+          "Chargeback: the cardholder's bank decides. Shopify takes the amount and a chargeback fee (for example $15 in the US) right away. It counts toward your chargeback rate, and you only get the money and the fee back if you win.",
+        ],
+        links: [{ href: "/guides/shopify-chargeback-fee", label: "The chargeback fee by country" }],
+      },
+      {
+        id: "when-to-refund",
+        heading: "Before a chargeback: when refunding is the better move",
+        paragraphs: ["Refund, or offer to, when the customer has a fair point and you'd lose the dispute anyway:"],
+        bullets: [
+          "You never shipped the order, or can't ship it.",
+          "Tracking stopped before delivery, or the parcel was lost.",
+          "The item was wrong or damaged and the customer wants their money, not a replacement.",
+          "A subscription renewed after the customer asked to cancel.",
+          "The customer was charged twice for one order.",
+          "The order is small and your time is worth more.",
+        ],
+      },
+      {
+        id: "when-to-hold",
+        heading: "When not to refund",
+        paragraphs: [
+          "If tracking shows delivery to the customer's address and the complaint doesn't match the evidence, you don't have to refund just because a chargeback is mentioned. Offer what your refund policy says, such as a return for a refund, and keep the conversation in writing. If they dispute anyway, those emails and your policy are your evidence.",
+          "If you agree a partial refund, get the customer to confirm it in writing. If they still go to their bank, that message is what wins it.",
+        ],
+        links: [{ href: "/guides/product-unacceptable", label: "How to answer a “not as described” chargeback" }],
+      },
+      {
+        id: "inquiry",
+        heading: "During an inquiry",
+        paragraphs: [
+          "An inquiry is the bank asking questions before it decides on a chargeback, and no money has been taken yet. Shopify says you can still issue a full refund at this stage, and once the order is fully refunded the cardholder can't open a chargeback for it. A partial refund doesn't stop one.",
+          "If you refund, say so in your inquiry response and include the refund's date and amount.",
+        ],
+        links: [{ href: "/guides/inquiry", label: "How to answer a Shopify Payments inquiry" }],
+      },
+      {
+        id: "after-it-opens",
+        heading: "After a chargeback opens: don't try to refund",
+        paragraphs: [
+          "Shopify doesn't let you refund an order once the cardholder has started a chargeback. The bank has already given the customer their money back, so a refund would pay them twice. Your choice now is to fight with evidence or accept the chargeback.",
+          "If the customer tells you it was a mistake, ask them to withdraw the dispute with their bank and send you the bank's withdrawal letter. Still submit your evidence before the due date.",
+        ],
+        links: [
+          { href: "/tools/should-i-fight", label: "Check whether it's worth fighting" },
+        ],
+      },
+      {
+        id: "already-refunded",
+        heading: "You refunded, and still got a chargeback",
+        paragraphs: [
+          "This happens when a refund takes days to show on the customer's statement, or when they dispute before checking. Fight it: show the refund's date and amount, and that it went back to the same card. Shopify won't let you accept a chargeback on a payment you already refunded in full, because the customer would get the money twice.",
+        ],
+        links: [
+          { href: "/guides/credit-not-processed", label: "How to answer a “credit not processed” chargeback" },
+          { href: "/guides/duplicate-charge", label: "How to answer a “duplicate” chargeback" },
+        ],
+      },
+    ],
+    headings: {
+      evidence: "Refund or fight: a quick check",
+      accept: "If a chargeback has already opened",
+      mistakes: "Mistakes that cost you twice",
+    },
+    evidence: [
+      { item: "Has a chargeback opened?", why: "If yes, refunding is off the table. Fight or accept." },
+      { item: "Is it an inquiry?", why: "A full refund now prevents the chargeback. Answer it either way." },
+      { item: "Can you prove delivery and that the item matched its description?", why: "If yes, offer your policy, not an automatic refund." },
+      { item: "Is the complaint fair, or the order small?", why: "Refund it. It costs less than a chargeback fee plus your time." },
+    ],
+    accept:
+      "Accepting a chargeback costs the same as losing one: the customer keeps the money and the fee isn't returned. It's the right call when the complaint is fair, which is exactly when an early refund would have been cheaper. Next time, refund before the customer goes to the bank.",
+    mistakes: [
+      "Refunding after the chargeback opened, or trying to, instead of answering the dispute.",
+      "Promising a refund and then not sending it. A customer who's waiting goes to their bank.",
+      "Agreeing a partial refund only by phone, with nothing in writing.",
+      "Refunding every complaint about a delivered order, which teaches repeat customers that a threat works.",
+    ],
+    faq: [
+      {
+        q: "Is it better to refund or let the chargeback happen?",
+        a: "If the customer has a fair complaint, refund before a chargeback opens. A refund costs you the order. A chargeback costs the order plus a fee, and counts against your chargeback rate.",
+      },
+      {
+        q: "Can I refund an order after a chargeback is filed on Shopify?",
+        a: "No. Shopify blocks refunds once a chargeback has started, because the bank has already returned the money to the customer. Answer the dispute or accept it instead.",
+      },
+      {
+        q: "Does a refund stop an inquiry from becoming a chargeback?",
+        a: "A full refund does: Shopify says the cardholder can't open a chargeback on a fully refunded order. A partial refund doesn't stop one.",
+      },
+      {
+        q: "Do I get the processing fee back when I refund?",
+        a: "No. Shopify Payments doesn't return the original card processing fee when you refund an order.",
+      },
+    ],
+    closing:
+      "StorePilot tells you, for every dispute, whether your evidence is strong enough to fight or whether accepting is cheaper, and drafts the response when it's worth it.",
+    related: ["inquiry", "credit-not-processed", "shopify-chargeback-fee"],
+  },
+  {
+    slug: "friendly-fraud-shopify",
+    group: "money",
+    reasons: [],
+    published: "2026-12-10",
+    demoReason: "FRAUDULENT",
+    title: "Friendly fraud on Shopify: how to spot it and win",
+    short: "Friendly fraud: how to spot it and win",
+    description:
+      "When the real cardholder disputes an order they placed. The signs of friendly fraud on Shopify, the evidence that wins it, and how to see less of it.",
+    claim:
+      "Friendly fraud is a chargeback filed by the real cardholder: they placed the order, received it, and told their bank otherwise. Sometimes it's a forgotten purchase or a family member, sometimes it's on purpose. It usually arrives as “fraudulent” or “unrecognized”, and unlike real fraud it can often be won, because the evidence points back at the cardholder.",
+    sections: [
+      {
+        id: "what-it-looks-like",
+        heading: "What friendly fraud looks like",
+        bullets: [
+          "The customer doesn't recognize your store's name on their statement and reports the charge as fraud.",
+          "A partner or child used the card, and the cardholder didn't know.",
+          "The customer regrets the purchase and finds “I didn't make this” easier than a return.",
+          "The parcel was delivered, and the customer says it wasn't, to keep the item and the money.",
+        ],
+      },
+      {
+        id: "signs",
+        heading: "Signs it was the real cardholder",
+        paragraphs: ["Look at the order and its payment details in your Shopify admin. Each of these points back at the cardholder:"],
+        bullets: [
+          "The address check (AVS) fully matched and the security code (CVV) matched.",
+          "The order was delivered to the billing address, or to an address the customer used before.",
+          "The same card or customer has earlier orders that were paid and never disputed.",
+          "The customer signed in to their account, or the IP address is in their area.",
+          "The customer emailed you about the order after buying it, for example to ask about shipping.",
+          "For digital products: the customer downloaded or used what they bought.",
+        ],
+      },
+      {
+        id: "real-fraud",
+        heading: "Signs it was real fraud",
+        paragraphs: [
+          "Accept these rather than spend time on them: AVS or CVV failed or wasn't checked, the order shipped to an address unrelated to the cardholder, the customer is new, and the order was large or rushed. A stolen card looks like that, and the bank will side with the cardholder.",
+        ],
+      },
+      {
+        id: "win",
+        heading: "How to win a friendly fraud chargeback",
+        steps: [
+          "Check the reason on the dispute. Friendly fraud usually comes in as “fraudulent” or “unrecognized”, and each has its own guide.",
+          "Collect the payment checks from the order's payment details: the AVS and CVV results, card brand and last four digits, and the IP address.",
+          "Get proof of delivery from the carrier: the delivered scan, the date and the city, at the billing address if possible.",
+          "List the customer's earlier orders that weren't disputed, with dates and amounts.",
+          "Add any messages from the customer about this order.",
+          "Write a short letter that connects them: the cardholder's own card details were used, the order went to their address, and they've bought from you before without a problem.",
+        ],
+        links: [
+          { href: "/guides/fraudulent", label: "How to answer a “fraudulent” chargeback" },
+          { href: "/guides/unrecognized-charge", label: "How to answer an “unrecognized” chargeback" },
+          { href: "/tools/response-letter?reason=FRAUDULENT", label: "Write the letter with the free tool" },
+        ],
+      },
+      {
+        id: "visa-ce3",
+        heading: "Visa fraud disputes and Compelling Evidence 3.0",
+        paragraphs: [
+          "For Visa fraud disputes, Visa's Compelling Evidence 3.0 rule can move the loss back to the cardholder's bank when the same card has at least two earlier orders from 120 to 365 days before, not disputed, that share details with the disputed one, such as the IP address, device or shipping address. Shopify labels Visa fraud disputes whose orders meet it.",
+          "If your store is in the US, some Shop Pay orders are covered by Shopify Protect, which reimburses eligible fraudulent and unrecognized chargebacks. Check whether the order shows as protected before you spend time on it.",
+        ],
+        links: [
+          { href: "/reason-codes/visa-10-4", label: "Visa 10.4: online fraud" },
+          { href: "/reason-codes/mastercard-4837", label: "Mastercard 4837: no cardholder authorization" },
+        ],
+      },
+      {
+        id: "contact",
+        heading: "Should you contact the customer?",
+        paragraphs: [
+          "Often, yes, as long as you're polite and don't accuse anyone. Send the order details, what was bought, where it went and how the charge appears on their statement. Many people simply didn't recognize the name. If they agree it was theirs, ask them to withdraw the dispute with their bank. Still submit your evidence before the due date, because a promise to withdraw isn't a withdrawal, and Shopify says a withdrawal letter doesn't speed up Visa fraud disputes or any American Express dispute.",
+        ],
+      },
+      {
+        id: "fewer",
+        heading: "How to see less of it",
+        bullets: [
+          "Set a statement name customers recognize, in your Shopify Payments settings.",
+          "Say in the order confirmation how the charge will appear on their statement.",
+          "Ship with tracking, and ask for a signature on expensive orders.",
+          "Make your refund policy easy to find, so asking you is easier than asking the bank.",
+          "Cancel future orders from a customer who disputed a delivered order, before you ship them.",
+        ],
+        links: [{ href: "/guides/prevent-chargebacks", label: "How to prevent chargebacks on Shopify" }],
+      },
+    ],
+    headings: {
+      evidence: "Evidence that wins friendly fraud, strongest first",
+      accept: "When to accept instead",
+      mistakes: "Mistakes that lose friendly fraud disputes",
+    },
+    evidence: [
+      { item: "AVS and CVV matched", why: "Whoever paid knew the cardholder's billing address and had the card." },
+      { item: "Delivered to the cardholder's address", why: "The goods went to the person disputing the charge." },
+      { item: "Earlier undisputed orders", why: "The same customer or card paid before and didn't complain. For Visa, this is what Compelling Evidence 3.0 looks for." },
+      { item: "The customer's own messages", why: "An email asking where the parcel is shows they knew about the order." },
+      { item: "IP address and account sign-in", why: "The order came from the customer's usual area or their own account." },
+    ],
+    accept:
+      "If the payment checks failed, the order went to an unrelated address and there's no history with the customer, it was probably a stolen card. Accept it, and tighten your fraud review so the next one is cancelled before it ships.",
+    mistakes: [
+      "Calling the customer a fraudster in the letter. Stick to the facts and let them speak.",
+      "Pointing at Shopify's fraud analysis instead of the AVS, CVV, delivery and order history behind it.",
+      "Leaving out earlier orders because they seem unrelated. They're often the strongest evidence.",
+      "Waiting for the customer to withdraw instead of submitting evidence.",
+    ],
+    faq: [
+      {
+        q: "What is friendly fraud?",
+        a: "A chargeback filed by the real cardholder for a purchase they made or benefited from, either by mistake (a forgotten order, a family member) or on purpose to keep the item and the money.",
+      },
+      {
+        q: "Can you win a friendly fraud chargeback on Shopify?",
+        a: "Often, when the AVS and CVV checks matched, the order was delivered to the cardholder's address, and they have earlier undisputed orders. The cardholder's bank decides, so there's no guarantee.",
+      },
+      {
+        q: "What is Visa Compelling Evidence 3.0?",
+        a: "A Visa rule for online fraud disputes. If the card has at least two earlier undisputed orders from 120 to 365 days before that share details such as IP address, device or shipping address with the disputed order, the loss can move back to the cardholder's bank.",
+      },
+      {
+        q: "Does Shopify Protect cover friendly fraud?",
+        a: "For US stores, Shopify Protect covers eligible Shop Pay orders against fraudulent and unrecognized chargebacks. Check the order in your Shopify admin to see whether it's protected.",
+      },
+    ],
+    closing:
+      "StorePilot pulls the AVS and CVV results, delivery proof and the customer's order history from Shopify, scores the fraud dispute, and drafts the letter that ties them together.",
+    related: ["fraudulent", "unrecognized-charge", "prevent-chargebacks"],
   },
 ];
 
@@ -766,6 +1296,28 @@ export function guideJsonLd(guide: Guide, url: string, origin = new URL(url).ori
   return jsonLd(
     articleData({ title: guide.title, description: guide.description, url, origin, published, modified: updated }),
   );
+}
+
+/** FAQPage JSON-LD for a guide's questions, or null when it has none. */
+export function guideFaqJsonLd(guide: Guide): string | null {
+  return guide.faq?.length ? jsonLd(faqPageData(guide.faq)) : null;
+}
+
+/** DefinedTermSet JSON-LD for the glossary, or null for other guides. */
+export function guideGlossaryJsonLd(guide: Guide, url: string): string | null {
+  if (!guide.glossary?.length) return null;
+  return jsonLd(
+    definedTermSetData(
+      guide.title,
+      url,
+      guide.glossary.map((t) => ({ id: t.id, term: t.term, definition: t.definition })),
+    ),
+  );
+}
+
+/** Every link a guide's sections and glossary point at, in order. */
+export function guideLinks(guide: Guide): GuideLink[] {
+  return [...(guide.sections ?? []).flatMap((s) => s.links ?? []), ...(guide.glossary ?? []).flatMap((t) => t.links ?? [])];
 }
 
 /** Breadcrumbs for a guide page: StorePilot > Chargeback guides > this guide. */

@@ -20,6 +20,8 @@ export interface Plan {
    * are paid. The merchant's own switch is Shop.deadlineAlerts.
    */
   alertStages: readonly number[];
+  /** The prevention insights page (Free sees a preview). */
+  insights: boolean;
   features: string[];
 }
 
@@ -32,6 +34,7 @@ export const ALL_ALERT_STAGES: readonly number[] = [STAGE_NEW, 7, 3, 1];
 // (test/unit/listing.test.ts checks the listing carries them).
 export const FREE_ALERTS_FEATURE = "Email when a dispute arrives and 1 day before its deadline";
 export const ALL_ALERTS_FEATURE = "Email when a dispute arrives and 7, 3 and 1 day before its deadline";
+export const INSIGHTS_FEATURE = "Prevention insights: why disputes happen and what to change";
 
 export const PLANS: Record<PlanKey, Plan> = {
   free: {
@@ -43,6 +46,7 @@ export const PLANS: Record<PlanKey, Plan> = {
     aiDrafts: false,
     autoDraft: false,
     alertStages: FREE_ALERT_STAGES,
+    insights: false,
     features: [
       "3 evidence packs a month",
       "Fight-or-accept recommendation",
@@ -59,11 +63,13 @@ export const PLANS: Record<PlanKey, Plan> = {
     aiDrafts: true,
     autoDraft: false,
     alertStages: ALL_ALERT_STAGES,
+    insights: true,
     features: [
       "30 evidence packs a month",
       "Claude writes every response",
       "Pays for itself with one win over $29",
       ALL_ALERTS_FEATURE,
+      INSIGHTS_FEATURE,
     ],
   },
   pro: {
@@ -75,11 +81,13 @@ export const PLANS: Record<PlanKey, Plan> = {
     aiDrafts: true,
     autoDraft: true,
     alertStages: ALL_ALERT_STAGES,
+    insights: true,
     features: [
       "Unlimited evidence packs",
       "Claude writes every response, with a stronger model",
       "Packs drafted the moment a dispute arrives",
       ALL_ALERTS_FEATURE,
+      INSIGHTS_FEATURE,
     ],
   },
 };

@@ -7,7 +7,7 @@ import { pillarGuide } from "../../lib/guides";
 import { pageMeta } from "../../lib/seo";
 import { appUrl, login } from "../../shopify.server";
 import { normalizeShopDomain } from "./shop-domain";
-import { FooterNav, TopNav } from "./site-nav";
+import { PublicPage } from "./site-nav";
 import styles from "./styles.module.css";
 
 const TITLE = "StorePilot: win Shopify Payments chargebacks without the 25% fee";
@@ -217,8 +217,7 @@ export default function Index() {
   const pillar = pillarGuide();
 
   return (
-    <main className={styles.page}>
-      <TopNav />
+    <PublicPage path="/" before={<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: faqJsonLd() }} />}>
       <section className={styles.hero}>
         <p className={styles.eyebrow}>For stores on Shopify Payments</p>
         <h1 className={styles.name}>Stop losing chargebacks you never answered.</h1>
@@ -286,7 +285,10 @@ export default function Index() {
           className={styles.shot}
           src="/screenshots/dispute.png"
           alt="A dispute in StorePilot: evidence checklist, recommendation and drafted response"
+          width={1440}
+          height={952}
           loading="lazy"
+          decoding="async"
         />
       </section>
 
@@ -343,8 +345,6 @@ export default function Index() {
         </div>
       </section>
 
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: faqJsonLd() }} />
-
       <section id="install" className={styles.band} aria-labelledby="install-h">
         <h2 id="install-h" className={styles.h2}>
           Install StorePilot
@@ -364,7 +364,6 @@ export default function Index() {
         )}
       </section>
 
-      <FooterNav skip="/" />
-    </main>
+    </PublicPage>
   );
 }

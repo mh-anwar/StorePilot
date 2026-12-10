@@ -1,8 +1,9 @@
 // Draws a PacketModel (model.ts) as a PDF with pdf-lib. Standard fonts only:
 // nothing is fetched or embedded, so the file stays small (tens of KB) and
 // rendering needs no network. Standard fonts cover Latin-1 and common
-// punctuation; any other character is transliterated when it can be, else
-// drawn as "?".
+// punctuation. Other Latin letters, Cyrillic and Greek are transliterated
+// (Łódź -> Lodz, Иван -> Ivan); scripts with no Latin spelling (Chinese,
+// Japanese, Arabic, emoji, ...) are drawn as "?". See docs/EVIDENCE_FILES.md.
 
 import { PDFDocument, PageSizes, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import type { PacketBlock, PacketModel } from "./model";
@@ -51,6 +52,35 @@ const REPLACEMENTS: Record<string, string> = {
   "✔": "v",
 };
 
+// Letters NFKD can't take apart, and whole alphabets with a standard Latin
+// spelling (simplified BGN/PCGN for Cyrillic, ELOT 743 for Greek).
+const LATIN_EXTRA: Record<string, string> = {
+  Ł: "L", ł: "l", Đ: "D", đ: "d", Ħ: "H", ħ: "h", ı: "i", Ŋ: "N", ŋ: "n", ĸ: "k", Ŀ: "L", ŀ: "l",
+  Ŧ: "T", ŧ: "t", Ə: "E", ə: "e", ſ: "s", Ɨ: "I", ɨ: "i",
+};
+const CYRILLIC: Record<string, string> = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l",
+  м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch",
+  ш: "sh", щ: "shch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya", і: "i", ї: "yi", є: "ye", ґ: "g",
+  ў: "u", ђ: "dj", ј: "j", љ: "lj", њ: "nj", ћ: "c", џ: "dz", ѓ: "g", ќ: "k", ѕ: "dz",
+};
+const GREEK: Record<string, string> = {
+  α: "a", β: "v", γ: "g", δ: "d", ε: "e", ζ: "z", η: "i", θ: "th", ι: "i", κ: "k", λ: "l", μ: "m", ν: "n",
+  ξ: "x", ο: "o", π: "p", ρ: "r", σ: "s", ς: "s", τ: "t", υ: "y", φ: "f", χ: "ch", ψ: "ps", ω: "o",
+};
+
+/** Latin spelling of one letter, or null when there is none. Keeps the letter's case. */
+export function transliterate(ch: string): string | null {
+  if (LATIN_EXTRA[ch] !== undefined) return LATIN_EXTRA[ch];
+  const lookup = (c: string) => CYRILLIC[c] ?? GREEK[c];
+  // "й" and "ї" have their own spelling; other accented letters ("ά", "ѓ") use their base letter's.
+  const lower = ch.toLowerCase();
+  const stripped = lower.normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC");
+  const out = lookup(lower) ?? lookup(stripped);
+  if (out === undefined) return null;
+  return lower === ch || !out ? out : out[0].toUpperCase() + out.slice(1);
+}
+
 /** Makes text drawable with a standard font: unsupported characters become close ASCII or "?". */
 export function toDrawable(text: string, font: PDFFont): string {
   const supported = charsetOf(font);
@@ -70,6 +100,12 @@ export function toDrawable(text: string, font: PDFFont): string {
     const base = ch.normalize("NFKD").replace(/[̀-ͯ]/g, "");
     if (base && [...base].every((c) => supported.has(c.codePointAt(0)!))) {
       out += base;
+      continue;
+    }
+    // "Ł" → "L", "Иван" → "Ivan", "Αθήνα" → "Athina".
+    const latin = transliterate(ch);
+    if (latin !== null && [...latin].every((c) => supported.has(c.codePointAt(0)!))) {
+      out += latin;
       continue;
     }
     out += "?";
@@ -128,8 +164,30 @@ export function wrapText(text: string, font: PDFFont, size: number, width: numbe
 
 // --- layout ------------------------------------------------------------------
 
+/**
+ * One piece of text as it was laid out, for tests that check pagination
+ * (headings kept with their text, table headers repeated). `page` is 0-based;
+ * `y` is the top of the line in PDF points.
+ */
+export interface DrawEvent {
+  page: number;
+  y: number;
+  role: "heading" | "subheading" | "text" | "th" | "td";
+  text: string;
+  /** Printed lines: 1, or for a table band the lines of the row drawn on this page. */
+  lines: number;
+}
+
+export interface RenderOptions {
+  onDraw?: (event: DrawEvent) => void;
+}
+
+/** Lines of a block that must land on the same page as the heading above it. */
+const KEEP_WITH_HEADING = 3;
+
 class Writer {
   page!: PDFPage;
+  pageIndex = -1;
   y = 0;
   readonly width: number;
   readonly height: number;
@@ -138,9 +196,14 @@ class Writer {
     readonly doc: PDFDocument,
     readonly fonts: Fonts,
     readonly size: [number, number],
+    readonly onDraw?: (event: DrawEvent) => void,
   ) {
     [this.width, this.height] = size;
     this.newPage();
+  }
+
+  trace(role: DrawEvent["role"], text: string, lines = 1) {
+    this.onDraw?.({ page: this.pageIndex, y: this.y, role, text, lines });
   }
 
   get contentWidth() {
@@ -149,7 +212,13 @@ class Writer {
 
   newPage() {
     this.page = this.doc.addPage(this.size);
+    this.pageIndex++;
     this.y = this.height - MARGIN_TOP;
+  }
+
+  /** Points left above the bottom margin on this page. */
+  get room() {
+    return this.y - MARGIN_BOTTOM;
   }
 
   /** Starts a new page unless `h` points still fit. */
@@ -157,8 +226,12 @@ class Writer {
     if (this.y - h < MARGIN_BOTTOM) this.newPage();
   }
 
-  line(text: string, opts: { x?: number; size?: number; bold?: boolean; color?: ReturnType<typeof rgb> } = {}) {
+  line(
+    text: string,
+    opts: { x?: number; size?: number; bold?: boolean; color?: ReturnType<typeof rgb>; role?: DrawEvent["role"] } = {},
+  ) {
     const size = opts.size ?? BODY;
+    this.trace(opts.role ?? "text", text);
     this.page.drawText(text, {
       x: opts.x ?? MARGIN_X,
       y: this.y - size,
@@ -195,23 +268,82 @@ class Writer {
   }
 }
 
-function sectionHeading(w: Writer, title: string) {
-  w.ensure(18 + 3 * BODY * LEADING); // never strand a heading at the bottom of a page
+/** Height a section heading takes, from the gap above it to the first line under it. */
+const HEADING_H = 6 + 13 + 5 + 8;
+/** Same for a subheading. */
+const SUBHEADING_H = 4 + 10.5 * LEADING + 2;
+
+/**
+ * Height of the first KEEP_WITH_HEADING lines of `rest[0]` as it will be drawn,
+ * so a heading only goes on this page when that much of its content fits too.
+ * Blocks that keep themselves together (a short facts block) count whole.
+ */
+function leadHeight(w: Writer, rest: PacketBlock[]): number {
+  const block = rest[0];
+  if (!block) return 0;
+  const lh = BODY * LEADING;
+  switch (block.kind) {
+    case "paragraph":
+      return Math.min(KEEP_WITH_HEADING, Math.max(1, wrapText(block.text, w.fonts.regular, BODY, w.contentWidth).length)) * lh;
+    case "subheading":
+      return SUBHEADING_H + Math.max(leadHeight(w, rest.slice(1)), 2 * lh);
+    case "list": {
+      let lines = 0;
+      for (const item of block.items) {
+        lines += wrapText(item, w.fonts.regular, BODY, w.contentWidth - 14).length;
+        if (lines >= KEEP_WITH_HEADING) break;
+      }
+      return Math.min(KEEP_WITH_HEADING, Math.max(1, lines)) * lh;
+    }
+    case "facts": {
+      const plan = factsPlan(w, block.rows, FACTS_LABEL_WIDTH);
+      if (plan.keepTogether) return plan.total;
+      let h = 0;
+      let lines = 0;
+      for (const r of plan.rows) {
+        // facts() moves a row to the next page unless its first 4 lines fit.
+        h += Math.min(r.n, 4) * lh + 2;
+        lines += r.n;
+        if (lines >= KEEP_WITH_HEADING) break;
+      }
+      return h;
+    }
+    case "table": {
+      const t = tablePlan(w, block);
+      let h = t.header.h;
+      let lines = 0;
+      for (const cells of block.rows) {
+        const row = t.measure(cells, false);
+        // A tall row splits once KEEP_WITH_HEADING of its lines fit; a short one moves whole.
+        const take = Math.min(row.n, KEEP_WITH_HEADING);
+        h += take * t.lh + t.pad * 2;
+        lines += take;
+        if (lines >= KEEP_WITH_HEADING) break;
+      }
+      return h;
+    }
+  }
+}
+
+function sectionHeading(w: Writer, title: string, rest: PacketBlock[]) {
+  w.ensure(HEADING_H + leadHeight(w, rest)); // never strand a heading at the bottom of a page
   w.gap(6);
-  w.line(toDrawable(title, w.fonts.bold), { size: 13, bold: true });
+  w.line(toDrawable(title, w.fonts.bold), { size: 13, bold: true, role: "heading" });
   w.gap(13 + 5);
   w.rule(INK, 1);
   w.gap(8);
 }
 
-function subheading(w: Writer, text: string) {
-  w.ensure(14 + 2 * BODY * LEADING);
+function subheading(w: Writer, text: string, rest: PacketBlock[] = []) {
+  w.ensure(SUBHEADING_H + Math.max(leadHeight(w, rest), 2 * BODY * LEADING));
   w.gap(4);
-  w.line(toDrawable(text, w.fonts.bold), { size: 10.5, bold: true });
+  w.line(toDrawable(text, w.fonts.bold), { size: 10.5, bold: true, role: "subheading" });
   w.gap(10.5 * LEADING + 2);
 }
 
-function facts(w: Writer, rows: Array<{ label: string; value: string }>, labelWidth = 150) {
+const FACTS_LABEL_WIDTH = 150;
+
+function factsPlan(w: Writer, rows: Array<{ label: string; value: string }>, labelWidth: number) {
   const lh = BODY * LEADING;
   const valueWidth = w.contentWidth - labelWidth;
   const wrapped = rows.map((row) => {
@@ -219,10 +351,16 @@ function facts(w: Writer, rows: Array<{ label: string; value: string }>, labelWi
     const valueLines = wrapText(row.value, w.fonts.regular, BODY, valueWidth);
     return { labelLines, valueLines, n: Math.max(labelLines.length, valueLines.length) };
   });
-  // A short block of facts stays together on one page.
   const total = wrapped.reduce((sum, r) => sum + r.n * lh + 2, 0);
-  if (total <= 14 * lh) w.ensure(total);
-  for (const { labelLines, valueLines, n } of wrapped) {
+  // A short block of facts stays together on one page.
+  return { rows: wrapped, total, keepTogether: total <= 14 * lh };
+}
+
+function facts(w: Writer, rows: Array<{ label: string; value: string }>, labelWidth = FACTS_LABEL_WIDTH) {
+  const lh = BODY * LEADING;
+  const plan = factsPlan(w, rows, labelWidth);
+  if (plan.keepTogether) w.ensure(plan.total);
+  for (const { labelLines, valueLines, n } of plan.rows) {
     // Short rows stay on one page; long values flow on.
     w.ensure(Math.min(n, 4) * lh);
     for (let i = 0; i < n; i++) {
@@ -249,61 +387,87 @@ function list(w: Writer, items: string[], numbered = false) {
   w.gap(4);
 }
 
-function table(w: Writer, block: Extract<PacketBlock, { kind: "table" }>) {
+function tablePlan(w: Writer, block: Extract<PacketBlock, { kind: "table" }>) {
   const size = SMALL;
   const lh = size * LEADING;
   const pad = 4;
   const total = block.columns.reduce((s, c) => s + c.width, 0) || 1;
   const widths = block.columns.map((c) => (c.width / total) * w.contentWidth);
   const xs = widths.map((_, i) => MARGIN_X + widths.slice(0, i).reduce((a, b) => a + b, 0));
-
-  const drawRow = (cells: string[], header: boolean) => {
+  const measure = (cells: string[], header: boolean) => {
     const font = header ? w.fonts.bold : w.fonts.regular;
-    const wrapped = cells.map((c, i) => wrapText(c ?? "", font, size, widths[i] - pad * 2));
+    const wrapped = block.columns.map((_, i) => wrapText(cells[i] ?? "", font, size, widths[i] - pad * 2));
     const n = Math.max(1, ...wrapped.map((l) => l.length));
-    const h = n * lh + pad * 2;
-    return { wrapped, h, font };
+    return { wrapped, n, h: n * lh + pad * 2, font, header };
   };
+  return { size, lh, pad, widths, xs, measure, header: measure(block.columns.map((c) => c.title), true) };
+}
 
-  const header = drawRow(block.columns.map((c) => c.title), true);
-  const paint = (row: ReturnType<typeof drawRow>, isHeader: boolean) => {
-    if (isHeader) {
-      w.page.drawRectangle({ x: MARGIN_X, y: w.y - row.h, width: w.contentWidth, height: row.h, color: SHADE });
+type TableRow = ReturnType<ReturnType<typeof tablePlan>["measure"]>;
+
+function table(w: Writer, block: Extract<PacketBlock, { kind: "table" }>) {
+  const t = tablePlan(w, block);
+  const { size, lh, pad, widths, xs } = t;
+
+  /** Draws lines [from, to) of a row as one band of the table. */
+  const paint = (row: TableRow, from = 0, to = row.n) => {
+    const h = (to - from) * lh + pad * 2;
+    if (row.header) {
+      w.page.drawRectangle({ x: MARGIN_X, y: w.y - h, width: w.contentWidth, height: h, color: SHADE });
     }
+    w.trace(row.header ? "th" : "td", row.wrapped.map((l) => l.slice(from, to).join(" ")).join(" | "), to - from);
     row.wrapped.forEach((lines, i) => {
       const right = block.columns[i].align === "right";
-      lines.forEach((l, j) => {
+      lines.slice(from, to).forEach((l, j) => {
         const tw = row.font.widthOfTextAtSize(l, size);
         const x = right ? xs[i] + widths[i] - pad - tw : xs[i] + pad;
-        w.page.drawText(l, { x, y: w.y - pad - (j + 1) * lh + (lh - size) / 2, size, font: row.font, color: isHeader ? MUTED : INK });
+        w.page.drawText(l, { x, y: w.y - pad - (j + 1) * lh + (lh - size) / 2, size, font: row.font, color: row.header ? MUTED : INK });
       });
     });
-    w.y -= row.h;
+    w.y -= h;
     w.rule(RULE, 0.5);
   };
+  /** New page with the column titles on top, so every page of the table reads on its own. */
+  const continueOnNewPage = () => {
+    w.newPage();
+    paint(t.header);
+  };
+  /** How many lines of a row fit above the bottom margin. */
+  const linesThatFit = () => Math.floor((w.room - pad * 2) / lh);
 
-  w.ensure(header.h + lh * 2 + pad * 2);
-  paint(header, true);
+  w.ensure(t.header.h + lh * 2 + pad * 2);
+  paint(t.header);
   for (const cells of block.rows) {
-    const row = drawRow(cells, false);
-    if (w.y - row.h < MARGIN_BOTTOM) {
-      w.newPage();
-      paint(header, true); // repeat the header on the new page
+    const row = t.measure(cells, false);
+    if (row.h <= w.room) {
+      paint(row);
+      continue;
     }
-    paint(row, false);
+    // Short rows move whole to the next page. A tall row (a long scan
+    // message, a policy pasted into a cell) is split instead of running off
+    // the page: as many lines as fit, the rest under a repeated header.
+    if (row.n <= KEEP_WITH_HEADING || linesThatFit() < KEEP_WITH_HEADING) continueOnNewPage();
+    let from = 0;
+    while (from < row.n) {
+      const fit = Math.max(1, linesThatFit());
+      const to = Math.min(row.n, from + fit);
+      paint(row, from, to);
+      from = to;
+      if (from < row.n) continueOnNewPage();
+    }
   }
   w.gap(10);
 }
 
 function blocks(w: Writer, list_: PacketBlock[]) {
-  for (const b of list_) {
+  list_.forEach((b, i) => {
     switch (b.kind) {
       case "paragraph":
         w.paragraph(b.text);
         w.gap(4);
         break;
       case "subheading":
-        subheading(w, b.text);
+        subheading(w, b.text, list_.slice(i + 1));
         break;
       case "facts":
         facts(w, b.rows);
@@ -315,7 +479,7 @@ function blocks(w: Writer, list_: PacketBlock[]) {
         table(w, b);
         break;
     }
-  }
+  });
 }
 
 function cover(w: Writer, model: PacketModel) {
@@ -332,16 +496,16 @@ function cover(w: Writer, model: PacketModel) {
 
   if (c.summary) {
     w.gap(6);
-    subheading(w, "Summary");
+    subheading(w, "Summary", [{ kind: "paragraph", text: c.summary }]);
     w.paragraph(c.summary);
     w.gap(6);
   }
   if (c.highlights.length) {
-    subheading(w, "Key evidence in this packet");
+    subheading(w, "Key evidence in this packet", [{ kind: "list", items: c.highlights }]);
     list(w, c.highlights);
   }
   if (c.contents.length) {
-    subheading(w, "Contents");
+    subheading(w, "Contents", [{ kind: "list", items: c.contents }]);
     list(w, c.contents, true);
   }
 }
@@ -373,20 +537,20 @@ function fit(text: string, font: PDFFont, size: number, width: number): string {
   return `${t.trimEnd()}…`;
 }
 
-export async function renderPacketPdf(model: PacketModel): Promise<Uint8Array> {
+export async function renderPacketPdf(model: PacketModel, opts: RenderOptions = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const fonts: Fonts = {
     regular: await doc.embedFont(StandardFonts.Helvetica),
     bold: await doc.embedFont(StandardFonts.HelveticaBold),
   };
   const size = model.pageSize === "A4" ? PageSizes.A4 : PageSizes.Letter;
-  const w = new Writer(doc, fonts, [size[0], size[1]]);
+  const w = new Writer(doc, fonts, [size[0], size[1]], opts.onDraw);
 
   cover(w, model);
   for (const section of model.sections) {
     // The exhibits start on the page after the cover and flow on from there.
     if (section === model.sections[0]) w.newPage();
-    sectionHeading(w, section.title);
+    sectionHeading(w, section.title, section.blocks);
     blocks(w, section.blocks);
     w.gap(10);
   }

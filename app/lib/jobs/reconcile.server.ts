@@ -13,6 +13,8 @@ import prisma from "../../db.server";
 import type { StoreContext } from "../context.server";
 import { recordDispute } from "../disputes/sync.server";
 import { DEFAULT_LEASE_MS, withJobLock } from "../job-lock.server";
+import { fillShopZone } from "../shop.server";
+import type { AdminClient } from "../shopify/admin-client";
 import { fetchDispute } from "../shopify/api.server";
 import { adminForShop, type AdminProvider } from "./admin.server";
 import { enqueueJob } from "./queue.server";
@@ -54,6 +56,16 @@ export async function reconcileShop(ctx: StoreContext, keepAlive: () => Promise<
   return { checked, changed, lost };
 }
 
+/** Shops installed before we read shop.ianaTimezone get it here. Never fails the run. */
+async function fillZone(shop: Shop, admin: AdminClient): Promise<string | null> {
+  try {
+    return await fillShopZone(shop, admin);
+  } catch (error) {
+    console.warn(`[reconcile] ${shop.domain}: could not read the shop's time zone`, error);
+    return null;
+  }
+}
+
 /** Every installed, non-demo shop. A shop that fails is logged and skipped. */
 export async function reconcileAll(
   opts: { keepAlive?: () => Promise<boolean>; adminFor?: AdminProvider } = {},
@@ -68,9 +80,11 @@ export async function reconcileAll(
   for (const shop of shops) {
     try {
       const open = await prisma.dispute.count({ where: { shopId: shop.id, status: { in: OPEN_STATUSES } } });
-      if (open === 0) continue;
+      if (open === 0 && shop.timezone) continue;
       const admin = await adminFor(shop);
       if (!admin) continue;
+      if (!shop.timezone) shop.timezone = await fillZone(shop, admin);
+      if (open === 0) continue;
       out.shops++;
       const r = await reconcileShop({ shop, admin, actor: "system", isDemo: false }, keepAlive);
       out.checked += r.checked;
