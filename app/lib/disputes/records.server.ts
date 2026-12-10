@@ -89,18 +89,29 @@ export async function createDraft(
   fields: EvidenceFields,
   opts: { model?: string | null; notes?: string[] } = {},
 ) {
-  const previous = await latestDraft(disputeId);
   const stored = opts.notes?.length ? { ...fields, _notes: opts.notes } : fields;
-  return prisma.evidenceDraft.create({
-    data: {
-      disputeId,
-      version: (previous?.version ?? 0) + 1,
-      source,
-      model: opts.model ?? null,
-      fields: JSON.stringify(stored),
-    },
-  });
+  // Two saves at once (two tabs, a Pro auto-draft racing the merchant) read the
+  // same latest version; the loser hits the (disputeId, version) unique index.
+  // It takes the next version instead of failing with a 500.
+  for (let attempt = 1; ; attempt++) {
+    const previous = await latestDraft(disputeId);
+    try {
+      return await prisma.evidenceDraft.create({
+        data: {
+          disputeId,
+          version: (previous?.version ?? 0) + 1,
+          source,
+          model: opts.model ?? null,
+          fields: JSON.stringify(stored),
+        },
+      });
+    } catch (error) {
+      if (attempt >= DRAFT_VERSION_ATTEMPTS || (error as { code?: string }).code !== "P2002") throw error;
+    }
+  }
 }
+
+const DRAFT_VERSION_ATTEMPTS = 3;
 
 export async function packsUsed(shopId: string, date = new Date()): Promise<number> {
   const row = await prisma.usageCounter.findUnique({

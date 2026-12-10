@@ -1,7 +1,7 @@
 // The monthly pack allowance under racing first builds on different disputes.
 import { beforeEach, expect, it } from "vitest";
 import { periodKey } from "../../app/lib/billing/plans";
-import { buildPack } from "../../app/lib/disputes/pack.server";
+import { buildPack, draftEvidence, saveEdits } from "../../app/lib/disputes/pack.server";
 import { packsUsed } from "../../app/lib/disputes/records.server";
 import { syncDisputes } from "../../app/lib/disputes/sync.server";
 import { PlanLimitError } from "../../app/lib/errors";
@@ -78,4 +78,19 @@ it("gives the pack back when the order read throws", async () => {
   };
   await expect(buildPack({ ...ctx, admin: down }, open[0].id)).rejects.toThrow(/down/);
   expect(await packsUsed(ctx.shop.id)).toBe(2);
+});
+
+it("concurrent saves of a draft get consecutive versions instead of a unique-constraint error", async () => {
+  const ctx = await makeStore({ plan: "pro" });
+  await syncDisputes(ctx);
+  const d = await prisma.dispute.findFirstOrThrow({ where: { shopId: ctx.shop.id, orderName: "#1044" } });
+  await draftEvidence(ctx, d.id); // v1
+  const saved = await Promise.all([
+    saveEdits(ctx, d.id, { uncategorizedText: "Tab A" }),
+    saveEdits(ctx, d.id, { uncategorizedText: "Tab B" }),
+    saveEdits(ctx, d.id, { uncategorizedText: "Tab C" }),
+  ]);
+  expect(saved.map((x) => x.version).sort()).toEqual([2, 3, 4]);
+  const versions = (await prisma.evidenceDraft.findMany({ where: { disputeId: d.id }, orderBy: { version: "asc" } })).map((x) => x.version);
+  expect(versions).toEqual([1, 2, 3, 4]);
 });
