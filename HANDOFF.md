@@ -63,7 +63,10 @@ Local branches (worktrees under `/home/pippin/.t3/worktrees/storepilot/`); each 
 Branches with no commits beyond push/dec10 (agents died before committing, nothing to recover): R5 wave-2 review
 (`t3/review-wave2-features`), R6 perf (`t3/review-admin-performance`), T1/T2 test writers
 (`t3/lifecycle-integration-tests`, `t3/money-deadline-edge-tests`), FX-A..E sweep fixes (`t3/friendly-error-boundaries`,
-`t3/settings-billing-onboarding`, `t3/merchant-dispute-ux-fixes`, `t3/harden-demo-funnel-ux`, FX-D copy).
+`t3/settings-billing-onboarding`, `t3/merchant-dispute-ux-fixes`, `t3/harden-demo-funnel-ux`, FX-D copy
+`t3/align-public-claims`). Fable advisors A5 (wave 3 plan) and A6 (App Store readiness) died before reporting: no
+output. Fable R3 (`t3/review-email-timing-bugs`) is fully merged; its later restart died before committing more.
+All of these delegate tasks are finished (failed at the usage limit) and were not restarted.
 giedi-prime clones (`~/fast-work/sp-*`): all finished slices merged; nothing unmerged or dirty there at stop.
 Not started / not finished: W2-8 slice 3 (letters, packet PDF dates, stats months, CSV in shop zone), W2-12 slices 3-4
 (lost-chargeback + evidence-examples guides, glossary), W2-14 slices 3-4 (tools/calculator, compare/reason codes/privacy
