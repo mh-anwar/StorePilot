@@ -1,17 +1,32 @@
 import type { LoaderFunctionArgs } from "react-router";
-import { GUIDES } from "../lib/guides";
+import { GUIDES, guideDates, guidePath } from "../lib/guides";
+import { PAGE_UPDATED, publicOrigin, sitemapFrom } from "../lib/seo";
 
 // Public pages for search engines. The embedded app (/app) and the demo's
-// write actions are left out on purpose.
+// write actions are left out on purpose. Each page's lastmod comes from
+// PAGE_UPDATED (app/lib/seo.ts) or the guide's own dates; pages without a
+// known date are listed without one.
 export function sitemapXml(origin: string): string {
-  const paths = ["/", "/demo", "/calculator", "/tools/response-letter", "/guides", ...GUIDES.map((g) => `/guides/${g.slug}`), "/privacy"];
-  const urls = paths.map((p) => `  <url><loc>${origin}${p}</loc></url>`).join("\n");
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+  const paths = [
+    "/",
+    "/demo",
+    "/calculator",
+    "/tools/response-letter",
+    "/tools/should-i-fight",
+    "/compare/percentage-fee-chargeback-services",
+    "/guides",
+    ...GUIDES.map((g) => guidePath(g)),
+    "/privacy",
+  ];
+  const guideUpdated = new Map(GUIDES.map((g) => [guidePath(g), guideDates(g).updated]));
+  return sitemapFrom(
+    origin,
+    paths.map((path) => ({ path, lastmod: PAGE_UPDATED[path] ?? guideUpdated.get(path) })),
+  );
 }
 
 export const loader = ({ request }: LoaderFunctionArgs) => {
-  const origin = (process.env.SHOPIFY_APP_URL || new URL(request.url).origin).replace(/\/$/, "");
-  return new Response(sitemapXml(origin), {
+  return new Response(sitemapXml(publicOrigin(request)), {
     headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" },
   });
 };
