@@ -49,6 +49,9 @@ export function oneLine(s: string): string {
   return s.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
 }
 
+/** "1 dispute", "3 disputes". */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
 function retryDelayMs(res: Response, attempt: number): number {
   const header = Number(res.headers.get("retry-after"));
   const base = Number.isFinite(header) && header > 0 ? header * 1000 : 500 * 2 ** attempt;

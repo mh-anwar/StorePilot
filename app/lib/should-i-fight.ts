@@ -8,7 +8,6 @@
 
 import { assess, checklistFor, formatMoney, reasonLabel } from "./disputes/evidence";
 import {
-  DISPUTE_REASONS,
   type DisputeReason,
   type EvidenceItem,
   type EvidenceStatus,
@@ -406,5 +405,3 @@ export function fightParams(input: FightInput): URLSearchParams {
   for (const k of input.have) p.append("have", k);
   return p;
 }
-
-export const FIGHT_REASONS: DisputeReason[] = [...DISPUTE_REASONS];

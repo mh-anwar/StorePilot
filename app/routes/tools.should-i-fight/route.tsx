@@ -1,6 +1,7 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { useId, useMemo, useState } from "react";
+import { demoLinkFor } from "../../lib/demo/links";
 import { guideForReason } from "../../lib/guides";
 import { CURRENCIES, LETTER_REASONS } from "../../lib/letter-tool";
 import { breadcrumbData, jsonLd, pageMeta, publicOrigin } from "../../lib/seo";
@@ -302,7 +303,7 @@ export default function ShouldIFight() {
             <h3>Write the response letter</h3>
             <p>Our free letter tool writes the explanation for this reason from a few order details.</p>
           </a>
-          <a className={`${styles.card} ${styles.cardlink}`} href="/demo">
+          <a className={`${styles.card} ${styles.cardlink}`} href={demoLinkFor(input.inquiry ? "inquiry" : input.reason, "tool")}>
             <h3>See it done for you</h3>
             <p>In the demo, StorePilot reads a sample store&apos;s orders, scores each dispute and drafts the answer.</p>
           </a>

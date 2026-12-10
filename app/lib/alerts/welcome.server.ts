@@ -24,7 +24,7 @@ import { dashboardStats } from "../disputes/views.server";
 import type { Lease } from "../job-lock.server";
 import { setupGuide } from "../onboarding";
 import { adminAppUrl, GROWTH_ADDS, manageLine } from "./deadlines.server";
-import { emailConfigured, sendEmail } from "./email.server";
+import { emailConfigured, plural, sendEmail } from "./email.server";
 
 /** How long after install a shop can still get its welcome email. */
 export const WELCOME_WINDOW_DAYS = 7;
@@ -47,8 +47,6 @@ export interface WelcomeFacts {
   /** Setup steps still to do, with absolute links into the app. */
   missingSteps: Array<{ title: string; href: string }>;
 }
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function welcomeEmail(shopName: string, shopDomain: string, f: WelcomeFacts) {
   const plan = planFor(f.plan);

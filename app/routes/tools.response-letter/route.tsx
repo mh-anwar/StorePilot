@@ -1,6 +1,7 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { useId, useMemo, useRef, useState } from "react";
+import { demoLinkFor } from "../../lib/demo/links";
 import { guideBySlug, guideForReason } from "../../lib/guides";
 import {
   fieldsFor,
@@ -13,6 +14,7 @@ import {
   type LetterInput,
 } from "../../lib/letter-tool";
 import { pageMeta, publicOrigin } from "../../lib/seo";
+import { FooterNav } from "../_index/site-nav";
 import styles from "../_index/styles.module.css";
 import tool from "./letter.module.css";
 
@@ -338,30 +340,14 @@ export default function ResponseLetterTool() {
             <a className={styles.primary} href="/#install">
               Install on my store
             </a>
-            <a className={styles.secondary} href="/demo">
+            <a className={styles.secondary} href={demoLinkFor(input.inquiry ? "inquiry" : input.reason, "tool")}>
               Try the live demo
             </a>
           </div>
         </div>
       </section>
 
-      <nav className={`${styles.nav} ${tool.noPrint}`} aria-label="Footer">
-        <a className={styles.link} href="/">
-          StorePilot
-        </a>
-        <a className={styles.link} href="/guides">
-          Chargeback guides
-        </a>
-        <a className={styles.link} href="/calculator">
-          Fee calculator
-        </a>
-        <a className={styles.link} href="/tools/should-i-fight">
-          Should I fight it?
-        </a>
-        <a className={styles.link} href="/privacy">
-          Privacy
-        </a>
-      </nav>
+      <FooterNav skip="/tools/response-letter" className={tool.noPrint} />
     </main>
   );
 }

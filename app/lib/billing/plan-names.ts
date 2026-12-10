@@ -3,4 +3,3 @@
 export const PLAN_GROWTH = "StorePilot Growth";
 export const PLAN_PRO = "StorePilot Pro";
 export const PAID_PLANS = [PLAN_GROWTH, PLAN_PRO] as const;
-export type PaidPlanName = (typeof PAID_PLANS)[number];

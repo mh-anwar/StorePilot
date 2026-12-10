@@ -17,7 +17,7 @@ import { logActivity } from "../context.server";
 import { moneyWithOthers, sumByCurrency, totalParts, type CurrencyAmount } from "../disputes/money";
 import type { Lease } from "../job-lock.server";
 import { adminAppUrl, manageLine, summaryIdempotencyKey } from "./deadlines.server";
-import { emailConfigured, sendEmail } from "./email.server";
+import { emailConfigured, plural, sendEmail } from "./email.server";
 
 export function previousMonth(now: Date): { start: Date; end: Date; key: string; label: string } {
   const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
@@ -98,8 +98,6 @@ export async function summarize(
 export function isQuiet(s: MonthSummary): boolean {
   return s.opened + s.answered + s.won + s.lost === 0;
 }
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function summaryEmail(
   shopName: string,

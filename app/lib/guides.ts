@@ -669,7 +669,7 @@ export const GUIDES: Guide[] = [
     },
     evidence: [
       { item: "The dispute opens", why: "For a chargeback, Shopify takes the disputed amount and a chargeback fee from your balance straight away. For an inquiry, no money moves yet, but it has a deadline too." },
-      { item: "You gather the evidence", why: "What helps depends on the reason the bank gives, and each guide here lists it. Start early: tracking details and customer emails take time to find. StorePilot sorts disputes by deadline and, on paid plans, emails you 7, 3 and 1 day before it." },
+      { item: "You gather the evidence", why: "What helps depends on the reason the bank gives, and each guide here lists it. Start early: tracking details and customer emails take time to find. StorePilot sorts disputes by deadline and emails you when one arrives and on its last day; paid plans also remind you 7 and 3 days before." },
       { item: "You submit, once", why: "Shopify sends your response to the bank, and after that you can't change it or add to it. Saving without submitting keeps a draft in Shopify, so check every field before you submit." },
       { item: "The bank reviews it", why: "The dispute shows as under review. Decisions often take weeks and can take a couple of months, depending on the bank and card network. There's nothing more to send in the meantime." },
       { item: "The decision", why: "If you win, the disputed amount goes back into your Shopify balance. If you lose, the cardholder keeps it. Whether the chargeback fee comes back when you win depends on your country, so check Shopify's help center for yours. StorePilot picks up the outcome from Shopify automatically." },

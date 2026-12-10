@@ -62,7 +62,8 @@ mostly let disputes expire. A flat monthly price is the differentiator: you keep
 ## The product loop
 
 1. **Ingest.** `disputes/create` and `disputes/update` webhooks, plus a full sync
-   on install and on demand, keep a local copy of every dispute.
+   on install and on demand and an hourly re-check of open disputes, keep a local
+   copy of every dispute.
 2. **Assemble.** For each dispute, pull the order, transactions (AVS/CVV results),
    fulfillments and tracking, customer order history and store policies into an
    evidence pack, and score how strong it is for that reason code.
@@ -83,7 +84,7 @@ mostly let disputes expire. A flat monthly price is the differentiator: you keep
 
 | Plan | Price | What you get |
 |---|---|---|
-| Free | $0 | 3 evidence packs a month, template drafts |
+| Free | $0 | 3 evidence packs a month, template drafts, arrival and last-day emails |
 | Growth | $29/mo | 30 packs a month, AI drafts, deadline alerts |
 | Pro | $79/mo | Unlimited packs, AI drafts, deadline alerts, auto-draft on arrival |
 

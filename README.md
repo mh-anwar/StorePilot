@@ -142,15 +142,19 @@ app/
   lib/disputes/         sync, evidence packs, scoring, deadlines, inbox filters,
                         CSV export, results by month/reason, timeline, fix hints
   lib/disputes/draft/   template and Claude drafts
+  lib/disputes/packet/  evidence packet PDF
+  lib/jobs/             job queue: webhook follow-up work, hourly reconcile
   lib/alerts/           deadline alerts, monthly summary, the hourly email run
   lib/demo/             demo store and mock Admin API
   lib/guides.ts         public guides
   lib/letter-tool.ts    the free response letter generator
+  lib/should-i-fight.ts the free "Should I fight it?" checker
   lib/job-lock.server.ts  database lease for background jobs
   lib/gdpr.server.ts    privacy webhooks
   components/           inbox, dispute detail, settings, plans
   routes/               app.*, webhooks.*, demo.*, guides.*, tools.*, cron.*,
-                        calculator, privacy, sitemap, healthz
+                        reason-codes.*, compare.*, ops.funnel, calculator,
+                        privacy, sitemap, healthz
 scripts/                demo walkthrough and listing screenshots
 test/
   unit/  integration/  e2e/

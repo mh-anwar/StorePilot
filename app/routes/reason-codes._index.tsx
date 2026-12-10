@@ -1,7 +1,8 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { redirect, useLoaderData } from "react-router";
 import { codesByNetwork, lookupNetworkCode } from "../lib/disputes/network-codes";
-import { publicOrigin, socialImage } from "../lib/seo";
+import { pageMeta, publicOrigin } from "../lib/seo";
+import { FooterNav } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 const TITLE = "Chargeback reason codes explained: Visa, Mastercard, Amex, Discover | StorePilot";
@@ -20,14 +21,8 @@ export const loader = ({ request }: LoaderFunctionArgs) => {
   return { origin, notFound: q?.trim() ? q.trim() : null };
 };
 
-export const meta: MetaFunction<typeof loader> = ({ data }) => [
-  { title: TITLE },
-  { name: "description", content: DESCRIPTION },
-  { property: "og:title", content: TITLE },
-  { property: "og:description", content: DESCRIPTION },
-  ...(data?.origin ? [{ tagName: "link", rel: "canonical", href: `${data.origin}/reason-codes` }] : []),
-  ...socialImage(data?.origin),
-];
+export const meta: MetaFunction<typeof loader> = ({ data }) =>
+  pageMeta({ title: TITLE, description: DESCRIPTION, path: "/reason-codes", origin: data?.origin });
 
 export default function ReasonCodes() {
   const { notFound } = useLoaderData<typeof loader>();
@@ -84,23 +79,7 @@ export default function ReasonCodes() {
         Codes change as the networks update their rules; the reason Shopify shows on the dispute is what StorePilot scores
         against.
       </p>
-      <nav className={styles.nav} aria-label="Footer">
-        <a className={styles.link} href="/">
-          StorePilot
-        </a>
-        <a className={styles.link} href="/guides">
-          Guides
-        </a>
-        <a className={styles.link} href="/demo">
-          Demo
-        </a>
-        <a className={styles.link} href="/tools/response-letter">
-          Letter generator
-        </a>
-        <a className={styles.link} href="/privacy">
-          Privacy
-        </a>
-      </nav>
+      <FooterNav skip="/reason-codes" />
     </main>
   );
 }
