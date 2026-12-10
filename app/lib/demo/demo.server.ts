@@ -12,7 +12,15 @@
 // single app process per database (true today: one machine, SQLite). A demo
 // shop row with no in-memory state is an orphan from a restart and is
 // deleted and reseeded.
+//
+// Practice stores (/app/practice in the embedded app) are the same kind of
+// store, keyed by the installed shop's domain instead of a cookie (the admin
+// iframe drops third-party cookies). Their shop row lives at
+// practice-<hash>.storepilot.local with isDemo set, so the real shop's stats,
+// emails, CSV, pack allowance and jobs never see it, and the funnel doesn't
+// count it. They are swept, recycled and reset like visitor stores.
 
+import { createHash } from "node:crypto";
 import prisma from "../../db.server";
 import { track } from "../funnel.server";
 import type { StoreContext } from "../context.server";
@@ -35,6 +43,40 @@ import {
 
 export function demoEnabled(): boolean {
   return process.env.DEMO_MODE !== "off";
+}
+
+const PRACTICE_PREFIX = "practice-";
+const PRACTICE_DOMAIN_PATTERN = /^(practice-[0-9a-f]{32})\.storepilot\.local$/;
+
+/** The registry key of a shop's practice store: a hash, so the domain itself isn't in the row. */
+export function practiceKeyFor(shopDomain: string): string {
+  const domain = shopDomain.trim().toLowerCase();
+  if (!domain) throw new Error("Missing shop domain");
+  return PRACTICE_PREFIX + createHash("sha256").update(domain).digest("hex").slice(0, 32);
+}
+
+function isPracticeKey(key: string): boolean {
+  return key.startsWith(PRACTICE_PREFIX);
+}
+
+/** The shop row domain for a store key: a visitor id or a practice key. */
+function domainFor(key: string): string {
+  if (isPracticeKey(key)) {
+    const domain = `${key}.storepilot.local`;
+    if (!PRACTICE_DOMAIN_PATTERN.test(domain)) throw new Error("Invalid practice key");
+    return domain;
+  }
+  return demoShopDomain(key);
+}
+
+/** The store key behind a demo shop domain, or null for any other domain. */
+function keyFromDomain(domain: string): string | null {
+  return demoIdFromDomain(domain) ?? PRACTICE_DOMAIN_PATTERN.exec(domain)?.[1] ?? null;
+}
+
+/** The practice store's shop domain for an installed shop (for tests and support). */
+export function practiceShopDomain(shopDomain: string): string {
+  return domainFor(practiceKeyFor(shopDomain));
 }
 
 /** Limits on the demo stores. Mutable so tests can shrink them. */
@@ -140,16 +182,39 @@ export function demoContext(request: Request): Promise<StoreContext> {
   if (!demoEnabled()) throw new Response("Demo is disabled on this server", { status: 404 });
   const { id, isNew } = visitor(request);
   refuseCrawlerWrite(request, id);
-  const r = registry();
-  const pending = r.inflight.get(id);
-  if (pending) return pending;
   // A visitor without a cookie is a first visit: count it when their store is made.
   const firstVisit = isNew ? { from: arrivalSource(request) } : null;
-  const p = ensureStore(id, firstVisit).finally(() => {
-    r.inflight.delete(id);
+  return storeOnce(id, firstVisit);
+}
+
+/** One check-reset-seed per key at a time; concurrent loaders share it. */
+function storeOnce(key: string, firstVisit: FirstVisit = null): Promise<StoreContext> {
+  const r = registry();
+  const pending = r.inflight.get(key);
+  if (pending) return pending;
+  const p = ensureStore(key, firstVisit).finally(() => {
+    r.inflight.delete(key);
   });
-  r.inflight.set(id, p);
+  r.inflight.set(key, p);
   return p;
+}
+
+/**
+ * The practice store of an installed shop, created and seeded on first use.
+ * Pass the domain from the authenticated admin session, never from the
+ * request. Works with DEMO_MODE=off: it is behind the admin login, so the
+ * reasons to turn off the public demo don't apply.
+ */
+export function practiceContext(shopDomain: string): Promise<StoreContext> {
+  return storeOnce(practiceKeyFor(shopDomain));
+}
+
+/** Starts this shop's practice store over. The next request seeds a fresh one. */
+export async function resetPractice(shopDomain: string) {
+  const key = practiceKeyFor(shopDomain);
+  const pending = registry().inflight.get(key);
+  if (pending) await pending.catch(() => undefined);
+  await dropStore(key);
 }
 
 const ACTOR = "demo@storepilot.app";
@@ -167,7 +232,7 @@ async function ensureStore(id: string, firstVisit: FirstVisit = null): Promise<S
   const r = registry();
   if (now - r.lastSweep >= demoLimits.sweepEveryMs) await sweepDemoStores(now, id);
 
-  const domain = demoShopDomain(id);
+  const domain = domainFor(id);
   let shop = await prisma.shop.findUnique({ where: { domain } });
   if (shop && !shop.isDemo) throw new Response("Demo unavailable", { status: 404 });
   let store = r.stores.get(id);
@@ -188,16 +253,22 @@ async function ensureStore(id: string, firstVisit: FirstVisit = null): Promise<S
 
 async function createStore(id: string, now: number, firstVisit: FirstVisit): Promise<StoreContext> {
   const r = registry();
-  r.created = r.created.filter((t) => now - t < 60_000);
-  if (r.created.length >= demoLimits.newPerMinute) {
-    throw new Response("The demo is busy. Try again in a minute.", { status: 503, headers: { "Retry-After": "60" } });
+  // Practice stores sit behind the admin login, one per installed shop, so the
+  // limit against cookieless scripts doesn't apply (and must not 503 a merchant).
+  const practice = isPracticeKey(id);
+  if (!practice) {
+    r.created = r.created.filter((t) => now - t < 60_000);
+    if (r.created.length >= demoLimits.newPerMinute) {
+      throw new Response("The demo is busy. Try again in a minute.", { status: 503, headers: { "Retry-After": "60" } });
+    }
+    r.created.push(now);
   }
-  r.created.push(now);
   await recycleOldest(id);
 
   // Registered before the shop row exists, so a sweep running meanwhile keeps it.
+  // The funnel counts public demo visitors only, never a merchant's practice.
   const store: DemoStore = {
-    admin: new MockShopifyAdmin({ onSubmit: () => track("demo_submitted", undefined, store.shopId) }),
+    admin: new MockShopifyAdmin({ onSubmit: practice ? undefined : () => track("demo_submitted", undefined, store.shopId) }),
     seq: 0,
     lastSeen: now,
   };
@@ -215,7 +286,7 @@ async function createStore(id: string, now: number, firstVisit: FirstVisit): Pro
 
 async function seed(id: string, store: DemoStore): Promise<StoreContext> {
   const shop = await prisma.shop.create({
-    data: { domain: demoShopDomain(id), isDemo: true, plan: "growth", minFightAmountCents: 4000 },
+    data: { domain: domainFor(id), isDemo: true, plan: "growth", minFightAmountCents: 4000 },
   });
   const ctx: StoreContext = { shop, admin: store.admin, actor: ACTOR, isDemo: true };
   ctx.shop = await refreshShopDetails(shop, store.admin);
@@ -235,7 +306,7 @@ async function seed(id: string, store: DemoStore): Promise<StoreContext> {
 /** Forgets the mock state and deletes the demo shop (rows cascade). Never touches a real shop. */
 async function dropStore(id: string) {
   registry().stores.delete(id);
-  await prisma.shop.deleteMany({ where: { domain: demoShopDomain(id), isDemo: true } });
+  await prisma.shop.deleteMany({ where: { domain: domainFor(id), isDemo: true } });
 }
 
 /** At the cap, the least recently used store (not one being set up right now) makes room. */
@@ -267,7 +338,7 @@ export async function sweepDemoStores(now = Date.now(), keepId?: string): Promis
   const live = new Set([...r.stores.keys(), ...r.inflight.keys()]);
   if (keepId) live.add(keepId);
   const { count } = await prisma.shop.deleteMany({
-    where: { isDemo: true, domain: { notIn: [...live].map(demoShopDomain) } },
+    where: { isDemo: true, domain: { notIn: [...live].map(domainFor) } },
   });
   return count;
 }
@@ -297,8 +368,8 @@ export function demoStoreCount(): number {
 }
 
 function storeFor(ctx: StoreContext): DemoStore {
-  const id = demoIdFromDomain(ctx.shop.domain);
-  const store = id ? registry().stores.get(id) : undefined;
+  const key = keyFromDomain(ctx.shop.domain);
+  const store = key ? registry().stores.get(key) : undefined;
   if (!ctx.isDemo || !store) throw new Error("Not a live demo store");
   return store;
 }
