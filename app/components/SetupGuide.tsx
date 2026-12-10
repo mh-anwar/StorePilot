@@ -10,6 +10,7 @@ export function SetupGuide({ guide }: { guide: Guide }) {
   const fetcher = useFetcher<ActionResult>();
   const busy = (intent: string) => fetcher.state !== "idle" && fetcher.formData?.get("intent") === intent;
   const next = guide.steps.find((s) => !s.done);
+  const answering = guide.steps[0]?.id === "answer" && !guide.steps[0].done;
 
   return (
     <s-section accessibilityLabel="Setup guide">
@@ -17,7 +18,7 @@ export function SetupGuide({ guide }: { guide: Guide }) {
         {/* This fetcher is separate from the page's, so its result (a failed import) shows here. */}
         <Flash result={fetcher.data} />
         <s-stack direction="inline" justifyContent="space-between" alignItems="center">
-          <s-heading>Get ready for your next dispute</s-heading>
+          <s-heading>{answering ? "Get your first dispute answered" : "Get ready for your next dispute"}</s-heading>
           <s-button
             variant="tertiary"
             loading={(busy("dismiss_setup")) || undefined}
@@ -52,7 +53,7 @@ export function SetupGuide({ guide }: { guide: Guide }) {
                   {step.id === next?.id ? (
                     <s-stack gap="small-200">
                       <s-paragraph color="subdued">{step.description}</s-paragraph>
-                      <s-stack direction="inline">
+                      <s-stack direction="inline" gap="small-200" alignItems="center">
                         {step.intent ? (
                           <s-button
                             variant="primary"
@@ -62,10 +63,12 @@ export function SetupGuide({ guide }: { guide: Guide }) {
                             {step.cta}
                           </s-button>
                         ) : (
-                          <s-button variant="primary" href={step.href ?? undefined}>
+                          // The "answer" step points at the card above, which has the page's primary button.
+                          <s-button variant={step.id === "answer" ? "secondary" : "primary"} href={step.href ?? undefined}>
                             {step.cta}
                           </s-button>
                         )}
+                        {step.alt ? <s-link href={step.alt.href}>{step.alt.label}</s-link> : null}
                       </s-stack>
                     </s-stack>
                   ) : null}

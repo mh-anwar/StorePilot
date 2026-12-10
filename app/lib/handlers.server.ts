@@ -10,30 +10,38 @@ import { canBuildPack, draftView, latestDraft } from "./disputes/records.server"
 import { syncDisputes } from "./disputes/sync.server";
 import { csvFilename, disputesCsv } from "./disputes/csv";
 import { lockedReason } from "./disputes/deadline";
-import { dashboardStats, disputeDetail, exportDisputes, listDisputes, recentActivity } from "./disputes/views.server";
+import {
+  dashboardStats,
+  disputeDetail,
+  exportDisputes,
+  firstDisputeToAnswer,
+  listDisputes,
+  recentActivity,
+  submittedResponses,
+} from "./disputes/views.server";
 import { parseInboxQuery } from "./disputes/inbox-query";
 import { aiAvailable } from "./disputes/draft/ai.server";
 import { messageOf, PlanLimitError, UserFacingError } from "./errors";
 import { emailConfigured, sendEmail } from "./alerts/email.server";
 import { privacyRequests } from "./gdpr.server";
-import { shouldAskForReview } from "./onboarding";
+import { isEmail, shouldAskForReview } from "./onboarding";
 import { refreshShopDetails } from "./shop.server";
 import { acquireLease, type Lease } from "./job-lock.server";
 
 import type { ActionResult } from "./action-result";
 export type { ActionResult };
 
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const isEmail = (s: string) => s.length <= 254 && EMAIL_RE.test(s);
 /** Far longer than any store's real policy; stops a pasted novel from going into every pack. */
 const MAX_POLICY_CHARS = 100_000;
 
 export async function inboxLoader(ctx: StoreContext, request: Request) {
   const { tab, q } = parseInboxQuery(new URL(request.url).searchParams);
-  const [stats, rows, activity] = await Promise.all([
+  const [stats, rows, activity, firstDispute, submitted] = await Promise.all([
     dashboardStats(ctx),
     listDisputes(ctx, tab, q),
     recentActivity(ctx),
+    firstDisputeToAnswer(ctx),
+    submittedResponses(ctx),
   ]);
   return {
     shopName: ctx.shop.name ?? ctx.shop.domain,
@@ -42,8 +50,11 @@ export async function inboxLoader(ctx: StoreContext, request: Request) {
     stats,
     rows,
     activity,
+    /** The "Answer this one first" card; null when nothing open can still be answered. */
+    firstDispute,
     askForReview: shouldAskForReview({
       won: stats.won,
+      submitted,
       reviewRequestedAt: ctx.shop.reviewRequestedAt?.toISOString() ?? null,
       isDemo: ctx.isDemo,
     }),
@@ -54,6 +65,9 @@ export async function inboxLoader(ctx: StoreContext, request: Request) {
       shippingPolicy: ctx.shop.shippingPolicy,
       plan: planFor(ctx.shop.plan).key,
       setupDismissedAt: ctx.shop.setupDismissedAt?.toISOString() ?? null,
+      firstDispute: firstDispute ? { id: firstDispute.id, orderName: firstDispute.orderName } : null,
+      submittedCount: submitted,
+      shopEmail: ctx.shop.email,
     },
     isDemo: ctx.isDemo,
   };
@@ -85,6 +99,15 @@ export async function inboxAction(ctx: StoreContext, request: Request): Promise<
       ctx.shop = await prisma.shop.update({ where: { id: ctx.shop.id }, data: { reviewRequestedAt: new Date() } });
       return { ok: true, message: "" };
     }
+    if (intent === "use_shop_email") {
+      // The setup guide's one-click "Use <owner email>". The address comes from
+      // the shop record, never the form, and never replaces one already set.
+      const email = (ctx.shop.email ?? "").trim();
+      if (ctx.shop.supportEmail?.trim()) return { ok: true, message: "You already have a support email." };
+      if (!isEmail(email)) return { ok: false, error: "Your store's email doesn't look usable. Add a support email in Settings." };
+      ctx.shop = await prisma.shop.update({ where: { id: ctx.shop.id }, data: { supportEmail: email } });
+      return { ok: true, message: `Support email set to ${email}. You can change it in Settings.` };
+    }
     if (intent === "dismiss_setup" || intent === "show_setup") {
       ctx.shop = await prisma.shop.update({
         where: { id: ctx.shop.id },
@@ -105,12 +128,15 @@ export async function detailLoader(ctx: StoreContext, id: string) {
     throw error;
   });
   const plan = planFor(ctx.shop.plan);
-  const allowance = await canBuildPack(ctx.shop);
+  const [allowance, next] = await Promise.all([canBuildPack(ctx.shop), firstDisputeToAnswer(ctx, detail.dispute.id)]);
   return {
     ...detail,
     // True when building this dispute's first pack would hit the monthly limit.
     outOfPacks: !detail.snapshot && !allowance.ok,
     packsLimit: Number.isFinite(allowance.limit) ? allowance.limit : null,
+    /** The open dispute to answer after this one (same order as the inbox card), for the after-submit banner. */
+    nextOpenDisputeId: next?.id ?? null,
+    nextOpenDisputeOrder: next?.orderName ?? null,
     shopDomain: ctx.shop.domain,
     aiDrafts: plan.aiDrafts && aiAvailable(),
     planAllowsAi: plan.aiDrafts,
@@ -127,6 +153,8 @@ export async function detailLoader(ctx: StoreContext, id: string) {
  */
 const DETAIL_INTENTS: Record<string, { refusedWhenLocked: boolean }> = {
   build: { refusedWhenLocked: true },
+  // Build the pack if needed and write the first draft, in one click (inbox card).
+  prepare: { refusedWhenLocked: true },
   draft: { refusedWhenLocked: true },
   save: { refusedWhenLocked: true },
   save_shopify: { refusedWhenLocked: true },
@@ -158,6 +186,13 @@ const SUBMIT_CLAIM_RENEW_MS = 30 * 1000;
 export const submitClaimName = (disputeId: string) => `submit:${disputeId}`;
 const BUSY_MESSAGE = "StorePilot is still sending this dispute to Shopify. Wait a moment and reload the page.";
 const SERIALIZED_INTENTS = new Set(["submit", "save_shopify"]);
+/**
+ * "Prepare response" takes its own claim, so a double click (or the card and
+ * the page at once) writes one draft, not two. It doesn't share the submit
+ * claim: preparing never blocks a submit, and a submit locks the dispute anyway.
+ */
+export const prepareClaimName = (disputeId: string) => `prepare:${disputeId}`;
+const PREPARE_BUSY_MESSAGE = "StorePilot is already preparing this response. Wait a moment and reload the page.";
 
 /**
  * The editor stops typing at 2,000-4,500 characters, but drafts quoting a long
@@ -174,9 +209,10 @@ export async function detailAction(ctx: StoreContext, id: string, request: Reque
   let claim: Lease | null = null;
   let renew: ReturnType<typeof setInterval> | null = null;
   try {
-    if (SERIALIZED_INTENTS.has(intent)) {
-      claim = await acquireLease(submitClaimName(id), { ttlMs: SUBMIT_CLAIM_TTL_MS });
-      if (!claim) return { ok: false, error: BUSY_MESSAGE };
+    if (SERIALIZED_INTENTS.has(intent) || intent === "prepare") {
+      const preparing = intent === "prepare";
+      claim = await acquireLease(preparing ? prepareClaimName(id) : submitClaimName(id), { ttlMs: SUBMIT_CLAIM_TTL_MS });
+      if (!claim) return { ok: false, error: preparing ? PREPARE_BUSY_MESSAGE : BUSY_MESSAGE };
       const held = claim;
       renew = setInterval(() => {
         held.extend().catch((error) => console.error(`[submit] renewing the claim on ${id} failed`, error));
@@ -212,6 +248,24 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
           if (error instanceof PlanLimitError) return { ok: false, error: error.message, code: "plan_limit" };
           throw error;
         }
+      }
+      case "prepare": {
+        // Everything up to "read it and submit": the pack (charged once, only
+        // if it isn't built yet) and the first draft. An existing draft is kept
+        // as it is, so a second click or a stale card never overwrites edits.
+        const existing = await latestDraft(id);
+        if (existing) return { ok: true, message: `Response v${existing.version} is ready. Read it, then submit.` };
+        const row = await prisma.dispute.findFirst({ where: { id, shopId: ctx.shop.id }, select: { snapshot: true } });
+        if (!row?.snapshot) {
+          try {
+            await buildPack(ctx, id);
+          } catch (error) {
+            if (error instanceof PlanLimitError) return { ok: false, error: error.message, code: "plan_limit" };
+            throw error;
+          }
+        }
+        const draft = await draftEvidence(ctx, id);
+        return { ok: true, message: `Evidence gathered and response v${draft.version} drafted. Read it, then submit.` };
       }
       case "draft": {
         const draft = await draftEvidence(ctx, id);
