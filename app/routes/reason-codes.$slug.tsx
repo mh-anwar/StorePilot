@@ -10,14 +10,15 @@ import {
   networkCodeJsonLd,
 } from "../lib/disputes/network-codes";
 import { guideBySlug, guideForReason } from "../lib/guides";
-import { publicOrigin, socialImage } from "../lib/seo";
+import { canonicalUrl, pageMeta, publicOrigin } from "../lib/seo";
 import styles from "./_index/styles.module.css";
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const code = networkCodeBySlug(params.slug);
   if (!code) throw new Response("Not found", { status: 404 });
   const origin = publicOrigin(request);
-  const url = `${origin}/reason-codes/${code.slug}`;
+  const path = `/reason-codes/${code.slug}`;
+  const url = canonicalUrl(origin, path);
   const guide = guideBySlug(code.guide)!;
   // Other reasons this code can show up as in Shopify, each with its guide.
   const alsoGuides = code.reasons
@@ -26,7 +27,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     .map((x) => ({ reason: x.reason, slug: x.guide!.slug, title: x.guide!.title }));
   return {
     origin,
-    url,
+    path,
     code,
     label: codeLabel(code),
     networkName: NETWORK_NAMES[code.network],
@@ -46,15 +47,7 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
   if (!data) return [{ title: "Reason code not found | StorePilot" }];
   const title = `${data.label} chargeback (${data.code.name}): what it means and how to respond | StorePilot`;
   const description = `What ${data.label} means on a Shopify Payments dispute, what the cardholder claims, and the evidence that wins it.`;
-  return [
-    { title },
-    { name: "description", content: description },
-    { property: "og:title", content: title },
-    { property: "og:description", content: description },
-    { property: "og:type", content: "article" },
-    { tagName: "link", rel: "canonical", href: data.url },
-    ...socialImage(data.origin),
-  ];
+  return pageMeta({ title, description, path: data.path, origin: data.origin, type: "article" });
 };
 
 export default function ReasonCodePage() {
