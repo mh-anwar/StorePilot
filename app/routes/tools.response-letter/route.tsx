@@ -1,6 +1,7 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { useId, useMemo, useRef, useState } from "react";
+import { demoLinkFor } from "../../lib/demo/links";
 import { guideBySlug, guideForReason } from "../../lib/guides";
 import {
   fieldsFor,
@@ -339,7 +340,7 @@ export default function ResponseLetterTool() {
             <a className={styles.primary} href="/#install">
               Install on my store
             </a>
-            <a className={styles.secondary} href="/demo">
+            <a className={styles.secondary} href={demoLinkFor(input.inquiry ? "inquiry" : input.reason, "tool")}>
               Try the live demo
             </a>
           </div>

@@ -1,5 +1,6 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
+import { demoLinkFor } from "../lib/demo/links";
 import { reasonLabel } from "../lib/disputes/evidence";
 import {
   codeLabel,
@@ -34,6 +35,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     networkName: NETWORK_NAMES[code.network],
     shopifyReasons: code.reasons.map(reasonLabel),
     guide: { slug: guide.slug, title: guide.title },
+    demoHref: demoLinkFor(guide.slug),
     alsoGuides,
     jsonLd: networkCodeJsonLd(code, url),
     siblings: NETWORK_CODES.filter((c) => c.network === code.network && c.slug !== code.slug).map((c) => ({
@@ -52,7 +54,8 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
 };
 
 export default function ReasonCodePage() {
-  const { code, label, networkName, shopifyReasons, guide, alsoGuides, siblings, jsonLd } = useLoaderData<typeof loader>();
+  const { code, label, networkName, shopifyReasons, guide, alsoGuides, siblings, jsonLd, demoHref } =
+    useLoaderData<typeof loader>();
   return (
     <main className={styles.page}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
@@ -138,7 +141,7 @@ export default function ReasonCodePage() {
             press submit.
           </p>
           <div className={styles.ctas} style={{ justifyContent: "flex-start", marginTop: 16 }}>
-            <a className={styles.primary} href="/demo">
+            <a className={styles.primary} href={demoHref}>
               Try the live demo
             </a>
             <a className={styles.secondary} href="/#install">

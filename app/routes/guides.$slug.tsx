@@ -1,5 +1,6 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
+import { demoLinkFor } from "../lib/demo/links";
 import { reasonLabel } from "../lib/disputes/evidence";
 import {
   cardTitle,
@@ -29,6 +30,8 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     origin,
     guide,
     dates: guideDates(guide),
+    // Straight to the demo dispute with this guide's reason, when the demo has one.
+    demoHref: demoLinkFor(guide.slug),
     jsonLd: guideJsonLd(guide, canonicalUrl(origin, guidePath(guide)), origin),
     breadcrumbs: guideBreadcrumbJsonLd(guide, origin),
     example: example ? { letter: example.letter, reason: guide.reasons[0] } : null,
@@ -62,7 +65,7 @@ export const meta: MetaFunction<typeof loader> = ({ data }) =>
     : [{ title: "Guide not found | StorePilot" }, { name: "robots", content: "noindex" }];
 
 export default function GuidePage() {
-  const { guide, related, others, jsonLd, breadcrumbs, example, reasonList, dates } = useLoaderData<typeof loader>();
+  const { guide, related, others, jsonLd, breadcrumbs, example, reasonList, dates, demoHref } = useLoaderData<typeof loader>();
   const headings = guide.headings ?? {};
   return (
     <main className={styles.page}>
@@ -240,7 +243,7 @@ export default function GuidePage() {
             whether to fight, and drafts the response. You review it and press submit.
           </p>
           <div className={styles.ctas} style={{ justifyContent: "flex-start", marginTop: 16 }}>
-            <a className={styles.primary} href="/demo">
+            <a className={styles.primary} href={demoHref}>
               Try the live demo
             </a>
             <a className={styles.secondary} href="/#install">

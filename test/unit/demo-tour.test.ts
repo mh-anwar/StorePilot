@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { demoDisputes } from "../../app/lib/demo/fixtures";
 import { DEMO_REASONS, demoLinkFor, INQUIRY, resolveDemoReason } from "../../app/lib/demo/links";
+import { LETTER_REASONS } from "../../app/lib/letter-tool";
 import { disputeIdFromPath, tourCookieHeader, tourFor, tourHidden, type TourFacts } from "../../app/lib/demo/tour";
 
 const fresh: TourFacts = {
@@ -106,5 +107,38 @@ describe("demo links", () => {
     // A real reason the demo has no dispute for, and a guide with no reason.
     expect(demoLinkFor("insufficient-funds")).toBe("/demo?from=guide");
     expect(demoLinkFor("deadlines")).toBe("/demo?from=guide");
+  });
+});
+
+describe("demo CTAs on guides, reason codes and tools", () => {
+  const call = async (path: "guides" | "reason-codes", slug: string) => {
+    const { loader } =
+      path === "guides" ? await import("../../app/routes/guides.$slug") : await import("../../app/routes/reason-codes.$slug");
+    const args = { request: new Request(`https://storepilot.example/${path}/${slug}`), params: { slug }, context: {} };
+    return loader(args as never);
+  };
+
+  it("a guide's Try the demo opens the demo dispute with its reason", async () => {
+    expect((await call("guides", "fraudulent")).demoHref).toBe("/demo?from=guide&reason=fraudulent");
+    expect((await call("guides", "inquiry")).demoHref).toBe("/demo?from=guide&reason=inquiry");
+    // A guide that isn't about one reason goes to the demo inbox.
+    expect((await call("guides", "shopify-chargeback-what-to-do")).demoHref).toBe("/demo?from=guide");
+  });
+
+  it("a reason code page links the demo dispute for its guide's reason", async () => {
+    expect((await call("reason-codes", "visa-10-4")).demoHref).toBe("/demo?from=guide&reason=fraudulent");
+  });
+
+  it("every reason the tools offer gives a working demo link", () => {
+    for (const { reason } of LETTER_REASONS) {
+      const href = demoLinkFor(reason, "tool");
+      const params = new URL(href, "https://x").searchParams;
+      expect(params.get("from")).toBe("tool");
+      const linked = params.get("reason");
+      // Linked only when the demo has that dispute, and the link resolves back to the reason.
+      if (linked) expect(resolveDemoReason(linked)).toBe(reason);
+      expect(Boolean(linked)).toBe(DEMO_REASONS.has(reason));
+    }
+    expect(demoLinkFor("inquiry", "tool")).toBe("/demo?from=tool&reason=inquiry");
   });
 });
