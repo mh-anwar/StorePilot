@@ -63,19 +63,39 @@ interface AlertItem {
   hoursLeft: number;
   stage: number;
   recommendation: string | null;
+  /**
+   * An evidence pack and a draft exist for this dispute. Only Pro drafts on
+   * arrival (and only once its job has run); on Free and Growth nothing exists
+   * until the merchant opens the dispute, so the email must not say it does.
+   */
+  prepared?: boolean;
+}
+
+/** What to do next, worded from what really exists: never "a draft is waiting" when none is. */
+function nextStepLine(sorted: AlertItem[]): string {
+  const ready = sorted.filter((d) => d.prepared).length;
+  const tail = "edit anything, and submit. Nothing is sent until you do.";
+  if (ready === sorted.length) return `The evidence pack and a draft are waiting in StorePilot. Review it, ${tail}`;
+  if (ready === 0) {
+    return `Open ${sorted.length === 1 ? "it" : "each one"} in StorePilot to gather the evidence and draft a response. Review it, ${tail}`;
+  }
+  return `An evidence pack and a draft are waiting in StorePilot for ${ready} of them (marked above). Open the others to gather the evidence and draft a response. Review each one, ${tail}`;
 }
 
 export function digest(shopName: string, shopDomain: string, items: AlertItem[], plan: Plan) {
   const sorted = [...items].sort((a, b) => a.hoursLeft - b.hoursLeft);
   const first = sorted[0];
+  // Only worth marking when the digest mixes prepared and unprepared disputes.
+  const mixed = sorted.some((d) => d.prepared) && sorted.some((d) => !d.prepared);
   const subject =
     sorted.length === 1
       ? `Chargeback on ${first.orderName ?? "an order"} ${deadlinePhrase(first.hoursLeft)} (${formatMoney(first.amountCents, first.currencyCode)})`
       : `${sorted.length} chargebacks need a response, the first ${deadlinePhrase(first.hoursLeft)}`;
   const lines = sorted.map((d) => {
     const rec = d.recommendation ? ` StorePilot suggests: ${d.recommendation === "FIGHT" ? "fight" : d.recommendation === "ACCEPT" ? "accept" : "your call"}.` : "";
+    const ready = mixed && d.prepared ? " Draft ready." : "";
     return [
-      `- ${d.orderName ?? "No order"}: ${formatMoney(d.amountCents, d.currencyCode)}, ${reasonLabel(d.reason as DisputeReason)}, ${deadlinePhrase(d.hoursLeft)}.${rec}`,
+      `- ${d.orderName ?? "No order"}: ${formatMoney(d.amountCents, d.currencyCode)}, ${reasonLabel(d.reason as DisputeReason)}, ${deadlinePhrase(d.hoursLeft)}.${rec}${ready}`,
       `  ${disputeUrl(shopDomain, d.id)}`,
     ].join("\n");
   });
@@ -89,7 +109,7 @@ export function digest(shopName: string, shopDomain: string, items: AlertItem[],
     ...lines,
     "",
     "If no evidence reaches the bank by the deadline, Shopify closes the dispute as lost and the chargeback fee is not returned.",
-    "The evidence pack and a draft are waiting in StorePilot. Review it, edit anything, and submit. Nothing is sent until you do.",
+    nextStepLine(sorted),
     ...(sorted.every((d) => d.stage === 1) ? ["", "This is the last reminder before the deadline."] : []),
     ...(hasAllReminders(plan) ? [] : ["", FREE_ALERTS_NOTE]),
     "",
@@ -120,6 +140,38 @@ export interface AlertRunResult {
   emails: number;
   disputes: number;
   failures: number;
+  /** Arrival emails held back one run because the dispute's webhook job was still working. */
+  waiting?: number;
+}
+
+/**
+ * How long the first email about a dispute waits for its webhook job. The
+ * webhook stores the dispute from the bare payload (no order name, no pack) and
+ * a dispute.process job fills in the rest within seconds, or minutes when
+ * Shopify is slow and it retries. An hourly run landing in between would say
+ * "Chargeback on an order" and "No order", and record the stage, so no better
+ * email would follow. Runs are an hour apart, so waiting costs one run at most.
+ */
+export const ARRIVAL_WAIT_MS = 15 * 60 * 1000;
+/** DISPUTE_PROCESS in jobs/dispute-jobs.server.ts, repeated here so alerts don't import the job handlers. */
+export const WEBHOOK_JOB_KIND = "dispute.process";
+
+/** Shopify ids of this shop's disputes whose webhook job is queued or running. */
+async function disputesInFlight(shopId: string): Promise<Set<string>> {
+  const jobs = await prisma.job.findMany({
+    where: { shopId, kind: WEBHOOK_JOB_KIND, status: { in: ["queued", "running"] } },
+    select: { payload: true },
+  });
+  const ids = new Set<string>();
+  for (const job of jobs) {
+    try {
+      const payload = JSON.parse(job.payload) as { shopifyId?: unknown };
+      if (typeof payload.shopifyId === "string") ids.add(payload.shopifyId);
+    } catch {
+      // A payload the worker can't read either: it fails the job, nothing to wait for.
+    }
+  }
+  return ids;
 }
 
 export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease } = {}): Promise<AlertRunResult> {
@@ -150,12 +202,38 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
         evidenceDueBy: { gt: now },
         OR: [{ decision: null }, { decision: { not: "ACCEPT" } }],
       },
+      // Only what the email needs: the pack itself (customer data) stays in the database.
+      select: {
+        id: true,
+        shopifyId: true,
+        orderId: true,
+        createdAt: true,
+        orderName: true,
+        reason: true,
+        amountCents: true,
+        currencyCode: true,
+        evidenceDueBy: true,
+        alertStage: true,
+        recommendation: true,
+        snapshotAt: true,
+        _count: { select: { drafts: true } },
+      },
     });
     const items: AlertItem[] = [];
+    let inFlight: Set<string> | null = null;
     for (const d of open) {
       const hours = hoursLeft(d.evidenceDueBy, now);
       const stage = planAlertStage(plan, alertStage(d.evidenceDueBy, now), d.alertStage);
       if (stage === null || hours === null) continue;
+      // The first email about a dispute that just arrived waits for its webhook
+      // job (see ARRIVAL_WAIT_MS). Never on the last day: that one can't wait.
+      if (d.alertStage === null && stage !== 1 && d.createdAt.getTime() > now.getTime() - ARRIVAL_WAIT_MS) {
+        inFlight ??= await disputesInFlight(shop.id);
+        if (inFlight.has(d.shopifyId) || (d.orderId !== null && d.orderName === null)) {
+          result.waiting = (result.waiting ?? 0) + 1;
+          continue;
+        }
+      }
       items.push({
         id: d.id,
         orderName: d.orderName,
@@ -165,6 +243,7 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
         hoursLeft: hours,
         stage,
         recommendation: d.recommendation,
+        prepared: d.snapshotAt !== null && d._count.drafts > 0,
       });
     }
     if (!items.length) continue;
