@@ -43,6 +43,24 @@ Advisor recommendations not taken in wave 1 (candidates for wave 2): split hot f
 evidence.ts), CI workflow + GraphQL schema validation (`.graphqlrc.ts`), practice dispute inside the embedded app,
 outcome benchmarks, prevention insights page, bulk triage, upgrade-at-moment-of-value on Free, SQLite WAL/busy_timeout.
 
+## Wave 2 and the scale-up (16:00)
+Owner asked for 15+ agents. Wave 2 items came from a 4th Fable advisor (product) plus the wave-1 leftovers above.
+Schema for wave 2 added once by the lead (0029e2b, migration `20261210180000_wave2_fields`): `Shop.aiTrialUsedAt`,
+`Shop.timezone`, `Dispute.outcomeEmailedAt`.
+- Local builders (sietchtabr, own worktrees): W2-1 outcome emails (merged), W2-3 practice dispute in the app,
+  W2-4 bulk triage (merged), W2-6 outcome benchmarks (merged), W2-7 funnel cohorts (merged), cleanup round 2.
+- Remote builders on giedi-prime (T3 project "storepilot (push/dec10 remote)", clones `~/fast-work/sp-<track>`,
+  bare `~/fast-work/sp-base.git` updated from bundles; they commit locally there, never push; the lead fetches with
+  `git fetch giedi-prime:fast-work/sp-<track> <branch>`): W2-2 Free AI trial + plans copy, W2-5 attach packet to
+  Shopify + PDF polish, W2-9 prevention insights, W2-12 SEO guides batch 2 + glossary, W2-14 public pages a11y/mobile.
+- Fable review squad (4 × `claude-fable-5-2`, effort max), each over part of `8c414f1..HEAD`, writing tests for every
+  real bug: R1 jobs/sync/webhooks/GDPR/billing, R2 evidence/letters/AI (bank-facing), R3 emails/deadlines/scheduler,
+  R4 routes/security. Bugs in files a builder owns come back as failing tests + patches.
+- Workflow sweep (7 read-only agents + 1 skeptic): embedded inbox/detail, settings/plans/stats, demo funnel, public SEO,
+  DB perf, copy consistency, failure UX.
+- Later: W2-8 shop time zone in letters/emails (fields exist; WIP ideas on 71f000e), W2-10 listing screenshots +
+  walkthrough, CE 3.0 in the AI prompt, packet route as a resource route, PracticeLink in Inbox empty state + setup guide.
+
 ## Platform engineer findings
 - Wave 0 (15:00): nothing hung or orphaned, nothing killed; one build/test at a time; load 0.8/8 cores, 21 GB free.
   Not ours: a uoft-index `next dev` (1.3 GB, up 1d10h) — mentioned to the owner.
@@ -73,6 +91,11 @@ outcome benchmarks, prevention insights page, bulk triage, upgrade-at-moment-of-
     (typecheck, migrations-vs-schema diff, unit, integration) and the tail of failures only.
   - Not ours, for the owner: Extensions project needs a heavy lock; ~19 old `~/sp-wt-*` worktrees from Dec 3 and the
     idle `t3/codebase-cleanup` worktree can be removed with the owner's OK (branches unpushed: keep the branches).
+
+- **15:40 gate fixes:** sp-check takes a per-worktree lock (a second sp-check from the same worktree re-synced the
+  schema mid-gate → 87 false integration failures); sp-gate's migrations check uses a unique `/tmp/sp-shadow-*.sqlite`
+  shadow DB (a stale `file:./` shadow gave P3006 "table Session already exists"). Remote rules for giedi-prime builders:
+  `/home/pippin/.t3/worktrees/storepilot/REMOTE_BUILDER_RULES.md` (also in `giedi-prime:~/fast-work/`).
 
 ## Changes to test (merged into `push/dec10`)
 
@@ -197,6 +220,68 @@ outcome benchmarks, prevention insights page, bulk triage, upgrade-at-moment-of-
   plainly (true, but merchants may upload evidence that hurts them); non-Latin names need an embedded font
   (`@pdf-lib/fontkit`). **Dev store:** download inside the admin iframe; automatic attach via staged upload +
   `disputeEvidenceUpdate` file slot is not built (API flow unverified).
+
+### Reliability (track G, branch `t3/reliability-hardening`, merged 488b45a) + wiring (4015f46)
+- e396d77 a submit whose result is unclear (timeout/5xx) re-reads the dispute from Shopify before saying failed.
+- 9f8d0c8 first-pack allowance claimed in a transaction (`claimFirstPack`/`releaseFirstPack`): two disputes built at
+  once on Free can't both use the last pack. Known gap: if one build fails while a second build of the *same* dispute
+  runs, that pack can go uncharged.
+- d8e6150 createDraft retries a P2002 version clash up to 3 times.
+- 92371b2 `app/lib/disputes/merge-update.ts`; **wired by the lead in 4015f46** into `upsertDispute` in sync.server.ts:
+  late/out-of-order payloads never move a dispute back from WON/LOST or blank fields an earlier read filled.
+- e0e1233 GDPR: redaction re-checked at write time (a build finishing after shop/redact writes nothing), data request
+  dedupe, last4 scrubbed, shop/redact after a reinstall is recorded "skipped"; `purgeOldPrivacyExports` (30 days)
+  **scheduled by the lead in the hourly worker tick** (worker.server.ts, logs `[gdpr] cleared old data request exports N`).
+- abf63f8 an uninstall webhook older than `installedAt` is ignored (reinstall race).
+- f4f9d1a draft keeps the `plan_limit` code; AI draft 40 s per attempt, 1 retry, 45 s cap.
+- 53d8674 SQLite WAL + `busy_timeout=5000`; backup recipe in INSTALL.md (`sqlite3 .backup`, not cp, under WAL).
+- a307c3a tenant-isolation table test; uninstall-race test; 041c907/1c276cb `.github/workflows/ci.yml` (actions pinned
+  by SHA) and `pnpm graphql:check` (12/12 operations valid against Admin API 2026-10).
+- Test: `sp-check pnpm exec vitest run -c vitest.integration.config.ts test/integration/{sync-edge-cases,gdpr-hardening,jobs-webhook,jobs-reconcile,review-fixes}.test.ts`
+  (51/51 after wiring); `sp-check pnpm graphql:check`. Dev store: uninstall + reinstall within a minute, check the shop
+  stays installed; send a GDPR data request twice → one export.
+
+### Funnel cohorts (W2-7, merged 1139c24)
+- `/ops/funnel` (Bearer `CRON_SECRET`) gains `app`: weekly install cohorts for 12 weeks (installed → first pack → first
+  submit → first win), totals, `?format=csv`. `app.note` says shop/redact deletes rows, so old cohorts shrink.
+- Test: `curl -H "Authorization: Bearer $CRON_SECRET" http://<host>/ops/funnel?format=csv` on a dev DB with demo data.
+
+### Outcome emails (W2-1, merged 7107ef7)
+- `app/lib/alerts/outcome.server.ts`, run by the hourly scheduler after alerts/welcome: one email per shop when the bank
+  decides disputes (won/lost, money kept), only for outcomes finalized after install and within 30 days; marks
+  `Dispute.outcomeEmailedAt`; Resend key `outcome/<shopId>/<sha256(address|ids)>`. Lines added to SettingsView,
+  privacy page, README.
+- Test: `sp-check pnpm exec vitest run -c vitest.integration.config.ts test/integration/outcome-emails.test.ts`.
+  Dev store: win a test dispute → one email within the hour, not repeated next hour.
+- Risks: month wording is UTC (W2-8 time zone not done); disputes later redacted are still counted (no customer data in
+  the email).
+
+### Outcome benchmarks on the dispute page (W2-6, branch `t3/dispute-outcome-benchmarks`, merged 777635e)
+- "How disputes like this went" under the recommendation (`app/components/dispute/Benchmark.tsx`): the shop's own
+  record on this reason (answered won/lost/pending, money kept in shop currency, other currencies listed apart,
+  unanswered losses), up to 3 evidence lines ("Delivery confirmation: 1 of 1 won when you had it", "This one has it"),
+  and a cross-store win rate only with ≥5 non-demo stores and ≥20 decided answered disputes (store ids dropped).
+  `reasonHistory`/`crossStoreRate`/`benchmarkLines` in stats.ts, `disputeBenchmark` in views.server.ts. Privacy page
+  paragraph added.
+- Test: `sp-check pnpm exec vitest run test/unit/stats.test.ts`; integration `test/integration/benchmarks.test.ts` (7).
+- Demo: open "product not received" → "You've won 1 of 1 …"; open fraudulent → "You lost 1 dispute of this kind you
+  didn't answer"; duplicate → no box. Not checked in a browser yet.
+- Risks: cross-store groupBy scans by reason+status across all stores (fine now; add an index when Dispute is large);
+  one extra DB round trip per detail page.
+
+### Bulk triage: Prepare all + Accept small ones (W2-4, branch `t3/bulk-dispute-triage`, merged after 777635e)
+- `app/lib/disputes/prepare.server.ts` `prepareDispute(ctx,id)` (shared by the card's Prepare and the new
+  `dispute.prepare` job; takes `prepare:<id>` claim, keeps existing drafts). Inbox bar on Needs response (≥2 open, no
+  search): "Prepare all (N)" queues jobs nearest deadline first, skips ones already queued, counts packs already promised
+  to queued jobs; leftovers → "Preparing 3. 4 more need Growth." "Accept N small ones" (ACCEPT recommendation, under the
+  shop's minimum, same currency) with inline confirm, marks Accept locally, sends nothing to Shopify. Rows show
+  "Preparing…"; the inbox revalidates every 4 s while jobs are active. Demo / `JOBS=inline` run the jobs in the request.
+- Test: `sp-check pnpm exec vitest run -c vitest.integration.config.ts test/integration/bulk-prepare.test.ts test/integration/activation.test.ts`.
+- Demo: Prepare all (8) → every row gets a score + draft at once. Accept bar needs an ACCEPT under the minimum: raise the
+  minimum in Settings, rebuild a weak dispute, then Accept → Cancel (nothing changes) → Accept → confirm.
+- Dev store: background path via offline Admin API; Free store with a backlog → plan_limit banner with "See plans".
+- Risks: in the demo a job that loses the claim race retries 30 s later without the in-memory Admin API, so that row
+  shows "Preparing…" then no draft (Prepare all offers it again); job activity is logged as "system".
 
 ---
 
