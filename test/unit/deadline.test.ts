@@ -6,6 +6,7 @@ import {
   deadlineLabel,
   deadlinePhrase,
   deadlineState,
+  dueByText,
   hoursLeft,
   lockedReason,
   STAGE_NEW,
@@ -121,5 +122,17 @@ describe("one deadline, every view", () => {
     expect(lockedReason({ ...open, evidenceDueBy: due, evidenceSentOn: at(-1) }, now)).toMatch(/already submitted/);
     expect(lockedReason({ ...open, evidenceDueBy: due, status: "UNDER_REVIEW" }, now)).toMatch(/no longer accepts/);
     expect(lockedReason({ ...open, evidenceDueBy: due, redactedAt: at(-1) }, now)).toMatch(/erased/);
+  });
+});
+
+describe("dueByText", () => {
+  it("words the deadline in the shop's zone; the instant is unchanged", () => {
+    expect(dueByText("2026-12-11T04:59:00Z", "America/Toronto")).toBe("Dec 10, 11:59 PM EST");
+    expect(dueByText(new Date("2026-12-11T04:59:00Z"), "America/Los_Angeles")).toBe("Dec 10, 8:59 PM PST");
+  });
+  it("uses UTC without a zone and gives null without a deadline", () => {
+    expect(dueByText("2026-12-11T04:59:00Z", null)).toBe("Dec 11, 4:59 AM UTC");
+    expect(dueByText("2026-12-11T04:59:00Z", "Not/AZone")).toBe("Dec 11, 4:59 AM UTC");
+    expect(dueByText(null, "America/Toronto")).toBeNull();
   });
 });

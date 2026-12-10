@@ -279,6 +279,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                             {due.text}
                           </s-badge>
                         )}
+                        {r.dueBy ? <s-text color="subdued">{` by ${r.dueBy}`}</s-text> : null}
                       </s-table-cell>
                       <s-table-cell>
                         {r.score === null ? (
