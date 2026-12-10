@@ -42,9 +42,10 @@ export const FOOTER_LINKS = [
   { href: "/privacy", label: "Privacy" },
 ] as const;
 
-export function FooterNav({ skip }: { skip?: string }) {
+/** The footer links, minus the page you're on (`skip`). `className` adds to the nav's own class. */
+export function FooterNav({ skip, className }: { skip?: string; className?: string }) {
   return (
-    <nav className={styles.nav} aria-label="Footer">
+    <nav className={className ? `${styles.nav} ${className}` : styles.nav} aria-label="Footer">
       {FOOTER_LINKS.filter((l) => l.href !== skip).map((l) => (
         <a key={l.href} className={styles.link} href={l.href}>
           {l.label}

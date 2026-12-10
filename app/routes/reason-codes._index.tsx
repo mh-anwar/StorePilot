@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { redirect, useLoaderData } from "react-router";
 import { codesByNetwork, lookupNetworkCode } from "../lib/disputes/network-codes";
 import { pageMeta, publicOrigin } from "../lib/seo";
+import { FooterNav } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 const TITLE = "Chargeback reason codes explained: Visa, Mastercard, Amex, Discover | StorePilot";
@@ -78,23 +79,7 @@ export default function ReasonCodes() {
         Codes change as the networks update their rules; the reason Shopify shows on the dispute is what StorePilot scores
         against.
       </p>
-      <nav className={styles.nav} aria-label="Footer">
-        <a className={styles.link} href="/">
-          StorePilot
-        </a>
-        <a className={styles.link} href="/guides">
-          Guides
-        </a>
-        <a className={styles.link} href="/demo">
-          Demo
-        </a>
-        <a className={styles.link} href="/tools/response-letter">
-          Letter generator
-        </a>
-        <a className={styles.link} href="/privacy">
-          Privacy
-        </a>
-      </nav>
+      <FooterNav skip="/reason-codes" />
     </main>
   );
 }

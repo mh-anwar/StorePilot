@@ -11,6 +11,7 @@ import {
 } from "../lib/disputes/network-codes";
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { canonicalUrl, pageMeta, publicOrigin } from "../lib/seo";
+import { FooterNav } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
@@ -169,20 +170,7 @@ export default function ReasonCodePage() {
           </a>
         </p>
       </article>
-      <nav className={styles.nav} aria-label="Footer">
-        <a className={styles.link} href="/">
-          StorePilot
-        </a>
-        <a className={styles.link} href="/guides">
-          Guides
-        </a>
-        <a className={styles.link} href="/demo">
-          Demo
-        </a>
-        <a className={styles.link} href="/privacy">
-          Privacy
-        </a>
-      </nav>
+      <FooterNav />
     </main>
   );
 }

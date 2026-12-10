@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useState } from "react";
 import { calculate, CALCULATOR_DEFAULTS, type CalculatorInput } from "../lib/calculator";
 import { pageMeta, publicOrigin } from "../lib/seo";
+import { FooterNav } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 const TITLE = "Chargeback service fee calculator: keep 100% vs pay 25% | StorePilot";
@@ -114,23 +115,7 @@ export default function Calculator() {
         </p>
       </section>
 
-      <nav className={styles.nav} aria-label="Footer">
-        <a className={styles.link} href="/">
-          StorePilot
-        </a>
-        <a className={styles.link} href="/guides">
-          Chargeback guides
-        </a>
-        <a className={styles.link} href="/tools/response-letter">
-          Letter generator
-        </a>
-        <a className={styles.link} href="/tools/should-i-fight">
-          Should I fight it?
-        </a>
-        <a className={styles.link} href="/privacy">
-          Privacy
-        </a>
-      </nav>
+      <FooterNav skip="/calculator" />
     </main>
   );
 }

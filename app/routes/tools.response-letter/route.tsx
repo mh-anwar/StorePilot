@@ -13,6 +13,7 @@ import {
   type LetterInput,
 } from "../../lib/letter-tool";
 import { pageMeta, publicOrigin } from "../../lib/seo";
+import { FooterNav } from "../_index/site-nav";
 import styles from "../_index/styles.module.css";
 import tool from "./letter.module.css";
 
@@ -345,23 +346,7 @@ export default function ResponseLetterTool() {
         </div>
       </section>
 
-      <nav className={`${styles.nav} ${tool.noPrint}`} aria-label="Footer">
-        <a className={styles.link} href="/">
-          StorePilot
-        </a>
-        <a className={styles.link} href="/guides">
-          Chargeback guides
-        </a>
-        <a className={styles.link} href="/calculator">
-          Fee calculator
-        </a>
-        <a className={styles.link} href="/tools/should-i-fight">
-          Should I fight it?
-        </a>
-        <a className={styles.link} href="/privacy">
-          Privacy
-        </a>
-      </nav>
+      <FooterNav skip="/tools/response-letter" className={tool.noPrint} />
     </main>
   );
 }
