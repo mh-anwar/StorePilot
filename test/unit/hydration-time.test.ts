@@ -12,8 +12,11 @@ it("relative times are rendered with suppressHydrationWarning", () => {
   for (const name of readdirSync(dir).filter((n) => n.endsWith(".tsx"))) {
     readFileSync(path.join(dir, name), "utf8")
       .split("\n")
-      .forEach((line, i) => {
-        if (line.includes("timeAgo(") && !line.includes("suppressHydrationWarning")) offenders.push(`${name}:${i + 1}`);
+      .forEach((line, i, lines) => {
+        if (!line.includes("timeAgo(")) return;
+        // The opt-out may sit on a wrapping element a few lines up.
+        const context = lines.slice(Math.max(0, i - 4), i + 1).join("\n");
+        if (!context.includes("suppressHydrationWarning")) offenders.push(`${name}:${i + 1}`);
       });
   }
   expect(offenders).toEqual([]);

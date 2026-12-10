@@ -239,9 +239,11 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     <s-box padding="base" background="subdued" borderRadius="base">
                       <s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between">
                         <s-text>
-                          {`Fixed something in Shopify? Refresh to read the order again. It's free and doesn't use a pack.${
-                            d.snapshotAt ? ` Last read ${timeAgo(d.snapshotAt)}.` : ""
-                          }`}
+                          <span suppressHydrationWarning>
+                            {`Fixed something in Shopify? Refresh to read the order again. It's free and doesn't use a pack.${
+                              d.snapshotAt ? ` Last read ${timeAgo(d.snapshotAt)}.` : ""
+                            }`}
+                          </span>
                         </s-text>
                         <s-button icon="refresh" loading={(busy && pending === "build") || undefined} onClick={() => run("build")}>
                           Refresh evidence
