@@ -350,6 +350,22 @@ end their turn per slice; the lead merges on report and updates this file with e
   (gdpr.server.ts); unused `.graphqlrc.ts`/`@shopify/api-codegen-preset`(?), `prettier` devDep with no script,
   `@shopify/app-bridge-types` in tsconfig but not package.json; errors.ts says "talking to Shopify" for DB errors.
 
+### Prevention insights page (W2-9, branch `t3/prevention-insights` from giedi-prime, merged 0e87003)
+- `/app/insights` and `/demo/insights` (nav link in both). Pure model `app/lib/disputes/insights.ts` over the last 12
+  months: reason mix (count + amount per currency, never summed across currencies), repeat disputers by order name (no
+  emails/customer ids), top 5 products ("only disputes with an evidence pack (x of y)"), shipping countries, sales
+  channels, median days order→dispute, win rate by reason; one prevention step per insight linking an existing guide.
+  Query `insights.server.ts` shop-scoped, capped at 5,000 rows. Free sees the top 3 reasons + upgrade banner only
+  (nothing else sent to the page). Plan flag `insights`; `INSIGHTS_FEATURE` line on Growth and Pro (merged with W2-2's
+  plan copy by the lead). Not yet in README plan table / APP_STORE_LISTING (cleanup r3 checks docs).
+- Test: `sp-check pnpm exec vitest run test/unit/insights.test.ts` and integration `test/integration/insights.test.ts`
+  (other shop never visible, Free gating, demo shows data). Lead check after merge: typecheck + 8 unit files + insights/ai-trial integration green.
+- Demo: Insights → 10 disputes, fraudulent on top with the AVS/CVV step, 8 of 10 with a pack, median 14 days, Insulated
+  Camp Mug + Ultralight Tent 2P top products, country tip without a country (all US). Switch to Free → preview + banner.
+- Not verified: visual check; embedded `/app/insights` in a dev store; guide links open a new tab from the admin frame.
+- Also in this merge: `.tsbuildinfo` (sp-run's incremental cache) had been committed by two remote builders; now untracked
+  and in .gitignore and every giedi-prime clone's .git/info/exclude.
+
 ---
 
 # Handoff: ultra pass (branch `t3/ultra-dec3`, 2026-12-03)
