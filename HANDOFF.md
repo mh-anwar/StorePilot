@@ -366,6 +366,18 @@ end their turn per slice; the lead merges on report and updates this file with e
 - Also in this merge: `.tsbuildinfo` (sp-run's incremental cache) had been committed by two remote builders; now untracked
   and in .gitignore and every giedi-prime clone's .git/info/exclude.
 
+### Evidence packet PDF polish (W2-5 slice 1, branch `t3/attach-evidence-packet` from giedi-prime, merged d657561)
+- render.server.ts: a heading only starts on a page if the first 3 lines of what follows fit (keep-with-next, per
+  content kind); table rows taller than the space left split across pages with the header repeated; Cyrillic, Greek and
+  letters like Ł/Đ/ı transliterated to Latin (CJK/Arabic/emoji still "?"); optional `onDraw` hook for layout tests.
+- Research `docs/EVIDENCE_FILES.md`: on Admin API 2026-10 there is no way to attach a new file to dispute evidence
+  (staged upload exists, evidence file fields only reference existing files). 2027-01 adds `uploadedFiles` with scope
+  `write_shopify_payments_dispute_file_uploads` (every store must re-approve). Limits: PDF/JPEG/PNG, 4 MB total per
+  dispute, 50 pages per file. **Owner decision:** whether to add that scope after 2027-01 is stable.
+- Test: `sp-check pnpm exec vitest run test/unit/packet-render.test.ts test/unit/packet-layout.test.ts test/unit/packet-model.test.ts` (40).
+  Demo: download #1041 and #1047 packets; check no heading sits alone at a page bottom; a long table splits cleanly.
+- Next (slice 2, in progress): attach flow behind `ATTACH_PACKET=on` (off by default), only those calls on 2027-01.
+
 ---
 
 # Handoff: ultra pass (branch `t3/ultra-dec3`, 2026-12-03)
