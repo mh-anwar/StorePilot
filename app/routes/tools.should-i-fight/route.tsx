@@ -206,13 +206,15 @@ export default function ShouldIFight() {
               </legend>
               <ul className={styles.checks}>
                 {questions.map((q) => (
-                  <li key={q.key}>
+                  // Uncontrolled (see test/unit/web-component-booleans.test.ts); the key remounts the box
+                  // when it stops or starts applying, so the DOM never disagrees with the state.
+                  <li key={`${q.key}:${q.choice}`}>
                     <label>
                       <input
                         type="checkbox"
                         name="have"
                         value={q.key}
-                        checked={input.have.includes(q.key)}
+                        defaultChecked={input.have.includes(q.key)}
                         disabled={!q.choice || undefined}
                         onChange={(e) => toggle(q.key, e.currentTarget.checked)}
                       />
