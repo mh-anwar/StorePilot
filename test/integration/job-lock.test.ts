@@ -92,6 +92,8 @@ async function alertStore() {
   const ctx = await makeStore({ plan: "growth" });
   ctx.shop = await prisma.shop.update({ where: { id: ctx.shop.id }, data: { email: "owner@example.com" } });
   await syncDisputes(ctx);
+  // Welcome already sent, so these tests count deadline alerts only (welcome-email.test.ts covers it).
+  await prisma.shop.update({ where: { id: ctx.shop.id }, data: { welcomeSentAt: NOW } });
   return ctx;
 }
 

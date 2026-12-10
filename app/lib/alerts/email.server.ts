@@ -4,13 +4,17 @@
 // Production uses Resend's HTTP API when RESEND_API_KEY and ALERTS_FROM_EMAIL
 // are set. Without them, alerts are skipped (and logged), never faked.
 //
-// Emails are plain text only (no HTML body), so shop and order names can't
-// inject markup.
+// Every email is written as plain text. sendEmail adds a simple HTML version
+// made from that text (textToHtml): every character escaped, links made
+// clickable, nothing else. So shop and order names can't inject markup, and
+// the two versions can't say different things.
 
 export interface EmailMessage {
   to: string;
   subject: string;
   text: string;
+  /** HTML body. sendEmail fills it from `text` when left out. */
+  html?: string;
   /**
    * Same key, same email: Resend accepts the first request and refuses repeats
    * for 24 hours. The alert and summary runs derive it from what the email is
@@ -51,6 +55,33 @@ function retryDelayMs(res: Response, attempt: number): number {
   return Math.min(base, 5_000);
 }
 
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+/**
+ * The HTML version of a plain-text email: paragraphs at blank lines, line
+ * breaks kept, https links clickable. The text is escaped before links are
+ * found, so a link can't break out of its attribute.
+ */
+export function textToHtml(text: string): string {
+  const paragraphs = text
+    .replace(/\r\n?/g, "\n")
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/^\n+|\n+$/g, ""))
+    .filter(Boolean)
+    .map((p) => {
+      const html = escapeHtml(p)
+        // Stops at an escaped quote or bracket; a trailing full stop or comma stays text.
+        .replace(/https:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<>])+/g, (match) => {
+          const url = match.replace(/[.,;:!?)]+$/, "");
+          return `<a href="${url}">${url}</a>${match.slice(url.length)}`;
+        })
+        .replace(/\n/g, "<br>\n");
+      return `<p style="margin:0 0 14px">${html}</p>`;
+    });
+  return `<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#202223;max-width:600px">\n${paragraphs.join("\n")}\n</div>`;
+}
+
 let sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** Tests skip the backoff waits. */
 export function setEmailSleep(fn: ((ms: number) => Promise<void>) | null) {
@@ -63,7 +94,13 @@ export const resendTransport: EmailTransport = async (message) => {
   if (!key || !from) return { sent: false, reason: "email not configured" };
   const headers: Record<string, string> = { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
   if (message.idempotencyKey) headers["Idempotency-Key"] = message.idempotencyKey.slice(0, 256);
-  const body = JSON.stringify({ from, to: [message.to], subject: oneLine(message.subject), text: message.text });
+  const body = JSON.stringify({
+    from,
+    to: [message.to],
+    subject: oneLine(message.subject),
+    text: message.text,
+    ...(message.html ? { html: message.html } : {}),
+  });
 
   for (let attempt = 0; ; attempt++) {
     const res = await fetch("https://api.resend.com/emails", {
@@ -96,7 +133,7 @@ export const resendTransport: EmailTransport = async (message) => {
 
 export async function sendEmail(message: EmailMessage): Promise<EmailResult> {
   try {
-    return await (override ?? resendTransport)(message);
+    return await (override ?? resendTransport)({ ...message, html: message.html ?? textToHtml(message.text) });
   } catch (error) {
     return { sent: false, reason: error instanceof Error ? error.message : String(error) };
   }

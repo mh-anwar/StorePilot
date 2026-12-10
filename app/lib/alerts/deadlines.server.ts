@@ -1,11 +1,13 @@
-// Deadline alert emails (Growth and Pro).
+// Deadline alert emails (every plan).
 //
 // A dispute that nobody answers is closed as lost, and the merchant usually
 // finds out weeks later. This sends one digest per shop when a dispute is new
 // and again as its deadline comes within 7, 3 and 1 days (see alertStage in
-// disputes/deadline.ts). Each dispute
-// remembers the smallest threshold already emailed (Dispute.alertStage), so a
-// run can repeat every hour without sending duplicates.
+// disputes/deadline.ts). Free stores get the arrival email and the last-day
+// one; Growth and Pro get every reminder (Plan.alertStages, planAlertStage).
+// Each dispute remembers the smallest threshold already emailed
+// (Dispute.alertStage), so a run can repeat every hour without sending
+// duplicates.
 //
 // Exactly-once, as far as email allows: the run holds a database lease (see
 // scheduler.server.ts), so two runs never overlap. Within a run, the stages are
@@ -18,11 +20,11 @@
 
 import { createHash } from "node:crypto";
 import prisma from "../../db.server";
-import { planFor } from "../billing/plans";
+import { hasAllReminders, planAlertStage, planFor, type Plan } from "../billing/plans";
 import { logActivity } from "../context.server";
 import { formatMoney, reasonLabel } from "../disputes/evidence";
 import type { DisputeReason } from "../disputes/types";
-import { alertStage, deadlinePhrase, hoursLeft, needsAlert } from "../disputes/deadline";
+import { alertStage, deadlinePhrase, hoursLeft } from "../disputes/deadline";
 import type { Lease } from "../job-lock.server";
 import { emailConfigured, sendEmail } from "./email.server";
 
@@ -31,6 +33,21 @@ export function adminAppUrl(shopDomain: string, path = ""): string {
   const key = process.env.SHOPIFY_API_KEY;
   return key ? `https://${shopDomain}/admin/apps/${key}/app${path}` : `https://${shopDomain}/admin/apps`;
 }
+
+/** Where the merchant turns emails on and off and changes the address. */
+export function settingsUrl(shopDomain: string): string {
+  return adminAppUrl(shopDomain, "/settings");
+}
+
+/** The last line of every StorePilot email. */
+export function manageLine(shopDomain: string): string {
+  return `Change the address or turn these emails off in StorePilot settings: ${settingsUrl(shopDomain)}`;
+}
+
+/** What Growth adds over Free, in one plain line. */
+export const GROWTH_ADDS = "Growth adds reminders 7 and 3 days before, and AI-written drafts.";
+/** The one line Free alert emails carry about their plan. */
+export const FREE_ALERTS_NOTE = `On the Free plan you get this email when a dispute arrives and one more on its last day. ${GROWTH_ADDS}`;
 
 export function disputeUrl(shopDomain: string, disputeId: string): string {
   return adminAppUrl(shopDomain, `/disputes/${disputeId}`);
@@ -48,7 +65,7 @@ interface AlertItem {
   recommendation: string | null;
 }
 
-export function digest(shopName: string, shopDomain: string, items: AlertItem[]) {
+export function digest(shopName: string, shopDomain: string, items: AlertItem[], plan: Plan) {
   const sorted = [...items].sort((a, b) => a.hoursLeft - b.hoursLeft);
   const first = sorted[0];
   const subject =
@@ -73,8 +90,10 @@ export function digest(shopName: string, shopDomain: string, items: AlertItem[])
     "",
     "If no evidence reaches the bank by the deadline, Shopify closes the dispute as lost and the chargeback fee is not returned.",
     "The evidence pack and a draft are waiting in StorePilot. Review it, edit anything, and submit. Nothing is sent until you do.",
+    ...(sorted.every((d) => d.stage === 1) ? ["", "This is the last reminder before the deadline."] : []),
+    ...(hasAllReminders(plan) ? [] : ["", FREE_ALERTS_NOTE]),
     "",
-    "You get these emails because deadline alerts are on in StorePilot settings. Turn them off there any time.",
+    manageLine(shopDomain),
   ].join("\n");
   return { subject, text };
 }
@@ -108,7 +127,7 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
   if (!emailConfigured()) return { ...result, skipped: "email not configured" };
 
   const shops = await prisma.shop.findMany({
-    where: { uninstalledAt: null, isDemo: false, deadlineAlerts: true, plan: { not: "free" } },
+    where: { uninstalledAt: null, isDemo: false, deadlineAlerts: true },
   });
   for (const shop of shops) {
     // Keep the lease alive on long runs; stop if another instance took it over.
@@ -116,7 +135,8 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
       result.skipped = "lease lost";
       break;
     }
-    if (!planFor(shop.plan).deadlineAlerts) continue;
+    const plan = planFor(shop.plan);
+    if (!plan.alertStages.length) continue;
     const to = (shop.alertEmail ?? shop.email ?? "").trim();
     if (!to) continue;
     result.shops++;
@@ -133,9 +153,9 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
     });
     const items: AlertItem[] = [];
     for (const d of open) {
-      const stage = alertStage(d.evidenceDueBy, now);
       const hours = hoursLeft(d.evidenceDueBy, now);
-      if (stage === null || hours === null || !needsAlert(stage, d.alertStage)) continue;
+      const stage = planAlertStage(plan, alertStage(d.evidenceDueBy, now), d.alertStage);
+      if (stage === null || hours === null) continue;
       items.push({
         id: d.id,
         orderName: d.orderName,
@@ -149,7 +169,7 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
     }
     if (!items.length) continue;
 
-    const { subject, text } = digest(shop.name ?? shop.domain, shop.domain, items);
+    const { subject, text } = digest(shop.name ?? shop.domain, shop.domain, items, plan);
     const sent = await sendEmail({ to, subject, text, idempotencyKey: alertIdempotencyKey(shop.id, items, to) });
     const recordStages = () =>
       // All stages or none, so a crash here can't leave half the digest unrecorded.

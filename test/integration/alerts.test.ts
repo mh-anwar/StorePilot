@@ -1,6 +1,6 @@
 // Deadline alert emails end to end: who gets them, when, and that a rerun
 // never sends the same stage twice.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runDeadlineAlerts } from "../../app/lib/alerts/deadlines.server";
 import { setEmailTransport, type EmailMessage } from "../../app/lib/alerts/email.server";
 import { decide } from "../../app/lib/disputes/pack.server";
@@ -9,6 +9,14 @@ import { settingsAction } from "../../app/lib/handlers.server";
 import { loader as cronLoader } from "../../app/routes/cron.deadlines";
 import { prisma, resetDb } from "../helpers/db";
 import { makeStore, NOW } from "../helpers/store";
+
+// Links into the app (settings, setup steps) need the app's client id, as in production.
+beforeAll(() => {
+  process.env.SHOPIFY_API_KEY = "test-client-id";
+});
+afterAll(() => {
+  delete process.env.SHOPIFY_API_KEY;
+});
 
 let outbox: EmailMessage[] = [];
 beforeEach(async () => {
@@ -70,8 +78,50 @@ describe("deadline alerts", () => {
     expect(outbox[0].to).toBe("disputes@junipertrail.example.com");
   });
 
-  it("skips free shops, shops that turned alerts off, uninstalled shops and unconfigured servers", async () => {
-    await growthStore({ plan: "free" });
+  it("Free shops get the arrival email and the last-day one, not the 7- and 3-day reminders", async () => {
+    const ctx = await growthStore({ plan: "free" });
+    const expected = await openAlertable(ctx.shop.id);
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ shops: 1, emails: 1, disputes: expected });
+    expect(outbox[0].text).toMatch(/Growth adds reminders 7 and 3 days before/);
+    expect(outbox[0].text).toContain("/settings");
+    expect(outbox[0].html).toContain("<a href=");
+
+    // Arrival already sent for every dispute; walk one through 6, 2 and under 1 day left.
+    await prisma.dispute.updateMany({ where: { shopId: ctx.shop.id }, data: { alertStage: 99 } });
+    const d = await prisma.dispute.findFirstOrThrow({ where: { shopId: ctx.shop.id, status: "NEEDS_RESPONSE", evidenceDueBy: { gt: NOW } } });
+    const dueIn = (hours: number) =>
+      prisma.dispute.update({ where: { id: d.id }, data: { evidenceDueBy: new Date(NOW.getTime() + hours * 3600_000) } });
+    await dueIn(6 * 24);
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ emails: 0 });
+    await dueIn(2 * 24);
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ emails: 0 });
+    expect((await prisma.dispute.findUniqueOrThrow({ where: { id: d.id } })).alertStage).toBe(99);
+    await dueIn(20);
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ emails: 1, disputes: 1 });
+    expect(outbox[1].subject).toContain("due within 24 hours");
+    expect(outbox[1].text).toContain("This is the last reminder before the deadline.");
+    expect(await runDeadlineAlerts(NOW)).toMatchObject({ emails: 0 });
+  });
+
+  it("paid shops still get the 7- and 3-day reminders", async () => {
+    const ctx = await growthStore();
+    await runDeadlineAlerts(NOW);
+    // One dispute back to "arrival sent"; the others keep their recorded stages.
+    const d = await prisma.dispute.findFirstOrThrow({ where: { shopId: ctx.shop.id, status: "NEEDS_RESPONSE", evidenceDueBy: { gt: NOW } } });
+    await prisma.dispute.update({ where: { id: d.id }, data: { alertStage: 99 } });
+    const dueIn = (hours: number) =>
+      prisma.dispute.update({ where: { id: d.id }, data: { evidenceDueBy: new Date(NOW.getTime() + hours * 3600_000) } });
+    for (const [hours, phrase] of [[6 * 24 + 1, "due in 6 days"], [2 * 24 + 1, "due in 2 days"], [20, "due within 24 hours"]] as const) {
+      await dueIn(hours);
+      expect(await runDeadlineAlerts(NOW)).toMatchObject({ emails: 1, disputes: 1 });
+      expect(outbox.at(-1)!.subject).toContain(phrase);
+      expect(outbox.at(-1)!.text).not.toMatch(/Growth adds/);
+    }
+  });
+
+  it("skips demo shops, shops that turned alerts off, uninstalled shops and unconfigured servers", async () => {
+    const demo = await growthStore();
+    await prisma.shop.update({ where: { id: demo.shop.id }, data: { isDemo: true } });
     expect(await runDeadlineAlerts(NOW)).toMatchObject({ shops: 0, emails: 0 });
 
     await resetDb();

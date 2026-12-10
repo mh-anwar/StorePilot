@@ -49,8 +49,11 @@ usually take 20-25% of what they recover. StorePilot is a flat monthly price ins
 - Outcomes come back by webhook. The dashboard shows win rate, money recovered,
   money lost to disputes nobody answered, and results by month and by reason. The
   inbox exports to CSV for bookkeeping (no customer details in the file).
-- On paid plans, an email goes out when a dispute arrives and again 7, 3 and 1 day
-  before its deadline. Every plan gets a short monthly summary email.
+- Every plan gets an email when a dispute arrives and again when 1 day is left;
+  Growth and Pro also remind 7 and 3 days before the deadline. New installs get one
+  welcome email after the first import (open disputes, nearest deadline, money lost
+  to unanswered disputes, setup steps left), and every plan gets a short monthly
+  summary. Each email ends with a link to the settings that turn it off.
 - New installs get a short setup checklist on the home page (import, support email,
   policies, plan).
 
@@ -97,9 +100,9 @@ at your server, then install it on your store. You don't need the Shopify CLI.
 
 | Plan | Price | |
 |---|---|---|
-| Free | $0 | 3 evidence packs a month, template drafts |
-| Growth | $29/mo | 30 packs a month, Claude drafts, deadline alert emails |
-| Pro | $79/mo | Unlimited, drafts written as soon as a dispute arrives, deadline alert emails |
+| Free | $0 | 3 evidence packs a month, template drafts, email when a dispute arrives and 1 day before its deadline |
+| Growth | $29/mo | 30 packs a month, Claude drafts, email when a dispute arrives and 7, 3 and 1 day before its deadline |
+| Pro | $79/mo | Unlimited, drafts written as soon as a dispute arrives, email when a dispute arrives and 7, 3 and 1 day before its deadline |
 
 Billed through Shopify with a 7-day trial.
 

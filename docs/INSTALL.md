@@ -118,7 +118,7 @@ distributed; Shopify doesn't allow Billing API charges from custom-distribution 
 | `DEMO_MODE` | no | `off` disables `/demo` |
 | `DEMO_AI` | no | `on` lets the public demo use your Anthropic key (off by default) |
 | `PRIVACY_CONTACT_EMAIL` | no | Shown on `/privacy` |
-| `RESEND_API_KEY` | no | Sends deadline alerts (Growth and Pro) and monthly summaries through [Resend](https://resend.com). Without it alerts are skipped |
+| `RESEND_API_KEY` | no | Sends deadline alerts, welcome emails and monthly summaries through [Resend](https://resend.com). Without it alerts are skipped |
 | `ALERTS_FROM_EMAIL` | with Resend | Sender address on a domain verified in Resend, e.g. `StorePilot <alerts@yourdomain.com>` |
 | `DEADLINE_ALERTS` | no | `off` stops the built-in hourly alert run |
 | `CRON_SECRET` | no | Enables `GET/POST /cron/deadlines` (with `Authorization: Bearer <secret>`) to trigger an alert run from an outside scheduler. If a run is already going it answers `200 {"skipped":"locked"}` and sends nothing |

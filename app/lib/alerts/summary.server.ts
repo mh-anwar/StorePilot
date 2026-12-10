@@ -2,7 +2,7 @@
 // dispute activity last month gets one short email: disputes opened, responses
 // sent, won and lost, money recovered, and anything still open. It's the
 // reminder that StorePilot is working even in months nobody opens the app,
-// and for Free stores it names the money lost to disputes nobody answered.
+// and it names the money lost to disputes nobody answered.
 //
 // Shop.summaryMonth records the last month handled ("YYYY-MM"), so the hourly
 // run sends at most one email per store per month and retries failed sends.
@@ -12,11 +12,11 @@
 // summaryMonth doesn't email the store twice.
 
 import prisma from "../../db.server";
-import { planFor, periodKey } from "../billing/plans";
+import { hasAllReminders, planFor, periodKey } from "../billing/plans";
 import { logActivity } from "../context.server";
 import { moneyWithOthers, sumByCurrency, totalParts, type CurrencyAmount } from "../disputes/money";
 import type { Lease } from "../job-lock.server";
-import { adminAppUrl, summaryIdempotencyKey } from "./deadlines.server";
+import { adminAppUrl, manageLine, summaryIdempotencyKey } from "./deadlines.server";
 import { emailConfigured, sendEmail } from "./email.server";
 
 export function previousMonth(now: Date): { start: Date; end: Date; key: string; label: string } {
@@ -101,7 +101,15 @@ export function isQuiet(s: MonthSummary): boolean {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export function summaryEmail(shopName: string, shopDomain: string, month: string, s: MonthSummary, plan: string) {
+export function summaryEmail(
+  shopName: string,
+  shopDomain: string,
+  month: string,
+  s: MonthSummary,
+  plan: string,
+  /** The shop's own deadline alert switch (Shop.deadlineAlerts). */
+  alertsOn = true,
+) {
   // "$264.00" or "$264.00, plus 1 dispute in EUR: €140.00"; never one sum across currencies.
   const money = (c: number, other: CurrencyAmount[] | undefined) => {
     const t = totalParts(c, s.currencyCode, other);
@@ -130,15 +138,17 @@ export function summaryEmail(shopName: string, shopDomain: string, month: string
     lines.push(
       "",
       `${plural(s.unanswered, "dispute")} (${money(s.unansweredCents, s.unansweredOther)}) closed as lost without a response.` +
-        (planFor(plan).deadlineAlerts
-          ? " Deadline alerts are on, so check that the alert address in Settings is one you read."
-          : " Growth and Pro send an email when a dispute arrives and again before its deadline, so this doesn't happen again."),
+        (!alertsOn
+          ? " Deadline alerts are off. Turn them on in Settings to get an email when a dispute arrives and before it expires."
+          : hasAllReminders(planFor(plan))
+            ? " Deadline alerts are on, so check that the alert address in Settings is one you read."
+            : " Deadline alerts are on (an email when a dispute arrives and on its last day), so check that the alert address in Settings is one you read. Growth adds reminders 7 and 3 days before the deadline."),
     );
   }
   if (s.openNow) {
     lines.push("", `${plural(s.openNow, "dispute")} still ${s.openNow === 1 ? "needs" : "need"} a response: ${adminAppUrl(shopDomain)}`);
   }
-  lines.push("", "You can turn these monthly emails off in StorePilot settings.");
+  lines.push("", manageLine(shopDomain));
   return { subject, text: lines.join("\n") };
 }
 
@@ -181,7 +191,7 @@ export async function runMonthlySummaries(now = new Date(), opts: { lease?: Leas
       await markDone(shop.id);
       continue;
     }
-    const { subject, text } = summaryEmail(shop.name ?? shop.domain, shop.domain, month.label, s, shop.plan);
+    const { subject, text } = summaryEmail(shop.name ?? shop.domain, shop.domain, month.label, s, shop.plan, shop.deadlineAlerts);
     const sent = await sendEmail({ to, subject, text, idempotencyKey: summaryIdempotencyKey(shop.id, month.key, to) });
     if (!sent.sent) {
       result.failures++;

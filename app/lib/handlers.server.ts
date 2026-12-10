@@ -2,7 +2,7 @@
 // (/demo/*). Route modules only decide where the StoreContext comes from.
 
 import prisma from "../db.server";
-import { planFor } from "./billing/plans";
+import { hasAllReminders, planFor } from "./billing/plans";
 import type { StoreContext } from "./context.server";
 import { buildPack, decide, draftEvidence, saveEdits, saveEvidenceNotes, sendToShopify } from "./disputes/pack.server";
 import { FIELD_LABELS, fieldsFromForm, TEXT_FIELDS } from "./disputes/evidence-input";
@@ -23,6 +23,7 @@ import { parseInboxQuery } from "./disputes/inbox-query";
 import { aiAvailable } from "./disputes/draft/ai.server";
 import { messageOf, PlanLimitError, UserFacingError } from "./errors";
 import { emailConfigured, sendEmail } from "./alerts/email.server";
+import { manageLine } from "./alerts/deadlines.server";
 import { privacyRequests } from "./gdpr.server";
 import { isEmail, shouldAskForReview } from "./onboarding";
 import { refreshShopDetails } from "./shop.server";
@@ -339,7 +340,8 @@ export async function settingsLoader(ctx: StoreContext) {
       lastSyncedAt: ctx.shop.lastSyncedAt?.toISOString() ?? null,
     },
     plan: planFor(ctx.shop.plan).key,
-    planHasAlerts: planFor(ctx.shop.plan).deadlineAlerts,
+    // Free: arrival + last-day emails only; Growth and Pro: every reminder.
+    planAllReminders: hasAllReminders(planFor(ctx.shop.plan)),
     emailConfigured: emailConfigured(),
     aiConfigured: aiAvailable(),
     privacy: await privacyRequests(ctx.shop.domain),
@@ -361,7 +363,11 @@ export async function settingsAction(ctx: StoreContext, request: Request): Promi
       const sent = await sendEmail({
         to,
         subject: "StorePilot test email",
-        text: `This is a test from StorePilot for ${ctx.shop.name ?? ctx.shop.domain}. Deadline alerts and monthly summaries will arrive at this address.`,
+        text: [
+          `This is a test from StorePilot for ${ctx.shop.name ?? ctx.shop.domain}. Deadline alerts and monthly summaries will arrive at this address.`,
+          "",
+          manageLine(ctx.shop.domain),
+        ].join("\n"),
       });
       return sent.sent
         ? { ok: true, message: `Test email sent to ${to}. If it isn't in your inbox in a few minutes, check spam.` }

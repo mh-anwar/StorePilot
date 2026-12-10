@@ -52,7 +52,7 @@ model Shop {
   supportEmail        String?
   autoDraft           Boolean @default(true)
   minFightAmountCents Int     @default(2000)
-  // Deadline alert emails (Growth and Pro). alertEmail falls back to the shop owner's email.
+  // Deadline alert emails (every plan; Plan.alertStages says which). alertEmail falls back to the shop owner's email.
   deadlineAlerts      Boolean @default(true)
   alertEmail          String?
   // Monthly summary email (all plans). summaryMonth = last "YYYY-MM" summarized.
@@ -65,6 +65,9 @@ model Shop {
   disputes     Dispute[]
   activities   Activity[]
   usage        UsageCounter[]
+
+  // When the one welcome email went out (or was refused for good). See lib/alerts/welcome.server.ts.
+  welcomeSentAt DateTime?
 }
 
 model Dispute {

@@ -53,4 +53,14 @@ describe("App Store listing copy", () => {
   it("lists the same prices as the plans", () => {
     for (const p of [PLANS.growth, PLANS.pro]) expect(doc).toContain(`$${p.priceUsd}/month`);
   });
+
+  it("gives each plan the same email bullet as the plan definitions", () => {
+    for (const p of Object.values(PLANS)) {
+      const row = doc.split("\n").find((l) => l.startsWith(`| ${p.label} |`));
+      const email = p.features.find((f) => f.startsWith("Email when"));
+      expect(row, p.label).toBeDefined();
+      expect(email, p.label).toBeDefined();
+      expect(row).toContain(email);
+    }
+  });
 });

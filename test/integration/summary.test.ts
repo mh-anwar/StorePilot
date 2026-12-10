@@ -1,6 +1,6 @@
 // Monthly summary emails: content from last month's disputes, once per month,
 // quiet months skipped, opt-out respected, failures retried.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setEmailTransport, type EmailMessage } from "../../app/lib/alerts/email.server";
 import { previousMonth, runMonthlySummaries } from "../../app/lib/alerts/summary.server";
 import { syncDisputes } from "../../app/lib/disputes/sync.server";
@@ -10,6 +10,14 @@ import { makeStore } from "../helpers/store";
 // Fixed clock: the run on Jan 3 2031 summarizes December 2030.
 const RUN_AT = new Date(Date.UTC(2031, 0, 3, 9));
 const dec = (day: number) => new Date(Date.UTC(2030, 11, day, 12));
+
+// Links into the app (settings, setup steps) need the app's client id, as in production.
+beforeAll(() => {
+  process.env.SHOPIFY_API_KEY = "test-client-id";
+});
+afterAll(() => {
+  delete process.env.SHOPIFY_API_KEY;
+});
 
 let outbox: EmailMessage[] = [];
 beforeEach(async () => {
@@ -59,10 +67,20 @@ describe("monthly summary", () => {
     expect(outbox).toHaveLength(1);
   });
 
-  it("tells Free stores how alerts would have helped", async () => {
+  it("tells Free stores what their alerts cover and what Growth adds", async () => {
     await storeWithDecember("free");
     await runMonthlySummaries(RUN_AT);
-    expect(outbox[0].text).toMatch(/Growth and Pro send an email when a dispute arrives/);
+    expect(outbox[0].text).toMatch(/Deadline alerts are on \(an email when a dispute arrives and on its last day\)/);
+    expect(outbox[0].text).toMatch(/Growth adds reminders 7 and 3 days before the deadline/);
+    expect(outbox[0].text).toMatch(/turn these emails off in StorePilot settings: https:\/\/.*\/settings/);
+    expect(outbox[0].html).toContain("<p ");
+  });
+
+  it("says so when the store turned deadline alerts off", async () => {
+    const { ctx } = await storeWithDecember("growth");
+    await prisma.shop.update({ where: { id: ctx.shop.id }, data: { deadlineAlerts: false } });
+    await runMonthlySummaries(RUN_AT);
+    expect(outbox[0].text).toMatch(/Deadline alerts are off\. Turn them on in Settings/);
   });
 
   it("skips quiet months and stores that opted out, and retries failed sends", async () => {
