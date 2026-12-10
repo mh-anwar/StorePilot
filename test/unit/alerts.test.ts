@@ -66,6 +66,12 @@ describe("digest email", () => {
     expect(text).toMatch(/Nothing is sent until you do/);
   });
 
+  it("adds the due time in the shop's zone when it is known", () => {
+    const { text } = digest("Juniper", "juniper.myshopify.com", [item({ dueBy: "Dec 10, 11:59 PM EST" })], PLANS.growth);
+    expect(text).toContain("due in 5 days (by Dec 10, 11:59 PM EST).");
+    expect(digest("Juniper", "juniper.myshopify.com", [item({})], PLANS.growth).text).toContain("due in 5 days.");
+  });
+
   it("leads with the most urgent dispute when there are several", () => {
     const { subject, text } = digest("Juniper", "juniper.myshopify.com", [
       item({ id: "a", orderName: "#1", hoursLeft: 6 * 24 }),

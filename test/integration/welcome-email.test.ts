@@ -56,6 +56,7 @@ describe("welcome email", () => {
     expect(mail.idempotencyKey).toBe(`welcome/${ctx.shop.id}`);
     expect(mail.subject).toMatch(/^StorePilot is set up: \d+ disputes? needs? a response, the first due/);
     expect(mail.text).toMatch(/The nearest deadline: .+ is due/);
+    expect(mail.text).toMatch(/is due .+ \(by [A-Z][a-z]{2} \d+, \d+:\d{2} [AP]M UTC\)\./);
     expect(mail.text).toMatch(/closed as lost without a response/);
     expect(mail.text).toContain("- Check your refund and shipping policies: https://");
     expect(mail.text).not.toContain("Import your disputes");
