@@ -9,7 +9,7 @@ import { logActivity, type StoreContext } from "../context.server";
 import { fetchAllDisputes, fetchDispute } from "../shopify/api.server";
 import { disputeFromWebhook, type DisputeWebhookPayload } from "../shopify/normalize";
 import { formatMoney, reasonLabel } from "./evidence";
-import { buildPack, draftEvidence } from "./pack.server";
+import { prepareDispute } from "./prepare.server";
 import type { RemoteDispute } from "./types";
 import { mergeDisputeUpdate } from "./merge-update";
 
@@ -114,16 +114,29 @@ export async function syncDisputes(ctx: StoreContext) {
   return { total: remote.length, created, updated };
 }
 
+/** Someone else is preparing this dispute right now: the job queue comes back later. */
+class PrepareBusyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PrepareBusyError";
+  }
+}
+
 /**
  * Pro (and shops that left auto-draft on): have the pack ready before the
  * merchant opens the app. Only for a dispute we just learned about that still
- * needs a response. Skipped if a draft already exists, so a job that runs
- * twice (a crash after drafting) doesn't write a second version.
+ * needs a response.
+ *
+ * It goes through prepareDispute, the same function as "Prepare response" and
+ * the bulk job, so it holds the `prepare:<id>` claim while it works: a click
+ * on the dispute that arrived a moment ago and this auto-draft write one
+ * draft, not two, and a job that runs twice (a crash after drafting) finds
+ * the first run's draft and adds nothing.
  *
  * `onError: "swallow"` logs and moves on (a failed auto-draft is not worth
  * failing the webhook for). `"rethrow"` lets the job queue retry errors that
- * might be transient; errors written for the merchant (plan limit, no order)
- * never are, so those are always swallowed.
+ * might be transient, and a claim someone else holds; errors written for the
+ * merchant (plan limit, no order) never are, so those are always swallowed.
  */
 async function autoDraftIfDue(
   ctx: StoreContext,
@@ -133,11 +146,15 @@ async function autoDraftIfDue(
 ) {
   const plan = planFor(ctx.shop.plan);
   if (!(created && plan.autoDraft && ctx.shop.autoDraft && row.status === "NEEDS_RESPONSE")) return false;
-  if ((await prisma.evidenceDraft.count({ where: { disputeId: row.id } })) > 0) return false;
+  // The merchant already said they won't answer this one (a create redelivered after they decided).
+  if (row.decision === "ACCEPT") return false;
   try {
-    if (!row.snapshotAt) await buildPack(ctx, row.id);
-    await draftEvidence(ctx, row.id);
-    return true;
+    const outcome = await prepareDispute(ctx, row.id);
+    if (outcome.ok) return outcome.drafted;
+    if (outcome.code === "busy") throw new PrepareBusyError(outcome.error);
+    // Locked, erased or out of packs since it arrived: nothing to draft.
+    console.warn(`[webhook] auto-draft skipped for ${row.id}: ${outcome.error}`);
+    return false;
   } catch (error) {
     if (onError === "rethrow" && !(error instanceof UserFacingError)) throw error;
     console.warn(`[webhook] auto-draft skipped for ${row.id}`, error);
@@ -183,7 +200,11 @@ export async function acceptDisputeWebhook(ctx: Pick<StoreContext, "shop">, payl
 
 export interface FinishInput {
   shopifyId: string;
-  /** acceptDisputeWebhook created the row (so this is a new dispute). */
+  /**
+   * This is a new dispute: the delivery was a disputes/create, or
+   * acceptDisputeWebhook inserted the row. The route sets it from both, so a
+   * redelivered create (after a failed first try) still counts as new.
+   */
   created: boolean;
 }
 
