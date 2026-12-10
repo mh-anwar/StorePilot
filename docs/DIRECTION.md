@@ -85,7 +85,7 @@ mostly let disputes expire. A flat monthly price is the differentiator: you keep
 |---|---|---|
 | Free | $0 | 3 evidence packs a month, template drafts |
 | Growth | $29/mo | 30 packs a month, AI drafts, deadline alerts |
-| Pro | $79/mo | Unlimited packs, AI drafts, auto-draft on arrival |
+| Pro | $79/mo | Unlimited packs, AI drafts, deadline alerts, auto-draft on arrival |
 
 All paid plans have a 7-day trial. No percentage of recoveries, ever.
 
@@ -100,6 +100,7 @@ All paid plans have a 7-day trial. No percentage of recoveries, ever.
 
 Shopify's React Router app template (Shopify CLI, `shopify.app.toml`, App Bridge,
 Polaris web components, Prisma session storage), GraphQL Admin API only,
-app-specific webhooks declared in the TOML, Billing API for plans, Docker image
+webhooks declared in the TOML (the dispute, uninstall and billing ones are also
+registered over the API on install), Billing API for plans, Docker image
 deployable to Fly.io or Render. A `/demo` route runs the full loop against seeded
 data and a mocked Admin API so the product can be shown without a store.
