@@ -40,8 +40,9 @@ usually take 20-25% of what they recover. StorePilot is a flat monthly price ins
   with the customer".
 - The draft is a letter (a short summary, numbered facts taken from the pack, and a
   request) plus the evidence fields the bank asks for. On paid plans Claude writes it;
-  otherwise a template fills in the same fields. Claims the pack can't back up are
-  listed under "Before you submit" for you to check.
+  on Free a template fills in the same fields, except for one free Claude draft per
+  store. Claims the pack can't back up are listed under "Before you submit" for you
+  to check.
 - You can edit everything, copy the letter, and save it back to Shopify. Submitting
   can only happen once, so the app asks you to confirm first.
 - Each dispute has a timeline of Shopify's dates (opened, deadline, evidence sent,
@@ -102,9 +103,9 @@ at your server, then install it on your store. You don't need the Shopify CLI.
 
 | Plan | Price | |
 |---|---|---|
-| Free | $0 | 3 evidence packs a month, template drafts, email when a dispute arrives and 1 day before its deadline |
-| Growth | $29/mo | 30 packs a month, Claude drafts, email when a dispute arrives and 7, 3 and 1 day before its deadline |
-| Pro | $79/mo | Unlimited, drafts written as soon as a dispute arrives, email when a dispute arrives and 7, 3 and 1 day before its deadline |
+| Free | $0 | 3 evidence packs a month, template drafts plus one free draft written by Claude, email when a dispute arrives and 1 day before its deadline |
+| Growth | $29/mo | 30 packs a month, Claude writes every response (pays for itself with one win over $29), email when a dispute arrives and 7, 3 and 1 day before its deadline |
+| Pro | $79/mo | Unlimited, Claude writes every response with a stronger model, drafts written as soon as a dispute arrives, email when a dispute arrives and 7, 3 and 1 day before its deadline |
 
 Billed through Shopify with a 7-day trial.
 

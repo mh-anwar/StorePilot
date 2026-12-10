@@ -63,4 +63,23 @@ describe("App Store listing copy", () => {
       expect(row).toContain(email);
     }
   });
+
+  it("gives each plan the same Claude bullet as the plan definitions", () => {
+    for (const p of Object.values(PLANS)) {
+      const row = doc.split("\n").find((l) => l.startsWith(`| ${p.label} |`));
+      const claude = p.features.find((f) => f.includes("Claude"));
+      expect(claude, p.label).toBeDefined();
+      expect(row).toContain(claude);
+    }
+  });
+});
+
+describe("Plan feature text", () => {
+  it("names no model, only what Claude does for the merchant", () => {
+    for (const p of Object.values(PLANS)) for (const f of p.features) expect(f).not.toMatch(/haiku|sonnet|opus/i);
+  });
+
+  it("says Growth pays for itself at its own price", () => {
+    expect(PLANS.growth.features).toContain(`Pays for itself with one win over $${PLANS.growth.priceUsd}`);
+  });
 });

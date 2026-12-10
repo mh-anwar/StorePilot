@@ -22,6 +22,7 @@ import {
 } from "./disputes/views.server";
 import { parseInboxQuery } from "./disputes/inbox-query";
 import { aiAvailable } from "./disputes/draft/ai.server";
+import { aiTrialFlags } from "./disputes/draft/ai-trial.server";
 import { messageOf, PlanLimitError, UserFacingError } from "./errors";
 import { emailConfigured, sendEmail } from "./alerts/email.server";
 import { manageLine } from "./alerts/deadlines.server";
@@ -204,6 +205,8 @@ export async function detailLoader(ctx: StoreContext, id: string) {
     shopDomain: ctx.shop.domain,
     aiDrafts: plan.aiDrafts && aiAvailable(),
     planAllowsAi: plan.aiDrafts,
+    // Free's one free Claude draft: aiTrialAvailable (the next draft would use it), aiTrialUsed.
+    ...aiTrialFlags(ctx),
     isDemo: ctx.isDemo,
     /** This shop's record on the dispute's reason, and the cross-store rate when there's enough data (Benchmark.tsx). */
     benchmark: await disputeBenchmark(ctx, detail.dispute.reason),
