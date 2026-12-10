@@ -43,7 +43,12 @@ export const PLANS: Record<PlanKey, Plan> = {
     aiDrafts: false,
     autoDraft: false,
     alertStages: FREE_ALERT_STAGES,
-    features: ["3 evidence packs a month", "Fight-or-accept recommendation", "Template drafts", FREE_ALERTS_FEATURE],
+    features: [
+      "3 evidence packs a month",
+      "Fight-or-accept recommendation",
+      "Template drafts, plus one free draft written by Claude",
+      FREE_ALERTS_FEATURE,
+    ],
   },
   growth: {
     key: "growth",
@@ -54,7 +59,12 @@ export const PLANS: Record<PlanKey, Plan> = {
     aiDrafts: true,
     autoDraft: false,
     alertStages: ALL_ALERT_STAGES,
-    features: ["30 evidence packs a month", "AI-written rebuttals (Claude Haiku)", ALL_ALERTS_FEATURE],
+    features: [
+      "30 evidence packs a month",
+      "Claude writes every response",
+      "Pays for itself with one win over $29",
+      ALL_ALERTS_FEATURE,
+    ],
   },
   pro: {
     key: "pro",
@@ -67,7 +77,7 @@ export const PLANS: Record<PlanKey, Plan> = {
     alertStages: ALL_ALERT_STAGES,
     features: [
       "Unlimited evidence packs",
-      "AI-written rebuttals (Claude Sonnet)",
+      "Claude writes every response, with a stronger model",
       "Packs drafted the moment a dispute arrives",
       ALL_ALERTS_FEATURE,
     ],
