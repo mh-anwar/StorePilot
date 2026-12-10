@@ -2,7 +2,7 @@
 // sorted by deadline.
 
 import { useEffect, useRef, useState } from "react";
-import { useFetcher, useNavigate } from "react-router";
+import { useFetcher, useNavigate, useRevalidator } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import { deadlineLabel } from "../lib/disputes/deadline";
 import { INBOX_TAB_LABEL, inboxHref, type InboxTab } from "../lib/disputes/inbox-query";
@@ -32,7 +32,16 @@ export interface InboxData {
   setup: SetupInput;
   firstDispute: FirstDispute | null;
   askForReview: boolean;
+  bulk: BulkSummary;
   isDemo: boolean;
+}
+
+export interface BulkSummary {
+  prepareCount: number;
+  acceptSmallCount: number;
+  minFightAmountCents: number;
+  currencyCode: string;
+  preparingIds: string[];
 }
 
 function Stat({ label, value, detail, tone }: { label: string; value: string; detail?: string; tone?: "critical" | "success" }) {
@@ -73,6 +82,8 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
   const showStatus = tab !== "open";
   const banner = inboxBanner(stats);
   const free = stats.plan.key === "free" && stats.plan.packsLimit !== null;
+  const preparing = new Set(data.bulk.preparingIds);
+  useRefreshWhilePreparing(preparing.size > 0);
 
   return (
     <s-page heading="Disputes" inlineSize="large">
@@ -178,6 +189,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
         <s-section padding="none" accessibilityLabel="Disputes">
           <s-box padding="base">
             <s-stack gap="small-200">
+              {tab === "open" && !q && stats.open >= 2 ? <BulkBar bulk={data.bulk} base={base} /> : null}
               <s-stack direction="inline" gap="small-200">
                 {(Object.keys(INBOX_TAB_LABEL) as InboxTab[]).map((t) => (
                   <s-button key={t} href={inboxHref(base, { tab: t, q })} variant={t === tab ? "primary" : "secondary"}>
@@ -256,6 +268,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                         </s-link>
                         {r.type === "INQUIRY" ? <s-badge tone="info">Inquiry</s-badge> : null}
                         {!showStatus && r.decision === "ACCEPT" ? <s-badge tone="neutral">Accepting</s-badge> : null}
+                        {preparing.has(r.id) ? <s-badge tone="info">Preparing…</s-badge> : null}
                       </s-table-cell>
                       <s-table-cell>{capitalize(r.reasonLabel)}</s-table-cell>
                       <s-table-cell>{formatMoney(r.amountCents, r.currencyCode)}</s-table-cell>
@@ -320,6 +333,78 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
       </s-stack>
     </s-page>
   );
+}
+
+/**
+ * One click for a backlog: "Prepare all" queues a pack and a draft for every
+ * open dispute that has none (nearest deadline first, within the plan's
+ * packs), and "Accept small ones" marks the weak, under-minimum disputes as
+ * accepted after a confirm. Accepting is local: nothing goes to Shopify.
+ */
+function BulkBar({ bulk, base }: { bulk: BulkSummary; base: string }) {
+  const prep = useFetcher<ActionResult>();
+  const accept = useFetcher<ActionResult>();
+  const [confirming, setConfirming] = useState(false);
+  const preparingAll = prep.state !== "idle";
+  const accepting = accept.state !== "idle";
+  const n = bulk.acceptSmallCount;
+  if (!bulk.prepareCount && !n && !prep.data && !accept.data) return null;
+  const minimum = formatMoney(bulk.minFightAmountCents, bulk.currencyCode);
+  return (
+    <s-stack gap="small-200">
+      <Flash result={prep.data} base={base} />
+      <Flash result={accept.data} />
+      {confirming && n ? (
+        <s-box padding="small" background="subdued" borderRadius="base">
+          <s-stack gap="small-200">
+            <s-text>
+              {`Accept ${n} dispute${n === 1 ? "" : "s"} under ${minimum} that StorePilot recommends accepting? They won't get a response and will close as lost when the deadline passes. Nothing is sent to Shopify now, and you can change any of them until the deadline.`}
+            </s-text>
+            <s-stack direction="inline" gap="small-200">
+              <s-button
+                variant="primary"
+                tone="critical"
+                loading={accepting || undefined}
+                onClick={() => {
+                  accept.submit({ intent: "accept_small" }, { method: "post" });
+                  setConfirming(false);
+                }}
+              >
+                {`Accept ${n}`}
+              </s-button>
+              <s-button onClick={() => setConfirming(false)}>Cancel</s-button>
+            </s-stack>
+          </s-stack>
+        </s-box>
+      ) : (
+        <s-stack direction="inline" gap="small-200" alignItems="center">
+          {bulk.prepareCount ? (
+            <s-button
+              loading={preparingAll || undefined}
+              onClick={() => prep.submit({ intent: "prepare_all" }, { method: "post" })}
+            >
+              {`Prepare all (${bulk.prepareCount})`}
+            </s-button>
+          ) : null}
+          {n ? (
+            <s-button loading={accepting || undefined} onClick={() => setConfirming(true)}>
+              {`Accept ${n} small one${n === 1 ? "" : "s"}`}
+            </s-button>
+          ) : null}
+        </s-stack>
+      )}
+    </s-stack>
+  );
+}
+
+/** While prepare jobs run in the background, reload the inbox every few seconds so rows update. */
+function useRefreshWhilePreparing(active: boolean) {
+  const { revalidate, state } = useRevalidator();
+  useEffect(() => {
+    if (!active || state !== "idle") return;
+    const timer = setTimeout(() => void revalidate(), 4000);
+    return () => clearTimeout(timer);
+  }, [active, state, revalidate]);
 }
 
 /**

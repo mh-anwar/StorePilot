@@ -2,7 +2,7 @@
 // (/demo/*). Route modules only decide where the StoreContext comes from.
 
 import prisma from "../db.server";
-import { hasAllReminders, planFor } from "./billing/plans";
+import { hasAllReminders, planFor, PLANS } from "./billing/plans";
 import type { StoreContext } from "./context.server";
 import { buildPack, decide, draftEvidence, saveEdits, saveEvidenceNotes, sendToShopify } from "./disputes/pack.server";
 import { FIELD_LABELS, fieldsFromForm, TEXT_FIELDS } from "./disputes/evidence-input";
@@ -29,6 +29,9 @@ import { privacyRequests } from "./gdpr.server";
 import { isEmail, shouldAskForReview } from "./onboarding";
 import { refreshShopDetails } from "./shop.server";
 import { acquireLease, type Lease } from "./job-lock.server";
+import { acceptSmallDisputes, prepareCandidates, prepareDispute, smallAcceptCandidates } from "./disputes/prepare.server";
+import { activePrepareDisputeIds, queuePrepareAll } from "./jobs/dispute-jobs.server";
+import { runPrepareJobs } from "./jobs/worker.server";
 
 import type { ActionResult } from "./action-result";
 export type { ActionResult };
@@ -38,12 +41,13 @@ const MAX_POLICY_CHARS = 100_000;
 
 export async function inboxLoader(ctx: StoreContext, request: Request) {
   const { tab, q } = parseInboxQuery(new URL(request.url).searchParams);
-  const [stats, rows, activity, firstDispute, submitted] = await Promise.all([
+  const [stats, rows, activity, firstDispute, submitted, bulk] = await Promise.all([
     dashboardStats(ctx),
     listDisputes(ctx, tab, q),
     recentActivity(ctx),
     firstDisputeToAnswer(ctx),
     submittedResponses(ctx),
+    bulkSummary(ctx),
   ]);
   return {
     shopName: ctx.shop.name ?? ctx.shop.domain,
@@ -71,8 +75,35 @@ export async function inboxLoader(ctx: StoreContext, request: Request) {
       submittedCount: submitted,
       shopEmail: ctx.shop.email,
     },
+    bulk,
     isDemo: ctx.isDemo,
   };
+}
+
+/** What the inbox's bulk bar offers, and which disputes are being prepared right now. */
+async function bulkSummary(ctx: StoreContext) {
+  const [candidates, small, preparingIds] = await Promise.all([
+    prepareCandidates(ctx),
+    smallAcceptCandidates(ctx),
+    activePrepareDisputeIds(ctx.shop.id),
+  ]);
+  const preparing = new Set(preparingIds);
+  return {
+    /** Open disputes "Prepare all" would queue now (before the plan's pack limit). */
+    prepareCount: candidates.filter((c) => !preparing.has(c.id)).length,
+    /** Open, accept-recommended disputes under the shop's minimum worth fighting. */
+    acceptSmallCount: small.length,
+    minFightAmountCents: ctx.shop.minFightAmountCents,
+    currencyCode: ctx.shop.currencyCode,
+    /** Disputes with a prepare job waiting or running: their row shows "Preparing…". */
+    preparingIds,
+  };
+}
+
+/** The plan to suggest when this one's packs run out. */
+function nextPlanLabel(plan: string | null | undefined): string {
+  const key = planFor(plan).key;
+  return key === "free" ? PLANS.growth.label : PLANS.pro.label;
 }
 
 /** CSV of this store's disputes, filtered like the inbox (?tab=…&q=…; default all). */
@@ -109,6 +140,37 @@ export async function inboxAction(ctx: StoreContext, request: Request): Promise<
       if (!isEmail(email)) return { ok: false, error: "Your store's email doesn't look usable. Add a support email in Settings." };
       ctx.shop = await prisma.shop.update({ where: { id: ctx.shop.id }, data: { supportEmail: email } });
       return { ok: true, message: `Support email set to ${email}. You can change it in Settings.` };
+    }
+    if (intent === "prepare_all") {
+      const { jobs, leftOut } = await queuePrepareAll(ctx);
+      const ran = await runPrepareJobs(ctx, jobs.map((j) => j.id));
+      const n = jobs.length;
+      if (leftOut) {
+        const more = `${leftOut} more need${leftOut === 1 ? "s" : ""} ${nextPlanLabel(ctx.shop.plan)}.`;
+        return {
+          ok: false,
+          code: "plan_limit",
+          error: n ? `Preparing ${n}. ${more}` : `This month's evidence packs are used up. ${leftOut} need${leftOut === 1 ? "s" : ""} ${nextPlanLabel(ctx.shop.plan)}.`,
+        };
+      }
+      if (!n) return { ok: true, message: "Every open dispute already has a response or is being prepared." };
+      const responses = `${n} response${n === 1 ? "" : "s"}`;
+      return {
+        ok: true,
+        message: ran
+          ? `Prepared ${responses}. Open each one to read it, then submit.`
+          : `Preparing ${responses}. Each one shows here as soon as it's ready.`,
+      };
+    }
+    if (intent === "accept_small") {
+      // A local decision only, like the dispute page's "Accept": nothing goes to
+      // Shopify, and the merchant can change their mind until the deadline.
+      const n = await acceptSmallDisputes(ctx);
+      if (!n) return { ok: true, message: "No small disputes left to accept." };
+      return {
+        ok: true,
+        message: `Marked ${n} small dispute${n === 1 ? "" : "s"} as accepted. Nothing was sent to Shopify; you can change any of them until the deadline.`,
+      };
     }
     if (intent === "dismiss_setup" || intent === "show_setup") {
       ctx.shop = await prisma.shop.update({
@@ -191,12 +253,10 @@ export const submitClaimName = (disputeId: string) => `submit:${disputeId}`;
 const BUSY_MESSAGE = "StorePilot is still sending this dispute to Shopify. Wait a moment and reload the page.";
 const SERIALIZED_INTENTS = new Set(["submit", "save_shopify"]);
 /**
- * "Prepare response" takes its own claim, so a double click (or the card and
- * the page at once) writes one draft, not two. It doesn't share the submit
- * claim: preparing never blocks a submit, and a submit locks the dispute anyway.
+ * "Prepare response" takes its own claim, `prepare:<id>` (see
+ * disputes/prepare.server.ts, shared with the inbox's bulk "Prepare all" jobs).
  */
-export const prepareClaimName = (disputeId: string) => `prepare:${disputeId}`;
-const PREPARE_BUSY_MESSAGE = "StorePilot is already preparing this response. Wait a moment and reload the page.";
+export { prepareClaimName } from "./disputes/prepare.server";
 
 /**
  * The editor stops typing at 2,000-4,500 characters, but drafts quoting a long
@@ -213,10 +273,15 @@ export async function detailAction(ctx: StoreContext, id: string, request: Reque
   let claim: Lease | null = null;
   let renew: ReturnType<typeof setInterval> | null = null;
   try {
-    if (SERIALIZED_INTENTS.has(intent) || intent === "prepare") {
-      const preparing = intent === "prepare";
-      claim = await acquireLease(preparing ? prepareClaimName(id) : submitClaimName(id), { ttlMs: SUBMIT_CLAIM_TTL_MS });
-      if (!claim) return { ok: false, error: preparing ? PREPARE_BUSY_MESSAGE : BUSY_MESSAGE };
+    if (intent === "prepare") {
+      // Takes its own claim and checks the dispute (shop, locked) itself.
+      const r = await prepareDispute(ctx, id);
+      if (r.ok) return { ok: true, message: r.message };
+      return r.code === "plan_limit" ? { ok: false, error: r.error, code: "plan_limit" } : { ok: false, error: r.error };
+    }
+    if (SERIALIZED_INTENTS.has(intent)) {
+      claim = await acquireLease(submitClaimName(id), { ttlMs: SUBMIT_CLAIM_TTL_MS });
+      if (!claim) return { ok: false, error: BUSY_MESSAGE };
       const held = claim;
       renew = setInterval(() => {
         held.extend().catch((error) => console.error(`[submit] renewing the claim on ${id} failed`, error));
@@ -252,24 +317,6 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
           if (error instanceof PlanLimitError) return { ok: false, error: error.message, code: "plan_limit" };
           throw error;
         }
-      }
-      case "prepare": {
-        // Everything up to "read it and submit": the pack (charged once, only
-        // if it isn't built yet) and the first draft. An existing draft is kept
-        // as it is, so a second click or a stale card never overwrites edits.
-        const existing = await latestDraft(id);
-        if (existing) return { ok: true, message: `Response v${existing.version} is ready. Read it, then submit.` };
-        const row = await prisma.dispute.findFirst({ where: { id, shopId: ctx.shop.id }, select: { snapshot: true } });
-        if (!row?.snapshot) {
-          try {
-            await buildPack(ctx, id);
-          } catch (error) {
-            if (error instanceof PlanLimitError) return { ok: false, error: error.message, code: "plan_limit" };
-            throw error;
-          }
-        }
-        const draft = await draftEvidence(ctx, id);
-        return { ok: true, message: `Evidence gathered and response v${draft.version} drafted. Read it, then submit.` };
       }
       case "draft": {
         try {
