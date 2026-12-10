@@ -1,8 +1,10 @@
-// Runs deadline alerts (and the monthly summary, when due) on demand, for
+// Runs the hourly email run (deadline alerts, welcome and outcome emails, and
+// the monthly summary when due) on demand, for
 // hosts that prefer an external scheduler to the in-process hourly timer.
 // Disabled unless CRON_SECRET is set; callers send
 // `Authorization: Bearer <CRON_SECRET>`. Safe to call often: each dispute is
-// emailed at most once per stage.
+// emailed at most once per stage. The JSON answer is the run result:
+// {shops, emails, disputes, failures, welcome, outcome, summaries}.
 //
 // The run takes the same lease as the hourly timer. If another run holds it,
 // this answers 200 with {"skipped":"locked"} and sends nothing: 200 because

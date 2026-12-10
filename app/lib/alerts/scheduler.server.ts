@@ -1,5 +1,6 @@
-// The hourly email run: deadline alerts, welcome emails for new installs, then
-// the monthly summary when due.
+// The hourly email run: deadline alerts, welcome emails for new installs,
+// outcome emails for disputes the bank just decided, then the monthly summary
+// when due.
 //
 // Two things can start it: the in-process hourly timer, and /cron/deadlines
 // for hosts that prefer an outside scheduler. Both go through runEmailJobs,
@@ -9,6 +10,7 @@
 
 import { DEFAULT_LEASE_MS, withJobLock } from "../job-lock.server";
 import { runDeadlineAlerts, type AlertRunResult } from "./deadlines.server";
+import { runOutcomeEmails, type OutcomeRunResult } from "./outcome.server";
 import { runMonthlySummaries, type SummaryRunResult } from "./summary.server";
 import { runWelcomeEmails, type WelcomeRunResult } from "./welcome.server";
 
@@ -16,7 +18,7 @@ export const EMAIL_RUN_LOCK = "email-run";
 
 export type EmailRunResult =
   | { skipped: "locked" }
-  | (AlertRunResult & { welcome: WelcomeRunResult; summaries: SummaryRunResult });
+  | (AlertRunResult & { welcome: WelcomeRunResult; outcome: OutcomeRunResult; summaries: SummaryRunResult });
 
 export async function runEmailJobs(
   now = new Date(),
@@ -31,11 +33,15 @@ export async function runEmailJobs(
         alerts.skipped === "lease lost"
           ? { skipped: "lease lost", emails: 0, failures: 0 }
           : await runWelcomeEmails(now, { lease });
+      const outcome: OutcomeRunResult =
+        welcome.skipped === "lease lost"
+          ? { skipped: "lease lost", emails: 0, failures: 0 }
+          : await runOutcomeEmails(now, { lease });
       const summaries: SummaryRunResult =
-        alerts.skipped === "lease lost" || welcome.skipped === "lease lost"
+        outcome.skipped === "lease lost"
           ? { skipped: "lease lost", emails: 0, quiet: 0, failures: 0 }
           : await runMonthlySummaries(now, { lease });
-      return { ...alerts, welcome, summaries };
+      return { ...alerts, welcome, outcome, summaries };
     },
     { ttlMs: opts.ttlMs ?? DEFAULT_LEASE_MS },
   );
@@ -58,9 +64,10 @@ export function startAlertScheduler() {
       const r = await runEmailJobs();
       if ("summaries" in r) {
         if (r.emails || r.failures || r.skipped === "lease lost") {
-          console.log("[alerts]", JSON.stringify({ ...r, welcome: undefined, summaries: undefined }));
+          console.log("[alerts]", JSON.stringify({ ...r, welcome: undefined, outcome: undefined, summaries: undefined }));
         }
         if (r.welcome.emails || r.welcome.failures) console.log("[welcome]", JSON.stringify(r.welcome));
+        if (r.outcome.emails || r.outcome.failures) console.log("[outcome]", JSON.stringify(r.outcome));
         const m = r.summaries;
         if (m.emails || m.failures) console.log("[summary]", JSON.stringify(m));
       } else {
