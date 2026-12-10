@@ -5,8 +5,10 @@ import { useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import type { SetupGuide as Guide } from "../lib/onboarding";
 import { Flash } from "./Flash";
+import { PracticeLink } from "./PracticeLink";
 
-export function SetupGuide({ guide }: { guide: Guide }) {
+/** `practice`: offer practice mode (only in the real embedded app, not the demo or practice itself). */
+export function SetupGuide({ guide, practice = false }: { guide: Guide; practice?: boolean }) {
   const fetcher = useFetcher<ActionResult>();
   const busy = (intent: string) => fetcher.state !== "idle" && fetcher.formData?.get("intent") === intent;
   const next = guide.steps.find((s) => !s.done);
@@ -77,6 +79,12 @@ export function SetupGuide({ guide }: { guide: Guide }) {
             </s-box>
           ))}
         </s-stack>
+        {practice && !answering ? (
+          <s-paragraph color="subdued">
+            Want to see a dispute answered before a real one arrives? <PracticeLink as="link" />: sample disputes
+            inside your admin, nothing is sent to Shopify or the bank.
+          </s-paragraph>
+        ) : null}
       </s-stack>
     </s-section>
   );

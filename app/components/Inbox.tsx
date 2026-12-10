@@ -12,6 +12,7 @@ import { monthLabel } from "../lib/disputes/stats";
 import { inboxBanner, setupGuide, type SetupInput } from "../lib/onboarding";
 import { Flash } from "./Flash";
 import { SetupGuide } from "./SetupGuide";
+import { PracticeLink } from "./PracticeLink";
 import {
   formatMoney,
   RECOMMENDATION_LABEL,
@@ -144,7 +145,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
             The open ones below each show their deadline and how strong your evidence is, so they don&apos;t have to go the same way.
           </s-banner>
         ) : null}
-        {guide.visible ? <SetupGuide guide={guide} /> : null}
+        {guide.visible ? <SetupGuide guide={guide} practice={base === "/app"} /> : null}
 
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(180px, 1fr))" gap="base">
           <Stat
@@ -239,11 +240,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                 {q && tab !== "all" ? (
                   <s-button href={inboxHref(base, { tab: "all", q })}>Search all disputes</s-button>
                 ) : null}
-                {noDisputesYet && !data.isDemo ? (
-                  <s-button href="/demo" target="_blank">
-                    See a sample dispute
-                  </s-button>
-                ) : null}
+                {noDisputesYet && base === "/app" ? <PracticeLink variant="primary" /> : null}
               </s-stack>
             </s-box>
           ) : (
