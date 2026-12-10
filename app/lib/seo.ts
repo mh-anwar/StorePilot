@@ -2,11 +2,25 @@
 // page dates for the sitemap and Article data, and schema.org JSON-LD.
 // Client-safe except publicOrigin, which reads the server's environment.
 
+import { configuredAppUrl } from "./app-url";
+
 export const SITE_NAME = "StorePilot";
 
-/** The public origin, preferring the configured app URL over the request (proxies may rewrite it). */
+/**
+ * The public origin for canonical links, the sitemap, robots.txt and
+ * structured data. The configured app URL whenever there is one, including
+ * the URL Render and Fly provide when SHOPIFY_APP_URL isn't set (the documented
+ * deploys): behind their proxies the request arrives as http:// with whatever
+ * Host header the client sent, and neither belongs in a canonical URL.
+ * Only a server with no configured URL (local development) falls back to the
+ * request, taking https from the proxy when it says so.
+ */
 export function publicOrigin(request: Request): string {
-  return (process.env.SHOPIFY_APP_URL || new URL(request.url).origin).replace(/\/$/, "");
+  const configured = configuredAppUrl();
+  if (configured) return configured;
+  const url = new URL(request.url);
+  const https = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https";
+  return (https ? `https://${url.host}` : url.origin).replace(/\/$/, "");
 }
 
 /** Open Graph + Twitter image tags. Crawlers need an absolute image URL. */

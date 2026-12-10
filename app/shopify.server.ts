@@ -8,6 +8,7 @@ import {
 } from "@shopify/shopify-app-react-router/server";
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import prisma from "./db.server";
+import { configuredAppUrl } from "./lib/app-url";
 import { PLAN_GROWTH, PLAN_PRO } from "./lib/billing/plan-names";
 import { onInstalled } from "./lib/shop.server";
 import { fromShopifyAdmin } from "./lib/shopify/admin-client";
@@ -18,10 +19,7 @@ import { fromShopifyAdmin } from "./lib/shopify/admin-client";
 //
 // The public URL is detected on Render and Fly, so a fresh deploy only needs
 // the client id and secret.
-export const appUrl =
-  process.env.SHOPIFY_APP_URL ||
-  process.env.RENDER_EXTERNAL_URL ||
-  (process.env.FLY_APP_NAME ? `https://${process.env.FLY_APP_NAME}.fly.dev` : "");
+export const appUrl = configuredAppUrl();
 
 export const shopifyConfigured = Boolean(
   process.env.SHOPIFY_API_KEY && process.env.SHOPIFY_API_SECRET && appUrl,
