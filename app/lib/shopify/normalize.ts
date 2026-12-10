@@ -8,6 +8,7 @@ import {
   type CustomerHistory,
   type CustomerJourney,
   type CustomerVisit,
+  type EarlierOrder,
   type DisputeReason,
   type FulfillmentEvent,
   type OrderReturn,
@@ -17,6 +18,7 @@ import {
   type OrderSnapshot,
   type RemoteDispute,
 } from "../disputes/types";
+import { sameAddress } from "../disputes/evidence";
 
 type Maybe<T> = T | null | undefined;
 
@@ -124,7 +126,10 @@ export interface RawOrderHistory {
     orders: {
       nodes: Array<{
         id: string;
+        name?: Maybe<string>;
         createdAt: string;
+        clientIp?: Maybe<string>;
+        shippingAddress?: Maybe<RawAddress>;
         cancelledAt: Maybe<string>;
         displayFinancialStatus: Maybe<string>;
         displayFulfillmentStatus: Maybe<string>;
@@ -133,6 +138,8 @@ export interface RawOrderHistory {
     };
   }>;
 }
+
+type RawOrderHistoryNode = NonNullable<RawOrderHistory["customer"]>["orders"]["nodes"][number];
 
 export interface RawOrderRisk {
   risk: Maybe<{
@@ -399,7 +406,7 @@ const FULFILLED = new Set(["FULFILLED", "PARTIALLY_FULFILLED"]);
  */
 export function customerHistory(
   raw: Maybe<RawOrderHistory>,
-  order: { id: string; createdAt: string },
+  order: { id: string; createdAt: string; clientIp?: Maybe<string>; shippingAddress?: Maybe<RawAddress> },
 ): CustomerHistory | null {
   const nodes = raw?.customer?.orders?.nodes;
   if (!nodes) return null;
@@ -419,7 +426,7 @@ export function customerHistory(
     (min, o) => (min === null || o.createdAt < min ? o.createdAt : min),
     null,
   );
-  return {
+  const history: CustomerHistory = {
     priorOrders: prior.length,
     priorGoodOrders: good.length,
     priorDisputed: prior.filter(disputed).length,
@@ -427,6 +434,38 @@ export function customerHistory(
     firstOrderAt: first,
     sampled: nodes.length,
   };
+  // Packs read before the history query asked for IPs and addresses keep no comparison.
+  if (nodes.some((o) => o.clientIp !== undefined || o.shippingAddress !== undefined)) {
+    history.recent = recentOrders(prior, new Set(good), order, placed);
+  }
+  return history;
+}
+
+const YEAR_MS = 365 * 86_400_000;
+
+/** Earlier orders from the year before the disputed one, compared with it. Only booleans leave here: no IPs or addresses. */
+function recentOrders<T extends RawOrderHistoryNode>(
+  prior: T[],
+  good: Set<T>,
+  order: { clientIp?: Maybe<string>; shippingAddress?: Maybe<RawAddress> },
+  placed: number,
+): EarlierOrder[] {
+  const ip = order.clientIp?.trim() || null;
+  const ship = address(order.shippingAddress);
+  return prior
+    .filter((o) => Number.isNaN(placed) || Date.parse(o.createdAt) >= placed - YEAR_MS)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((o) => {
+      const theirIp = o.clientIp?.trim() || null;
+      const theirShip = address(o.shippingAddress);
+      return {
+        name: o.name ?? null,
+        createdAt: o.createdAt,
+        good: good.has(o),
+        sameIp: ip && theirIp ? ip === theirIp : null,
+        sameShippingAddress: ship && theirShip ? sameAddress(ship, theirShip) : null,
+      };
+    });
 }
 
 const RISK_RANK: Record<string, number> = { NONE: 0, PENDING: 0, LOW: 1, MEDIUM: 2, HIGH: 3 };

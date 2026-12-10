@@ -96,6 +96,8 @@ interface OrderSpec {
   comments?: Array<[number, string]>;
   /** Earlier orders by the same customer that were disputed. */
   priorDisputed?: number;
+  /** How many of the customer's most recent earlier orders came from this order's IP (Visa CE 3.0). */
+  repeatIp?: number;
   returns?: Array<{ status: string; at: number; closed?: number }>;
 }
 
@@ -204,7 +206,12 @@ function orderExtras(now: Date, s: OrderSpec, o: RawOrder): RawOrderExtras {
     const at = new Date(since + ((placed - since) * (i + 0.5)) / (priorCount + 0.5)).toISOString();
     return {
       id: `gid://shopify/Order/${4000 + s.n * 10 + i}`,
+      name: `#${3000 + s.n * 10 + i}`,
       createdAt: at,
+      // Earlier orders ship to the customer's own address, from another IP
+      // unless the spec says the most recent ones came from this order's.
+      clientIp: i >= priorCount - (s.repeatIp ?? 0) ? s.ip : `198.18.${s.n}.${i + 1}`,
+      shippingAddress: { address1: p.address.address1, zip: p.address.zip, countryCodeV2: "US" },
       cancelledAt: null,
       displayFinancialStatus: "PAID",
       displayFulfillmentStatus: "FULFILLED",
@@ -244,7 +251,7 @@ function orderExtras(now: Date, s: OrderSpec, o: RawOrder): RawOrderExtras {
     })),
   ];
   return {
-    history: { customer: { id: o.customer!.id, orders: { nodes: [{ id: o.id, createdAt: o.createdAt, cancelledAt: null, displayFinancialStatus: o.displayFinancialStatus ?? "PAID", displayFulfillmentStatus: f ? "FULFILLED" : "UNFULFILLED", disputes: [] }, ...priors].reverse() } } },
+    history: { customer: { id: o.customer!.id, orders: { nodes: [{ id: o.id, name: o.name, createdAt: o.createdAt, clientIp: o.clientIp, shippingAddress: { address1: ship.address1, zip: ship.zip, countryCodeV2: "US" }, cancelledAt: null, displayFinancialStatus: o.displayFinancialStatus ?? "PAID", displayFulfillmentStatus: f ? "FULFILLED" : "UNFULFILLED", disputes: [] }, ...priors].reverse() } } },
     risk: {
       risk: {
         recommendation,
@@ -293,7 +300,8 @@ const SPECS: OrderSpec[] = [
     fulfillment: { shipped: -25, delivered: -21, carrier: "UPS", number: "1Z84A9E70392114586" },
     journey: { days: 6, source: "google" },
     comments: [[-20, "Maya emailed the day after delivery asking how to adjust the hip belt. Replied with the fitting guide."]] },
-  { n: 44, person: "dev", placed: -19, avs: "Y", cvv: "M", ip: "192.0.2.144",
+  // Visa 10.4: Devon's last three earlier orders came from the same IP and address (Compelling Evidence 3.0).
+  { n: 44, person: "dev", placed: -19, avs: "Y", cvv: "M", ip: "192.0.2.144", repeatIp: 3,
     items: [{ title: "Ultralight Tent 2P", sku: "ULT-2P", price: "449.00" }, { title: "Footprint for Ultralight 2P", sku: "ULT-2P-FP", price: "59.00" }],
     fulfillment: { shipped: -18, delivered: -15, carrier: "UPS", number: "1Z84A9E70392209431" },
     journey: { days: 3, source: "google" } },

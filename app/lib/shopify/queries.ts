@@ -118,7 +118,10 @@ export const ORDER_EVIDENCE_QUERY = `#graphql
 // so a missing scope or a field Shopify renames only drops that one part of
 // the pack; the merchant sees which part in the pack ("Not available").
 
-/** The customer's earlier orders, to count paid, fulfilled, undisputed ones. */
+/**
+ * The customer's earlier orders, to count paid, fulfilled, undisputed ones and
+ * to compare their IP and shipping address with the disputed order's (Visa CE 3.0).
+ */
 export const ORDER_HISTORY_QUERY = `#graphql
   query StorePilotOrderHistory($id: ID!) {
     order(id: $id) {
@@ -128,7 +131,10 @@ export const ORDER_HISTORY_QUERY = `#graphql
         orders(first: 100, sortKey: CREATED_AT, reverse: true) {
           nodes {
             id
+            name
             createdAt
+            clientIp
+            shippingAddress { address1 zip countryCodeV2 }
             cancelledAt
             displayFinancialStatus
             displayFulfillmentStatus
