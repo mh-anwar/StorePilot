@@ -11,6 +11,7 @@ import { disputeFromWebhook, type DisputeWebhookPayload } from "../shopify/norma
 import { formatMoney, reasonLabel } from "./evidence";
 import { buildPack, draftEvidence } from "./pack.server";
 import type { RemoteDispute } from "./types";
+import { mergeDisputeUpdate } from "./merge-update";
 
 export interface UpsertResult {
   row: Dispute;
@@ -18,8 +19,6 @@ export interface UpsertResult {
   statusChanged: boolean;
   previousStatus: string | null;
 }
-
-const FINAL_STATUSES: string[] = ["WON", "LOST", "ACCEPTED", "CHARGE_REFUNDED"];
 
 function toRow(remote: RemoteDispute) {
   return {
@@ -58,33 +57,9 @@ export async function upsertDispute(ctx: StoreContext, remote: RemoteDispute, re
       throw error;
     }
   }
-  // Webhook payloads don't carry the evidence id or order name; never blank
-  // out what an earlier GraphQL read filled in. Deliveries can also arrive
-  // late and out of order: an old "needs response" must not reopen a dispute
-  // we already submitted.
-  // Likewise an old "under review" must not reopen a dispute that was already
-  // won, lost, accepted or refunded.
-  const submitted = Boolean(existing.evidenceSentOn);
-  const wasFinal = FINAL_STATUSES.includes(existing.status) || Boolean(existing.finalizedOn);
-  const regressed =
-    (submitted && data.status === "NEEDS_RESPONSE") || (wasFinal && !FINAL_STATUSES.includes(data.status));
-  const row = await prisma.dispute.update({
-    where: { id: existing.id },
-    data: {
-      ...data,
-      status: regressed ? existing.status : data.status,
-      // A dispute's start date never changes, but a webhook without one is
-      // stored as "now". That guess is always later than the real date, so the
-      // earlier of the two is the right one (a later sync can correct it).
-      initiatedAt: data.initiatedAt < existing.initiatedAt ? data.initiatedAt : existing.initiatedAt,
-      evidenceDueBy: data.evidenceDueBy ?? existing.evidenceDueBy,
-      finalizedOn: regressed ? existing.finalizedOn : (data.finalizedOn ?? existing.finalizedOn),
-      evidenceSentOn: data.evidenceSentOn ?? existing.evidenceSentOn,
-      evidenceId: data.evidenceId ?? existing.evidenceId,
-      orderId: data.orderId ?? existing.orderId,
-      orderName: data.orderName ?? existing.orderName,
-    },
-  });
+  // Late, out-of-order or stale deliveries never move a dispute backwards or
+  // blank out what an earlier read filled in (rules in merge-update.ts).
+  const row = await prisma.dispute.update({ where: { id: existing.id }, data: mergeDisputeUpdate(existing, remote) });
   return {
     row,
     created: false,

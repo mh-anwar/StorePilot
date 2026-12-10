@@ -3,7 +3,8 @@
 // startJobWorker() (from entry.server.tsx) polls the Job table every few
 // seconds and drains whatever is due, one job at a time. enqueue callers can
 // kickJobWorker() to start draining at once instead of waiting for the poll.
-// Once an hour it queues the reconcile run and prunes old jobs.
+// Once an hour it queues the reconcile run, prunes old jobs and clears
+// privacy exports older than 30 days.
 //
 // JOBS (env):
 //   unset / "on"  the in-process worker (default)
@@ -16,6 +17,7 @@
 import type { Job } from "@prisma/client";
 import { DISPUTE_PROCESS, runDisputeProcess } from "./dispute-jobs.server";
 import { claimJob, completeJob, extendJob, failJob, JOB_LEASE_MS, newWorkerId, pruneJobs } from "./queue.server";
+import { purgeOldPrivacyExports } from "../gdpr.server";
 import { queueHourlyReconcile, RECONCILE, runReconcile } from "./reconcile.server";
 import { PermanentJobError, type JobHandler } from "./types";
 
@@ -135,6 +137,9 @@ async function hourly(state: WorkerState) {
     await queueHourlyReconcile();
     const pruned = await pruneJobs();
     if (pruned.done || pruned.failed) console.log("[jobs] pruned", JSON.stringify(pruned));
+    // customers/data_request exports are kept 30 days, then cleared (gdpr.server.ts).
+    const exportsPurged = await purgeOldPrivacyExports(new Date());
+    if (exportsPurged) console.log("[gdpr] cleared old data request exports", exportsPurged);
   } catch (error) {
     console.error("[jobs] hourly tasks failed", error);
   }
