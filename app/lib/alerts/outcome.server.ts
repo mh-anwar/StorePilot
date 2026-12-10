@@ -28,6 +28,7 @@ import type { DisputeReason, EvidenceItem } from "../disputes/types";
 import type { Lease } from "../job-lock.server";
 import { disputeUrl, manageLine } from "./deadlines.server";
 import { emailConfigured, sendEmail } from "./email.server";
+import { formatShopDate, shopMonthKey, startOfShopMonth } from "../shop-time";
 
 /** Outcomes older than this are never emailed (a late first sync, a long outage). */
 export const OUTCOME_WINDOW_DAYS = 30;
@@ -60,10 +61,12 @@ export interface OutcomeItem {
 
 export interface OutcomeFacts {
   currencyCode: string;
-  /** Won this calendar year (UTC) since install, in the shop's currency, other currencies apart. */
+  /** Won this calendar year (in the shop's zone) since install, in the shop's currency, other currencies apart. */
   yearCents: number;
   yearOther: CurrencyAmount[];
   year: number;
+  /** The shop's time zone for "decided Jul 5, 2026"; null = UTC. */
+  zone?: string | null;
   /** App Store listing, for the review line. Left out when not set. */
   reviewUrl: string | null;
 }
@@ -119,7 +122,7 @@ export function evidenceGaps(checklist: EvidenceItem[] | undefined | null): Outc
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const onOrder = (orderName: string | null) => (orderName ? `order ${orderName}` : "a dispute with no order");
-const day = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const day = (d: Date, zone?: string | null) => formatShopDate(d, zone);
 
 export function outcomeEmail(shopName: string, shopDomain: string, items: OutcomeItem[], f: OutcomeFacts) {
   const byDate = [...items].sort((a, b) => a.finalizedOn.getTime() - b.finalizedOn.getTime());
@@ -146,7 +149,7 @@ export function outcomeEmail(shopName: string, shopDomain: string, items: Outcom
     lines.push(won.length === 1 ? "Won:" : `Won (${won.length}):`);
     for (const d of won) {
       lines.push(
-        `- You won ${formatMoney(d.amountCents, d.currencyCode)} back on ${onOrder(d.orderName)} (${reasonLabel(d.reason as DisputeReason)}), decided ${day(d.finalizedOn)}.`,
+        `- You won ${formatMoney(d.amountCents, d.currencyCode)} back on ${onOrder(d.orderName)} (${reasonLabel(d.reason as DisputeReason)}), decided ${day(d.finalizedOn, f.zone)}.`,
         `  ${disputeUrl(shopDomain, d.id)}`,
       );
     }
@@ -164,8 +167,8 @@ export function outcomeEmail(shopName: string, shopDomain: string, items: Outcom
     lines.push(lost.length === 1 ? "Lost:" : `Lost (${lost.length}):`);
     for (const d of lost) {
       const decided = d.answered
-        ? `The bank decided for the cardholder on ${day(d.finalizedOn)}, so ${formatMoney(d.amountCents, d.currencyCode)} stays with them.`
-        : `No response reached the bank before the deadline, so it closed as lost on ${day(d.finalizedOn)} and ${formatMoney(d.amountCents, d.currencyCode)} stays with the cardholder.`;
+        ? `The bank decided for the cardholder on ${day(d.finalizedOn, f.zone)}, so ${formatMoney(d.amountCents, d.currencyCode)} stays with them.`
+        : `No response reached the bank before the deadline, so it closed as lost on ${day(d.finalizedOn, f.zone)} and ${formatMoney(d.amountCents, d.currencyCode)} stays with the cardholder.`;
       lines.push(`- ${onOrder(d.orderName).replace(/^./, (c) => c.toUpperCase())} (${reasonLabel(d.reason as DisputeReason)}). ${decided}`);
       if (d.gaps.length) {
         lines.push(`  Weak or missing in the evidence: ${d.gaps.map((g) => `${g.label} (${g.status})`).join(", ")}.`);
@@ -239,7 +242,8 @@ export async function runOutcomeEmails(now = new Date(), opts: { lease?: Lease }
     const ids = items.map((i) => i.id);
 
     // Wins this year since install: earlier ones weren't StorePilot's.
-    const yearStart = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+    const shopYear = Number(shopMonthKey(now, shop.timezone).slice(0, 4));
+    const yearStart = startOfShopMonth(`${shopYear}-01`, shop.timezone);
     const wonThisYear = await prisma.dispute.findMany({
       where: {
         shopId: shop.id,
@@ -254,7 +258,8 @@ export async function runOutcomeEmails(now = new Date(), opts: { lease?: Lease }
       currencyCode: shop.currencyCode,
       yearCents: year.cents,
       yearOther: year.other,
-      year: now.getUTCFullYear(),
+      year: shopYear,
+      zone: shop.timezone,
       reviewUrl,
     });
 

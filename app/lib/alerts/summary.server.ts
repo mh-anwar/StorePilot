@@ -6,24 +6,29 @@
 //
 // Shop.summaryMonth records the last month handled ("YYYY-MM"), so the hourly
 // run sends at most one email per store per month and retries failed sends.
-// Months are calendar months in UTC: the first run after 00:00 UTC on the 1st
-// covers the month before. Like the deadline alerts, each send carries an
+// Months are calendar months in the shop's time zone (UTC when unknown): the
+// first run after midnight on the 1st, shop time, covers the month before. Like the deadline alerts, each send carries an
 // idempotency key (shop + month), so a crash between sending and recording
 // summaryMonth doesn't email the store twice.
 
 import prisma from "../../db.server";
-import { hasAllReminders, planFor, periodKey } from "../billing/plans";
+import { hasAllReminders, planFor } from "../billing/plans";
 import { logActivity } from "../context.server";
 import { moneyWithOthers, sumByCurrency, totalParts, type CurrencyAmount } from "../disputes/money";
 import type { Lease } from "../job-lock.server";
 import { adminAppUrl, manageLine, summaryIdempotencyKey } from "./deadlines.server";
 import { emailConfigured, plural, sendEmail } from "./email.server";
+import { monthLabel, shopMonthKey, startOfShopMonth } from "../shop-time";
 
-export function previousMonth(now: Date): { start: Date; end: Date; key: string; label: string } {
-  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 1, 1));
-  const label = start.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-  return { start, end, key: periodKey(start), label };
+/** The zone furthest ahead of UTC: its month turns first, so no shop's month is missed. */
+const EARLIEST_ZONE = "Pacific/Kiritimati";
+
+/** Last month in the shop's zone (UTC without one): its bounds as instants, key and label. */
+export function previousMonth(now: Date, zone?: string | null): { start: Date; end: Date; key: string; label: string } {
+  const current = shopMonthKey(now, zone);
+  const [y, m] = current.split("-").map(Number);
+  const key = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  return { start: startOfShopMonth(key, zone), end: startOfShopMonth(current, zone), key, label: monthLabel(key, true) };
 }
 
 // Amounts (…Cents) are in the shop's currency only; disputes in other
@@ -160,24 +165,27 @@ export interface SummaryRunResult {
 export async function runMonthlySummaries(now = new Date(), opts: { lease?: Lease } = {}): Promise<SummaryRunResult> {
   const result: SummaryRunResult = { emails: 0, quiet: 0, failures: 0 };
   if (!emailConfigured()) return { ...result, skipped: "email not configured" };
-  const month = previousMonth(now);
+  // Every shop whose month may have turned; each one's own month is checked below.
+  const latest = previousMonth(now, EARLIEST_ZONE);
 
   const shops = await prisma.shop.findMany({
     where: {
       uninstalledAt: null,
       isDemo: false,
       monthlySummary: true,
-      installedAt: { lt: month.end },
-      OR: [{ summaryMonth: null }, { summaryMonth: { lt: month.key } }],
+      installedAt: { lt: now },
+      OR: [{ summaryMonth: null }, { summaryMonth: { lt: latest.key } }],
     },
   });
-  const markDone = (shopId: string) =>
-    // Conditional, so a slower overlapping run can't move it backwards.
-    prisma.shop.updateMany({
-      where: { id: shopId, OR: [{ summaryMonth: null }, { summaryMonth: { lt: month.key } }] },
-      data: { summaryMonth: month.key },
-    });
   for (const shop of shops) {
+    const month = previousMonth(now, shop.timezone);
+    if (shop.installedAt >= month.end || (shop.summaryMonth !== null && shop.summaryMonth >= month.key)) continue;
+    const markDone = (shopId: string) =>
+      // Conditional, so a slower overlapping run can't move it backwards.
+      prisma.shop.updateMany({
+        where: { id: shopId, OR: [{ summaryMonth: null }, { summaryMonth: { lt: month.key } }] },
+        data: { summaryMonth: month.key },
+      });
     if (opts.lease && !(await opts.lease.extend({ ifOlderThanMs: 60_000 }))) {
       result.skipped = "lease lost";
       break;
