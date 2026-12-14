@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { useFetcher } from "react-router";
-import type { ActionResult } from "../lib/action-result";
+import { useEffect, useState } from "react";
+import { useBlocker, useFetcher } from "react-router";
+import type { SettingsActionResult } from "../lib/handlers.server";
 import { Flash } from "./Flash";
 import { formatDate } from "./format";
 import { useAuthedDownload } from "./useAuthedDownload";
@@ -46,23 +46,54 @@ const TOPIC_LABEL: Record<string, string> = {
   "shop/redact": "Shop erasure",
 };
 
+function formFrom(shop: SettingsData["shop"]) {
+  return {
+    supportEmail: shop.supportEmail,
+    refundPolicy: shop.refundPolicy,
+    shippingPolicy: shop.shippingPolicy,
+    minFightAmount: String(shop.minFightAmount),
+    autoDraft: shop.autoDraft,
+    deadlineAlerts: shop.deadlineAlerts,
+    monthlySummary: shop.monthlySummary,
+    alertEmail: shop.alertEmail,
+  };
+}
+
+/** The page remounts after a save (keyed on the saved settings); a keyed fetcher keeps its result across that. */
+const SETTINGS_FETCHER = "settings-form";
+
 export function SettingsView({ data, base }: { data: SettingsData; base: string }) {
-  const fetcher = useFetcher<ActionResult>();
+  const fetcher = useFetcher<SettingsActionResult>({ key: SETTINGS_FETCHER });
   const exportDownload = useAuthedDownload();
-  const [form, setForm] = useState({
-    supportEmail: data.shop.supportEmail,
-    refundPolicy: data.shop.refundPolicy,
-    shippingPolicy: data.shop.shippingPolicy,
-    minFightAmount: String(data.shop.minFightAmount),
-    autoDraft: data.shop.autoDraft,
-    deadlineAlerts: data.shop.deadlineAlerts,
-    monthlySummary: data.shop.monthlySummary,
-    alertEmail: data.shop.alertEmail,
-  });
+  const [form, setForm] = useState(() => formFrom(data.shop));
+  const [confirmReload, setConfirmReload] = useState(false);
+  // "Reload from my store" answers with the published policies: put them in the form,
+  // leaving every other unsaved edit alone (adjust-state-on-new-data, not an effect).
+  const [seenResult, setSeenResult] = useState(fetcher.data);
+  if (fetcher.data !== seenResult) {
+    setSeenResult(fetcher.data);
+    if (fetcher.data && "policies" in fetcher.data) {
+      const { refundPolicy, shippingPolicy } = fetcher.data.policies;
+      setForm((f) => ({ ...f, refundPolicy, shippingPolicy }));
+    }
+  }
   const busy = fetcher.state !== "idle";
   const set = (key: keyof typeof form) => (e: Event) => {
     const value = (e.currentTarget as HTMLInputElement).value;
     setForm((f) => ({ ...f, [key]: value }));
+  };
+  const saving = busy && fetcher.formData?.get("intent") === "save";
+  const dirty = !saving && JSON.stringify(form) !== JSON.stringify(formFrom(data.shop));
+  const leave = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  const reloadPolicies = () => {
+    setConfirmReload(false);
+    fetcher.submit({ intent: "reload_policies" }, { method: "post" });
   };
 
   return (
@@ -90,6 +121,19 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
         Save
       </s-button>
       <s-stack gap="base">
+        {leave.state === "blocked" ? (
+          <s-banner tone="warning" heading="You have unsaved changes">
+            <s-stack gap="small-200">
+              <s-paragraph>Leave this page and lose them, or stay and press Save.</s-paragraph>
+              <s-stack direction="inline" gap="small-200">
+                <s-button onClick={() => leave.reset?.()}>Stay on this page</s-button>
+                <s-button tone="critical" onClick={() => leave.proceed?.()}>
+                  Leave without saving
+                </s-button>
+              </s-stack>
+            </s-stack>
+          </s-banner>
+        ) : null}
         <Flash result={fetcher.data} />
 
         <s-section heading="Policies quoted in responses">
@@ -112,13 +156,33 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
               value={form.shippingPolicy}
               onInput={set("shippingPolicy")}
             />
-            <s-button
-              variant="tertiary"
-              loading={(busy && fetcher.formData?.get("intent") === "reload_policies") || undefined}
-              onClick={() => fetcher.submit({ intent: "reload_policies" }, { method: "post" })}
-            >
-              Reload from my store
-            </s-button>
+            {confirmReload ? (
+              <s-banner tone="warning" heading="Replace these policies with your store's?">
+                <s-stack gap="small-200">
+                  <s-paragraph>
+                    The refund and shipping policy text above is replaced with what your store publishes, so any
+                    wording you changed here is lost. Your other changes stay, and nothing is saved until you press
+                    Save.
+                  </s-paragraph>
+                  <s-stack direction="inline" gap="small-200">
+                    <s-button onClick={reloadPolicies}>Replace with my store&apos;s policies</s-button>
+                    <s-button variant="tertiary" onClick={() => setConfirmReload(false)}>
+                      Cancel
+                    </s-button>
+                  </s-stack>
+                </s-stack>
+              </s-banner>
+            ) : (
+              <s-button
+                variant="tertiary"
+                loading={(busy && fetcher.formData?.get("intent") === "reload_policies") || undefined}
+                onClick={() =>
+                  form.refundPolicy.trim() || form.shippingPolicy.trim() ? setConfirmReload(true) : reloadPolicies()
+                }
+              >
+                Reload from my store
+              </s-button>
+            )}
           </s-stack>
         </s-section>
 

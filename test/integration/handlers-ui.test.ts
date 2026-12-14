@@ -118,6 +118,22 @@ describe("settings", () => {
     expect(shop.minFightAmountCents).toBe(2000);
   });
 
+  it("'Reload from my store' returns the published policies without touching the saved ones", async () => {
+    const ctx = await makeStore();
+    await prisma.shop.update({ where: { id: ctx.shop.id }, data: { refundPolicy: "Our shorter refund text." } });
+    const r = await settingsAction(ctx, settingsPost({ intent: "reload_policies" }));
+    expect(r).toMatchObject({ ok: true, policies: { refundPolicy: expect.any(String) } });
+    expect("policies" in r && r.policies.refundPolicy).not.toBe("Our shorter refund text.");
+    expect((await prisma.shop.findUniqueOrThrow({ where: { id: ctx.shop.id } })).refundPolicy).toBe("Our shorter refund text.");
+
+    // Shopify failing must not wipe them either.
+    ctx.admin.graphql = async () => {
+      throw new Error("Throttled");
+    };
+    expect(await settingsAction(ctx, settingsPost({ intent: "reload_policies" }))).toMatchObject({ ok: false });
+    expect((await prisma.shop.findUniqueOrThrow({ where: { id: ctx.shop.id } })).refundPolicy).toBe("Our shorter refund text.");
+  });
+
   it("rejects bad amounts, overlong addresses and oversized policies", async () => {
     const ctx = await makeStore();
     const save = (f: Record<string, string>) => settingsAction(ctx, settingsPost({ intent: "save", ...f }));

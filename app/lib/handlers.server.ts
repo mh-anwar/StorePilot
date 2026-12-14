@@ -28,7 +28,8 @@ import { emailConfigured, sendEmail } from "./alerts/email.server";
 import { manageLine } from "./alerts/deadlines.server";
 import { PRIVACY_EXPORT_DAYS, privacyRequests } from "./gdpr.server";
 import { isEmail, shouldAskForReview } from "./onboarding";
-import { refreshShopDetails } from "./shop.server";
+import { fetchShop } from "./shopify/api.server";
+import { policiesFromShop } from "./shopify/normalize";
 import { acquireLease, type Lease } from "./job-lock.server";
 import { acceptSmallDisputes, prepareCandidates, prepareDispute, smallAcceptCandidates } from "./disputes/prepare.server";
 import { activePrepareDisputeIds, queuePrepareAll } from "./jobs/dispute-jobs.server";
@@ -409,7 +410,12 @@ export async function settingsLoader(ctx: StoreContext) {
   };
 }
 
-export async function settingsAction(ctx: StoreContext, request: Request): Promise<ActionResult> {
+/** reload_policies answers with the store's published policies for the form; nothing is saved until Save. */
+export type SettingsActionResult =
+  | ActionResult
+  | { ok: true; message: string; policies: { refundPolicy: string; shippingPolicy: string } };
+
+export async function settingsAction(ctx: StoreContext, request: Request): Promise<SettingsActionResult> {
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "save");
   try {
@@ -434,10 +440,15 @@ export async function settingsAction(ctx: StoreContext, request: Request): Promi
         : { ok: false, error: `The test email couldn't be sent (${sent.reason}).` };
     }
     if (intent === "reload_policies") {
-      await prisma.shop.update({ where: { id: ctx.shop.id }, data: { refundPolicy: null, shippingPolicy: null } });
-      const fresh = await prisma.shop.findUniqueOrThrow({ where: { id: ctx.shop.id } });
-      ctx.shop = await refreshShopDetails(fresh, ctx.admin);
-      return { ok: true, message: "Policies reloaded from your store." };
+      // Read the store first and write nothing: if Shopify fails, the saved policies
+      // are untouched, and on success the merchant sees the text in the form (next to
+      // their other unsaved edits) and decides whether to save it.
+      const published = policiesFromShop(await fetchShop(ctx.admin));
+      return {
+        ok: true,
+        message: "Loaded your store's published policies into the form. Press Save to use them in responses.",
+        policies: { refundPolicy: published.refund ?? "", shippingPolicy: published.shipping ?? "" },
+      };
     }
     // Anything else would fall through to a save of an empty form and wipe the settings.
     if (intent !== "save") return { ok: false, error: "Unknown action." };
