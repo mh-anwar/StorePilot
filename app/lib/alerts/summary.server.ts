@@ -17,7 +17,7 @@ import { logActivity } from "../context.server";
 import { moneyWithOthers, sumByCurrency, totalParts, type CurrencyAmount } from "../disputes/money";
 import type { Lease } from "../job-lock.server";
 import { adminAppUrl, manageLine, summaryIdempotencyKey } from "./deadlines.server";
-import { emailConfigured, plural, sendEmail } from "./email.server";
+import { emailConfigured, emailFailureText, plural, sendEmail } from "./email.server";
 import { monthLabel, shopMonthKey, startOfShopMonth } from "../shop-time";
 
 /** The zone furthest ahead of UTC: its month turns first, so no shop's month is missed. */
@@ -63,7 +63,7 @@ export async function summarize(
     prisma.dispute.count({ where: { shopId, evidenceSentOn: inMonth } }),
     prisma.dispute.findMany({
       where: { shopId, finalizedOn: inMonth, status: { in: ["WON", "LOST"] } },
-      select: { status: true, amountCents: true, currencyCode: true, evidenceSentOn: true },
+      select: { status: true, amountCents: true, currencyCode: true, evidenceSentOn: true, decision: true },
     }),
     // Still answerable: not past its deadline, not sent, not accepted.
     prisma.dispute.count({
@@ -79,7 +79,8 @@ export async function summarize(
   ]);
   const won = finalized.filter((d) => d.status === "WON");
   const lost = finalized.filter((d) => d.status === "LOST");
-  const unanswered = lost.filter((d) => !d.evidenceSentOn);
+  // Accepted on purpose (decision ACCEPT) isn't "without a response": the merchant chose not to fight.
+  const unanswered = lost.filter((d) => !d.evidenceSentOn && d.decision !== "ACCEPT");
   const openedSum = sumByCurrency(opened, currencyCode);
   const wonSum = sumByCurrency(won, currencyCode);
   const unansweredSum = sumByCurrency(unanswered, currencyCode);
@@ -205,8 +206,9 @@ export async function runMonthlySummaries(now = new Date(), opts: { lease?: Leas
       if (sent.permanent) {
         // A rejected address won't start working by itself; don't retry it every hour all month.
         await markDone(shop.id);
-        await logActivity(shop.id, "alerted", `Couldn't email the ${month.label} summary to ${to} (${sent.reason}).`, {
+        await logActivity(shop.id, "alerted", `Couldn't email the ${month.label} summary to ${to}: ${emailFailureText(sent)}.`, {
           actor: "system",
+          meta: { reason: sent.reason },
         });
       }
       continue;

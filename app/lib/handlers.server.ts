@@ -24,7 +24,7 @@ import { parseInboxQuery } from "./disputes/inbox-query";
 import { aiAvailable } from "./disputes/draft/ai.server";
 import { aiTrialFlags } from "./disputes/draft/ai-trial.server";
 import { messageOf, PlanLimitError, UserFacingError } from "./errors";
-import { emailConfigured, sendEmail } from "./alerts/email.server";
+import { emailConfigured, emailFailureText, sendEmail } from "./alerts/email.server";
 import { manageLine } from "./alerts/deadlines.server";
 import { PRIVACY_EXPORT_DAYS, privacyRequests } from "./gdpr.server";
 import { isEmail, shouldAskForReview } from "./onboarding";
@@ -183,7 +183,7 @@ export async function inboxAction(ctx: StoreContext, request: Request): Promise<
     }
     return { ok: false, error: "Unknown action." };
   } catch (error) {
-    return { ok: false, error: messageOf(error) };
+    return { ok: false, error: messageOf(error, { intent, shop: ctx.shop.domain }) };
   }
 }
 
@@ -284,6 +284,10 @@ export async function detailAction(ctx: StoreContext, id: string, request: Reque
       return r.code === "plan_limit" ? { ok: false, error: r.error, code: "plan_limit" } : { ok: false, error: r.error };
     }
     if (SERIALIZED_INTENTS.has(intent)) {
+      // Another store's dispute id must not take (and so block) this dispute's claim.
+      if (!(await prisma.dispute.count({ where: { id, shopId: ctx.shop.id } }))) {
+        return { ok: false, error: "That dispute doesn't exist in this store." };
+      }
       claim = await acquireLease(submitClaimName(id), { ttlMs: SUBMIT_CLAIM_TTL_MS });
       if (!claim) return { ok: false, error: BUSY_MESSAGE };
       const held = claim;
@@ -303,7 +307,7 @@ export async function detailAction(ctx: StoreContext, id: string, request: Reque
     }
     return await runDetailIntent(ctx, id, intent, form);
   } catch (error) {
-    return { ok: false, error: messageOf(error) };
+    return { ok: false, error: messageOf(error, { intent, shop: ctx.shop.domain, disputeId: id }) };
   } finally {
     if (renew) clearInterval(renew);
     if (claim) await claim.release().catch((error) => console.error(`[submit] releasing the claim on ${id} failed`, error));
@@ -325,6 +329,7 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
       case "draft": {
         try {
           const draft = await draftEvidence(ctx, id);
+          if (draft.aiFallback) return { ok: true, message: `Draft v${draft.version} ready. ${draft.aiFallback}` };
           return { ok: true, message: `Draft v${draft.version} ready (${draft.source === "AI" ? "written by Claude" : "template"}).` };
         } catch (error) {
           // Drafting builds the pack first when there is none, which can hit the plan limit.
@@ -378,7 +383,7 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
         return { ok: false, error: "Unknown action." };
     }
   } catch (error) {
-    return { ok: false, error: messageOf(error) };
+    return { ok: false, error: messageOf(error, { intent, shop: ctx.shop.domain, disputeId: id }) };
   }
 }
 
@@ -440,9 +445,10 @@ export async function settingsAction(ctx: StoreContext, request: Request): Promi
           manageLine(ctx.shop.domain),
         ].join("\n"),
       });
-      return sent.sent
-        ? { ok: true, message: `Test email sent to ${to}. If it isn't in your inbox in a few minutes, check spam.` }
-        : { ok: false, error: `The test email couldn't be sent (${sent.reason}).` };
+      if (sent.sent) return { ok: true, message: `Test email sent to ${to}. If it isn't in your inbox in a few minutes, check spam.` };
+      // The provider's own text goes to the log, not the banner.
+      console.warn(`[test_email] ${ctx.shop.domain}: ${sent.reason}`);
+      return { ok: false, error: `The test email couldn't be sent: ${emailFailureText(sent)}.` };
     }
     if (intent === "reload_policies") {
       // Read the store first and write nothing: if Shopify fails, the saved policies
@@ -494,7 +500,7 @@ export async function settingsAction(ctx: StoreContext, request: Request): Promi
     });
     return { ok: true, message: "Settings saved." };
   } catch (error) {
-    return { ok: false, error: messageOf(error) };
+    return { ok: false, error: messageOf(error, { intent, shop: ctx.shop.domain }) };
   }
 }
 

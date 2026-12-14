@@ -44,7 +44,7 @@ async function decided(
   shopId: string,
   status: "WON" | "LOST",
   finalizedDaysAgo: number,
-  extra: { orderName?: string; amountCents?: number; evidenceSentOn?: Date | null; assessment?: string } = {},
+  extra: { orderName?: string; amountCents?: number; evidenceSentOn?: Date | null; assessment?: string; decision?: string; submitted?: boolean } = {},
 ) {
   n++;
   return prisma.dispute.create({
@@ -62,6 +62,11 @@ async function decided(
       evidenceSentOn: extra.evidenceSentOn === undefined ? ago(finalizedDaysAgo + 62) : extra.evidenceSentOn,
       finalizedOn: ago(finalizedDaysAgo),
       assessment: extra.assessment,
+      decision: extra.decision,
+      // A StorePilot draft that went to the bank: the win is "with StorePilot".
+      drafts: extra.submitted
+        ? { create: { version: 1, source: "TEMPLATE", fields: "{}", submittedAt: ago(finalizedDaysAgo + 62) } }
+        : undefined,
     },
   });
 }
@@ -83,7 +88,7 @@ describe("outcome emails", () => {
   it("sends wins and losses in one digest, once", async () => {
     process.env.SHOPIFY_APP_STORE_URL = "https://apps.shopify.com/storepilot";
     const s = await shop();
-    const won = await decided(s.id, "WON", 2, { orderName: "#1041", amountCents: 12_900 });
+    const won = await decided(s.id, "WON", 2, { orderName: "#1041", amountCents: 12_900, submitted: true });
     const lost = await decided(s.id, "LOST", 1, { orderName: "#1050", assessment });
 
     expect(await runOutcomeEmails(NOW)).toEqual({ emails: 1, failures: 0 });
@@ -108,6 +113,22 @@ describe("outcome emails", () => {
     expect(outbox).toHaveLength(1);
   });
 
+  it("doesn't call a dispute the merchant accepted unanswered, or tell them off for it", async () => {
+    const s = await shop();
+    await decided(s.id, "LOST", 1, { orderName: "#1060", evidenceSentOn: null, decision: "ACCEPT", assessment });
+    await decided(s.id, "LOST", 2, { orderName: "#1061", evidenceSentOn: null });
+
+    expect(await runOutcomeEmails(NOW)).toMatchObject({ emails: 1 });
+    const lines = outbox[0].text.split("\n");
+    const accepted = lines.find((l) => l.includes("#1060"));
+    const ignored = lines.find((l) => l.includes("#1061"));
+    expect(accepted).toContain("You chose not to fight this one");
+    expect(ignored).toContain("No response reached the bank");
+    // One prevention tip (the ignored one's), no evidence gaps for the accepted one.
+    expect(outbox[0].text.match(/Next time:/g)).toHaveLength(1);
+    expect(outbox[0].text).not.toContain("Weak or missing");
+  });
+
   it("skips outcomes decided before install or more than 30 days ago", async () => {
     const s = await shop("recent.myshopify.com", 10);
     const beforeInstall = await decided(s.id, "WON", 12);
@@ -122,10 +143,12 @@ describe("outcome emails", () => {
     expect(await emailed(tooOld.id)).toBeNull();
 
     // A win decided after install is emailed, and the old one isn't added to it or to the year total.
-    const fresh = await decided(s.id, "WON", 1, { amountCents: 2_000 });
+    // A win answered outside StorePilot (no submitted draft) is emailed but not "with StorePilot".
+    const fresh = await decided(s.id, "WON", 1, { amountCents: 2_000, submitted: true });
+    const elsewhere = await decided(s.id, "WON", 1, { amountCents: 3_000 });
     expect(await runOutcomeEmails(NOW)).toMatchObject({ emails: 1 });
     expect(outbox[0].text).toMatch(/so far: \$20\.00\./);
-    expect(outbox[0].idempotencyKey).toBe(outcomeIdempotencyKey(s.id, [fresh.id], "owner@example.com"));
+    expect(outbox[0].idempotencyKey).toBe(outcomeIdempotencyKey(s.id, [fresh.id, elsewhere.id], "owner@example.com"));
   });
 
   it("never mails outcomes from the first import", async () => {

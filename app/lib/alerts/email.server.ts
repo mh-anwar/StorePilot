@@ -27,7 +27,31 @@ export interface EmailMessage {
 export type EmailResult =
   | { sent: true; id?: string; duplicate?: boolean }
   // permanent: retrying the same message won't help (bad address, rejected content).
-  | { sent: false; reason: string; permanent?: boolean };
+  // reason is the provider's raw text: for logs and activity meta, never shown to merchants
+  // (emailFailureText words it for them).
+  | { sent: false; reason: string; permanent?: boolean; problem?: EmailProblem };
+/**
+ * What went wrong, for the merchant: their address was refused, our email
+ * account is misconfigured (key revoked, sender not verified), or the service
+ * didn't answer. Left out, it follows `permanent`.
+ */
+export type EmailProblem = "address" | "config" | "unavailable";
+
+export function emailProblem(r: { permanent?: boolean; problem?: EmailProblem }): EmailProblem {
+  return r.problem ?? (r.permanent ? "address" : "unavailable");
+}
+
+/** A failed send in the merchant's words, saying whether trying again helps. Starts lower case. */
+export function emailFailureText(r: { permanent?: boolean; problem?: EmailProblem }): string {
+  switch (emailProblem(r)) {
+    case "address":
+      return "the email service refused the address. Check the alert address in Settings; sending to the same address again won't help";
+    case "config":
+      return "StorePilot's email service isn't set up correctly right now. It's on our side, so there's nothing to change in your settings; we'll keep trying";
+    default:
+      return "our email service didn't respond. Try again in a few minutes";
+  }
+}
 export type EmailTransport = (message: EmailMessage) => Promise<EmailResult>;
 
 let override: EmailTransport | null = null;
@@ -94,7 +118,7 @@ export function setEmailSleep(fn: ((ms: number) => Promise<void>) | null) {
 export const resendTransport: EmailTransport = async (message) => {
   const key = process.env.RESEND_API_KEY;
   const from = process.env.ALERTS_FROM_EMAIL;
-  if (!key || !from) return { sent: false, reason: "email not configured" };
+  if (!key || !from) return { sent: false, reason: "email not configured", problem: "config" };
   const headers: Record<string, string> = { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
   if (message.idempotencyKey) headers["Idempotency-Key"] = message.idempotencyKey.slice(0, 256);
   const body = JSON.stringify({
@@ -130,7 +154,8 @@ export const resendTransport: EmailTransport = async (message) => {
     // 400/422: validation (bad address and the like). 401/403 are server
     // config problems, not the message, so they stay retryable.
     const permanent = res.status === 400 || res.status === 422;
-    return { sent: false, reason: `resend ${res.status}: ${detail}`, permanent };
+    const problem: EmailProblem = permanent ? "address" : res.status === 401 || res.status === 403 ? "config" : "unavailable";
+    return { sent: false, reason: `resend ${res.status}: ${detail}`, permanent, problem };
   }
 };
 
@@ -138,6 +163,7 @@ export async function sendEmail(message: EmailMessage): Promise<EmailResult> {
   try {
     return await (override ?? resendTransport)({ ...message, html: message.html ?? textToHtml(message.text) });
   } catch (error) {
-    return { sent: false, reason: error instanceof Error ? error.message : String(error) };
+    // Timeouts and network errors: the service didn't answer.
+    return { sent: false, reason: error instanceof Error ? error.message : String(error), problem: "unavailable" };
   }
 }

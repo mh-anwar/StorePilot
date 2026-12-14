@@ -126,6 +126,7 @@ describe("reasonHistory", () => {
         h({ status: "LOST" }),
         h({ status: "UNDER_REVIEW" }),
         h({ status: "LOST", evidenceSentOn: null }), // not answered
+        h({ status: "LOST", evidenceSentOn: null, decision: "ACCEPT" }), // accepted on purpose: not "didn't answer"
         h({ status: "NEEDS_RESPONSE", evidenceSentOn: null }), // not answered, open
         h({ status: "WON", reason: "FRAUDULENT" }), // other reason
       ],

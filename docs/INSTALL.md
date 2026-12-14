@@ -122,7 +122,7 @@ distributed; Shopify doesn't allow Billing API charges from custom-distribution 
 | `ALERTS_FROM_EMAIL` | with Resend | Sender address on a domain verified in Resend, e.g. `StorePilot <alerts@yourdomain.com>` |
 | `DEADLINE_ALERTS` | no | `off` stops the built-in hourly alert run |
 | `CRON_SECRET` | no | Enables `GET/POST /cron/deadlines` (with `Authorization: Bearer <secret>`) to trigger an alert run from an outside scheduler. If a run is already going it answers `200 {"skipped":"locked"}` and sends nothing |
-| `JOBS` | no | `off` stops the built-in background worker (jobs wait in the database until it is back on); `inline` runs each webhook's job before answering, for debugging |
+| `JOBS` | no | `off` stops the built-in background worker (jobs wait in the database until it is back on); `inline` runs each webhook's job before answering, for debugging (the worker then only picks up retries and the hourly tasks) |
 
 ### Deadline alerts
 
@@ -160,7 +160,10 @@ within a few seconds, retries failures with backoff (30 s, 1 min, 2 min, 4 min,
 then gives up), and picks a job up again if the server died mid-run. Once an hour
 it also re-reads every open or under-review dispute, so a won or lost decision
 still shows up if its webhook never arrived. `/healthz` shows how many jobs are
-waiting and how late the oldest one is.
+waiting and how late the oldest one is, and `alerts.overdue`: deadline emails owed
+for over two hours (the email provider refusing us, a revoked key, a stopped
+scheduler). Point an uptime monitor at `/healthz?strict=1`, which answers 503 while
+any are overdue; the platform health check stays on plain `/healthz`.
 
 ## Updating
 

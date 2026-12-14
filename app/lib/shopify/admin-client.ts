@@ -40,6 +40,8 @@ export interface GraphqlAdminLike {
  */
 export function isThrottled(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
+  // @shopify/shopify-app-react-router rethrows every failed HTTP call (429 included) as a Response.
+  if (typeof Response !== "undefined" && error instanceof Response) return error.status === 429;
   const e = error as { name?: string; body?: unknown; details?: unknown };
   if (e.name === "HttpThrottlingError") return true;
   try {

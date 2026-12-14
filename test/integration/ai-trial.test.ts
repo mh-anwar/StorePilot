@@ -94,14 +94,19 @@ it("two drafts at once use the trial once", async () => {
 });
 
 it.each([
-  ["an API error", () => { throw new Error("overloaded"); }],
-  ["a refusal", () => ({ stop_reason: "refusal", parsed_output: parsed })],
-  ["a rejected draft", () => ({ stop_reason: "end_turn", parsed_output: { ...parsed, rebuttalLetter: "Refund of 999.99 was [insert date]." } })],
-])("gives the trial back when Claude fails with %s", async (_, fail) => {
+  ["an API error", () => { throw new Error("overloaded"); }, /isn't available right now/],
+  ["a refusal", () => ({ stop_reason: "refusal", parsed_output: parsed }), /didn't pass/],
+  ["a rejected draft", () => ({ stop_reason: "end_turn", parsed_output: { ...parsed, rebuttalLetter: "Refund of 999.99 was [insert date]." } }), /didn't pass/],
+])("gives the trial back when Claude fails with %s, and says so on the draft", async (_, fail, why) => {
   const parse = stubClaude(fail);
   const { ctx, open } = await store("free");
   const draft = await draftEvidence(ctx, open[0].id);
   expect(draft.source).toBe("TEMPLATE");
+  // The merchant sees why it's a template and that Redraft tries Claude again.
+  expect(draft.aiFallback).toMatch(why);
+  expect(draft.aiFallback).toMatch(/Press Redraft to try Claude again \(your free Claude draft wasn't used\)/);
+  const view = await detailLoader(await reload(ctx), open[0].id);
+  expect((view as { drafts: Array<{ notes: string[] }> }).drafts[0].notes[0]).toBe(draft.aiFallback);
   expect(await usedAt(ctx.shop.id)).toBeNull();
   expect(await detailLoader(await reload(ctx), open[0].id)).toMatchObject({ aiTrialAvailable: true, aiTrialUsed: false });
 

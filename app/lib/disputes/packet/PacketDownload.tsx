@@ -15,6 +15,20 @@ export function attachHrefFor(href: string): string {
   return href.replace(/\/packet\.pdf$/, "/attach-packet");
 }
 
+/**
+ * What to show when the download fails. The packet route answers its own
+ * refusals in short plain text ("Dispute not found"); anything else (a gateway's
+ * HTML error page, a JSON blob) is never put on the page.
+ */
+export async function downloadErrorText(res: Response): Promise<string> {
+  const type = res.headers.get("Content-Type") ?? "";
+  const body = type.startsWith("text/plain") ? (await res.text().catch(() => "")).trim() : "";
+  if (body && body.length <= 200 && !/[<>{}]/.test(body)) return body.endsWith(".") ? body : `${body}.`;
+  if (res.status === 401 || res.status === 403) return "Your session with Shopify ran out. Reload the page and try again.";
+  if (res.status === 404 || res.status === 410) return "This packet isn't available. Reload the page to see the dispute as it is now.";
+  return "The packet couldn't be made just now. Try again in a moment.";
+}
+
 export function PacketDownload({ href }: { href: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +55,10 @@ export function PacketDownload({ href }: { href: string }) {
     setError(null);
     try {
       const res = await fetch(href, { headers: { Accept: "application/pdf" } });
-      if (!res.ok) throw new Error((await res.text().catch(() => "")) || `The server answered ${res.status}.`);
+      if (!res.ok) {
+        setError(await downloadErrorText(res));
+        return;
+      }
       const blob = await res.blob();
       const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "evidence.pdf";
       const url = URL.createObjectURL(blob);
@@ -53,7 +70,8 @@ export function PacketDownload({ href }: { href: string }) {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
-      setError(`${e instanceof Error ? e.message : "Something went wrong."} Try again in a moment.`);
+      console.error("[packet] download failed", e);
+      setError("The packet couldn't be downloaded. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
@@ -64,10 +82,14 @@ export function PacketDownload({ href }: { href: string }) {
     setAttachResult(null);
     try {
       const res = await fetch(attachHref, { method: "POST", headers: { Accept: "application/json" } });
-      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+      if (!res.ok) {
+        setAttachResult({ ok: false, error: await downloadErrorText(res) });
+        return;
+      }
       setAttachResult((await res.json()) as Result);
     } catch (e) {
-      setAttachResult({ ok: false, error: `${e instanceof Error ? e.message : "Something went wrong."} Try again in a moment.` });
+      console.error("[packet] attach failed", e);
+      setAttachResult({ ok: false, error: "StorePilot couldn't be reached. Check your connection and try again." });
     } finally {
       setAttaching(false);
     }

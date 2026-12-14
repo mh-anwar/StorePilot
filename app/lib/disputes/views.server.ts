@@ -201,7 +201,7 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
     } else if (r.status === "LOST") {
       lost++;
       addAmount(lostMoney, r.amountCents, r.currencyCode, cur);
-      if (!r.evidenceSentOn) {
+      if (!r.evidenceSentOn && r.decision !== "ACCEPT") {
         unanswered++;
         addAmount(unansweredMoney, r.amountCents, r.currencyCode, cur);
       }
@@ -422,6 +422,7 @@ export async function disputeBenchmark(ctx: StoreContext, reason: string): Promi
         initiatedAt: true,
         finalizedOn: true,
         evidenceSentOn: true,
+        decision: true,
         assessment: true,
       },
     }),

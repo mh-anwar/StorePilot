@@ -110,5 +110,9 @@ describe("lost without a response", () => {
     const fought = await dashboardStats(ctx);
     expect(fought.lost).toBe(1);
     expect(fought.unanswered).toBe(0);
+
+    // Accepted on purpose and nothing sent: the merchant chose not to fight, nobody missed it.
+    await prisma.dispute.update({ where: { id: lost.id }, data: { evidenceSentOn: null, decision: "ACCEPT" } });
+    expect((await dashboardStats(ctx)).unanswered).toBe(0);
   });
 });

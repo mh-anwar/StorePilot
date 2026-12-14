@@ -1,12 +1,13 @@
 // Deadline alert emails end to end: who gets them, when, and that a rerun
 // never sends the same stage twice.
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { runDeadlineAlerts } from "../../app/lib/alerts/deadlines.server";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ALERTS_FAILING_PREFIX, alertHealth, runDeadlineAlerts } from "../../app/lib/alerts/deadlines.server";
 import { setEmailTransport, type EmailMessage } from "../../app/lib/alerts/email.server";
 import { decide } from "../../app/lib/disputes/pack.server";
 import { syncDisputes } from "../../app/lib/disputes/sync.server";
 import { settingsAction } from "../../app/lib/handlers.server";
 import { loader as cronLoader } from "../../app/routes/cron.deadlines";
+import { loader as healthLoader } from "../../app/routes/healthz";
 import { prisma, resetDb } from "../helpers/db";
 import { makeStore, NOW } from "../helpers/store";
 
@@ -28,6 +29,7 @@ beforeEach(async () => {
   });
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   setEmailTransport(null);
   delete process.env.CRON_SECRET;
 });
@@ -145,6 +147,41 @@ describe("deadline alerts", () => {
     expect(await prisma.dispute.count({ where: { shopId: ctx.shop.id, alertStage: { not: null } } })).toBe(0);
   });
 
+  it("tells the merchant once and flags /healthz when alerts keep failing for hours", async () => {
+    const ctx = await growthStore();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    setEmailTransport(async () => ({ sent: false, reason: "resend 403: invalid_api_key", problem: "config" }));
+    const failing = () =>
+      prisma.activity.findMany({ where: { shopId: ctx.shop.id, message: { startsWith: ALERTS_FAILING_PREFIX } } });
+
+    // Just arrived: the next run may still send it, nothing to say yet.
+    await prisma.dispute.updateMany({ where: { shopId: ctx.shop.id }, data: { createdAt: new Date(NOW.getTime() - 30 * 60_000) } });
+    await runDeadlineAlerts(NOW);
+    expect(await failing()).toHaveLength(0);
+    expect(await alertHealth(NOW)).toEqual({ configured: true, overdue: 0, shops: 0 });
+
+    // Owed for three hours and still failing: one activity line, not one an hour.
+    await prisma.dispute.updateMany({ where: { shopId: ctx.shop.id }, data: { createdAt: new Date(NOW.getTime() - 3 * 3_600_000) } });
+    await runDeadlineAlerts(NOW);
+    await runDeadlineAlerts(new Date(NOW.getTime() + 3_600_000));
+    const notes = await failing();
+    expect(notes).toHaveLength(1);
+    expect(notes[0].message).toMatch(/nothing to change in your settings/);
+    expect(notes[0].message).not.toContain("resend");
+    const health = await alertHealth(NOW);
+    expect(health).toMatchObject({ configured: true, shops: 1 });
+    expect(health.overdue).toBeGreaterThan(0);
+
+    const probe = await healthLoader({ request: new Request("http://app.test/healthz?strict=1"), params: {}, context: {} } as never);
+    expect(probe.status).toBe(503);
+    expect(await probe.json()).toMatchObject({ ok: false, alerts: { overdue: health.overdue } });
+
+    // Once they go out, nothing is owed.
+    setEmailTransport(async () => ({ sent: true }));
+    await runDeadlineAlerts(NOW);
+    expect(await alertHealth(NOW)).toMatchObject({ overdue: 0 });
+  });
+
   it("settings turn alerts off and validate the address", async () => {
     const ctx = await growthStore();
     const form = (f: Record<string, string>) =>
@@ -187,8 +224,14 @@ describe("test email from settings", () => {
 
   it("explains why when it can't send", async () => {
     const ctx = await growthStore();
-    setEmailTransport(async () => ({ sent: false, reason: "resend 403" }));
-    expect(await settingsAction(ctx, testEmail())).toMatchObject({ ok: false, error: expect.stringContaining("resend 403") });
+    // The provider's raw text stays in the log; the banner says what to do.
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    setEmailTransport(async () => ({ sent: false, reason: 'resend 422: {"name":"validation_error"}', permanent: true, problem: "address" }));
+    const refused = await settingsAction(ctx, testEmail());
+    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("Check the alert address in Settings") });
+    expect(JSON.stringify(refused)).not.toContain("resend");
+    setEmailTransport(async () => ({ sent: false, reason: "The operation was aborted due to timeout", problem: "unavailable" }));
+    expect(await settingsAction(ctx, testEmail())).toMatchObject({ ok: false, error: expect.stringContaining("Try again in a few minutes") });
     setEmailTransport(null);
     const saved = process.env.RESEND_API_KEY;
     delete process.env.RESEND_API_KEY;

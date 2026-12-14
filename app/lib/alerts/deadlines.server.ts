@@ -19,6 +19,7 @@
 // which costs the merchant more than a duplicate would.
 
 import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import prisma from "../../db.server";
 import { hasAllReminders, planAlertStage, planFor, type Plan } from "../billing/plans";
 import { logActivity } from "../context.server";
@@ -26,7 +27,7 @@ import { formatMoney, reasonLabel } from "../disputes/evidence";
 import type { DisputeReason } from "../disputes/types";
 import { alertStage, deadlinePhrase, dueByText, hoursLeft } from "../disputes/deadline";
 import type { Lease } from "../job-lock.server";
-import { emailConfigured, sendEmail } from "./email.server";
+import { emailConfigured, emailFailureText, sendEmail } from "./email.server";
 
 /** A link into the embedded app. /admin/apps/<client id> redirects to it in the new admin. */
 export function adminAppUrl(shopDomain: string, path = ""): string {
@@ -176,12 +177,89 @@ async function disputesInFlight(shopId: string): Promise<Set<string>> {
   return ids;
 }
 
+/**
+ * An alert counts as overdue when the dispute reached a stage the plan emails
+ * about this long ago and that stage still isn't recorded. Runs are hourly and
+ * an arrival email waits at most ARRIVAL_WAIT_MS, so two hours means the
+ * emails really aren't going out (provider down, key revoked, scheduler not
+ * running), not that the next run simply hasn't come yet.
+ */
+export const OVERDUE_AFTER_MS = 2 * 60 * 60 * 1000;
+
+/** True when this dispute's alert has been owed for over OVERDUE_AFTER_MS. */
+export function alertOverdue(
+  plan: Plan,
+  d: { evidenceDueBy: Date | null; createdAt: Date; alertStage: number | null },
+  now: Date,
+): boolean {
+  const then = new Date(now.getTime() - OVERDUE_AFTER_MS);
+  if (d.createdAt > then) return false;
+  return planAlertStage(plan, alertStage(d.evidenceDueBy, then), d.alertStage) !== null;
+}
+
+/** Answerable disputes, on every plan; shared by the run and the health check. */
+function answerableWhere(now: Date) {
+  return {
+    status: "NEEDS_RESPONSE",
+    evidenceSentOn: null,
+    redactedAt: null,
+    evidenceDueBy: { gt: now },
+    OR: [{ decision: null }, { decision: { not: "ACCEPT" } }],
+  } satisfies Prisma.DisputeWhereInput;
+}
+
+export interface AlertHealth {
+  /** Email sending is configured on this server (without it nothing is owed). */
+  configured: boolean;
+  /** Deadline alerts owed for over two hours, across every shop. */
+  overdue: number;
+  /** How many shops those belong to. */
+  shops: number;
+}
+
+/**
+ * For /healthz: are deadline alerts actually going out? Counts only, no shop
+ * names. Measured from what's owed, so it catches every cause (the provider
+ * refusing us, a revoked key, a scheduler that stopped) on any instance.
+ */
+export async function alertHealth(now = new Date()): Promise<AlertHealth> {
+  if (!emailConfigured()) return { configured: false, overdue: 0, shops: 0 };
+  const rows = await prisma.dispute.findMany({
+    where: {
+      ...answerableWhere(now),
+      shop: {
+        uninstalledAt: null,
+        isDemo: false,
+        deadlineAlerts: true,
+        OR: [{ alertEmail: { not: null } }, { email: { not: null } }],
+      },
+    },
+    select: { shopId: true, evidenceDueBy: true, createdAt: true, alertStage: true, shop: { select: { plan: true } } },
+  });
+  const shops = new Set<string>();
+  let overdue = 0;
+  for (const r of rows) {
+    if (!alertOverdue(planFor(r.shop.plan), r, now)) continue;
+    overdue++;
+    shops.add(r.shopId);
+  }
+  return { configured: true, overdue, shops: shops.size };
+}
+
+/** The activity line a merchant sees when their deadline alerts have been failing for a while. */
+export const ALERTS_FAILING_PREFIX = "Deadline alert emails aren't going out";
+/** At most one such line per shop in this window. */
+const FAILING_NOTICE_EVERY_MS = 24 * 60 * 60 * 1000;
+
 export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease } = {}): Promise<AlertRunResult> {
   const result: AlertRunResult = { shops: 0, emails: 0, disputes: 0, failures: 0 };
   if (!emailConfigured()) return { ...result, skipped: "email not configured" };
 
+  // What can still be answered; shops with none are skipped in the shop query itself.
+  const answerable = answerableWhere(now);
   const shops = await prisma.shop.findMany({
-    where: { uninstalledAt: null, isDemo: false, deadlineAlerts: true },
+    where: { uninstalledAt: null, isDemo: false, deadlineAlerts: true, disputes: { some: answerable } },
+    select: { id: true, domain: true, name: true, plan: true, alertEmail: true, email: true, timezone: true },
   });
   for (const shop of shops) {
     // Keep the lease alive on long runs; stop if another instance took it over.
@@ -196,14 +274,7 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
     result.shops++;
 
     const open = await prisma.dispute.findMany({
-      where: {
-        shopId: shop.id,
-        status: "NEEDS_RESPONSE",
-        evidenceSentOn: null,
-        redactedAt: null,
-        evidenceDueBy: { gt: now },
-        OR: [{ decision: null }, { decision: { not: "ACCEPT" } }],
-      },
+      where: { shopId: shop.id, ...answerable },
       // Only what the email needs: the pack itself (customer data) stays in the database.
       select: {
         id: true,
@@ -222,6 +293,7 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
       },
     });
     const items: AlertItem[] = [];
+    let overdue = false;
     let inFlight: Set<string> | null = null;
     for (const d of open) {
       const hours = hoursLeft(d.evidenceDueBy, now);
@@ -236,6 +308,7 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
           continue;
         }
       }
+      overdue ||= alertOverdue(plan, d, now);
       items.push({
         id: d.id,
         orderName: d.orderName,
@@ -266,10 +339,29 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
         // summary: record the stages and say so in the activity log once,
         // instead of retrying (and warning) every hour until the next stage.
         await recordStages();
-        await logActivity(shop.id, "alerted", `Couldn't email a deadline alert to ${to} (${sent.reason}).`, {
+        await logActivity(shop.id, "alerted", `Couldn't email a deadline alert to ${to}: ${emailFailureText(sent)}.`, {
           actor: "system",
-          meta: { disputes: items.map((i) => i.id) },
+          meta: { disputes: items.map((i) => i.id), reason: sent.reason },
         });
+      } else if (overdue) {
+        // Failing for hours (the provider down, our key revoked): retried every
+        // hour, but the merchant should know not to count on the email. Once a day.
+        const recent = await prisma.activity.count({
+          where: {
+            shopId: shop.id,
+            kind: "alerted",
+            message: { startsWith: ALERTS_FAILING_PREFIX },
+            createdAt: { gt: new Date(now.getTime() - FAILING_NOTICE_EVERY_MS) },
+          },
+        });
+        if (!recent) {
+          await logActivity(
+            shop.id,
+            "alerted",
+            `${ALERTS_FAILING_PREFIX}: ${emailFailureText(sent)}. StorePilot keeps trying every hour; until then, check your open disputes and their deadlines here.`,
+            { actor: "system", meta: { disputes: items.map((i) => i.id), reason: sent.reason } },
+          );
+        }
       }
       continue;
     }
