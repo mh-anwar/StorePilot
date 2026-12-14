@@ -104,8 +104,8 @@ at your server, then install it on your store. You don't need the Shopify CLI.
 | Plan | Price | |
 |---|---|---|
 | Free | $0 | 3 evidence packs a month, template drafts plus one free draft written by Claude, email when a dispute arrives and 1 day before its deadline |
-| Growth | $29/mo | 30 packs a month, Claude writes every response (pays for itself with one win over $29), email when a dispute arrives and 7, 3 and 1 day before its deadline |
-| Pro | $79/mo | Unlimited, Claude writes every response with a stronger model, drafts written as soon as a dispute arrives, email when a dispute arrives and 7, 3 and 1 day before its deadline |
+| Growth | $29/mo | 30 packs a month, Claude drafts your responses, with the template if Claude is unavailable (one win over $29 a month covers it), email when a dispute arrives and 7, 3 and 1 day before its deadline |
+| Pro | $79/mo | Unlimited, Claude drafts with a stronger model (template if Claude is unavailable), drafts written as soon as a dispute arrives, email when a dispute arrives and 7, 3 and 1 day before its deadline |
 
 Billed through Shopify with a 7-day trial.
 

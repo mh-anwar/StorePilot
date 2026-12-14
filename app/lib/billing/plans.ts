@@ -66,8 +66,8 @@ export const PLANS: Record<PlanKey, Plan> = {
     insights: true,
     features: [
       "30 evidence packs a month",
-      "Claude writes every response",
-      "Pays for itself with one win over $29",
+      "Claude drafts your responses (template if Claude is unavailable)",
+      "One win over $29 a month covers it",
       ALL_ALERTS_FEATURE,
       INSIGHTS_FEATURE,
     ],
@@ -84,7 +84,7 @@ export const PLANS: Record<PlanKey, Plan> = {
     insights: true,
     features: [
       "Unlimited evidence packs",
-      "Claude writes every response, with a stronger model",
+      "Claude drafts with a stronger model (template if Claude is unavailable)",
       "Packs drafted the moment a dispute arrives",
       ALL_ALERTS_FEATURE,
       INSIGHTS_FEATURE,

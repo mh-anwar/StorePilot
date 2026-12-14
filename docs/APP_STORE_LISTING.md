@@ -32,13 +32,13 @@ Evidence packs and drafted responses for every dispute. You review and submit. N
 ## App details
 
 <!-- listing:details max=500 -->
-Most small stores lose chargebacks because nobody answers in time. The evidence sits on five admin pages and the deadline is short. StorePilot gathers it for you the moment a dispute opens: payment checks, tracking and delivery scans, refunds, the customer's past orders and your policies. It tells you whether the dispute is worth fighting and drafts a response written for that reason code. You add your own notes, edit anything and press submit. Flat monthly price, so you keep what you win.
+Most small stores lose chargebacks because nobody answers in time. The evidence sits on five admin pages and the deadline is short. StorePilot gathers it for you in one click: payment checks, tracking and delivery scans, refunds, the customer's past orders and your policies. It tells you whether the dispute is worth fighting and drafts a response written for that reason code. You add your own notes, edit anything and press submit. Flat monthly price, so you keep what you win.
 <!-- /listing -->
 
 ## Feature list
 
 <!-- listing:features max=80 each -->
-- Evidence pack built from your Shopify data the moment a dispute opens
+- Evidence pack built from your Shopify data in one click
 - Fight-or-accept recommendation with the reasons spelled out
 - Response drafted for the dispute's reason code, plus every bank field
 - Nothing goes to the bank until you review it and press submit
@@ -65,8 +65,8 @@ Most small stores lose chargebacks because nobody answers in time. The evidence 
 | Plan | Price | Bullets |
 |---|---|---|
 | Free | Free | 3 evidence packs a month · Fight-or-accept recommendation · Template drafts, plus one free draft written by Claude · Email when a dispute arrives and 1 day before its deadline |
-| Growth | $29/month, 7-day trial | 30 evidence packs a month · Claude writes every response · Pays for itself with one win over $29 · Email when a dispute arrives and 7, 3 and 1 day before its deadline |
-| Pro | $79/month, 7-day trial | Unlimited evidence packs · Claude writes every response, with a stronger model · Drafted the moment a dispute arrives · Email when a dispute arrives and 7, 3 and 1 day before its deadline |
+| Growth | $29/month, 7-day trial | 30 evidence packs a month · Claude drafts your responses (template if Claude is unavailable) · One win over $29 a month covers it · Email when a dispute arrives and 7, 3 and 1 day before its deadline |
+| Pro | $79/month, 7-day trial | Unlimited evidence packs · Claude drafts with a stronger model (template if Claude is unavailable) · Drafted the moment a dispute arrives · Email when a dispute arrives and 7, 3 and 1 day before its deadline |
 
 Keep these in step with `app/lib/billing/plans.ts` (`test/unit/listing.test.ts` checks the prices,
 the email bullet and the Claude bullet of each plan).

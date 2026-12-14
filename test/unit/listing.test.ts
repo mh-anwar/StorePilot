@@ -79,7 +79,7 @@ describe("Plan feature text", () => {
     for (const p of Object.values(PLANS)) for (const f of p.features) expect(f).not.toMatch(/haiku|sonnet|opus/i);
   });
 
-  it("says Growth pays for itself at its own price", () => {
-    expect(PLANS.growth.features).toContain(`Pays for itself with one win over $${PLANS.growth.priceUsd}`);
+  it("says Growth pays for itself at its own monthly price", () => {
+    expect(PLANS.growth.features).toContain(`One win over $${PLANS.growth.priceUsd} a month covers it`);
   });
 });

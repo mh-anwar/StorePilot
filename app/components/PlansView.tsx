@@ -74,7 +74,6 @@ export function PlansView({ data, base }: { data: PlansData; base: string }) {
                 <s-stack gap="base">
                   <s-heading>{plan.priceUsd === 0 ? "$0" :`$${plan.priceUsd} / month`}</s-heading>
                   {plan.priceUsd ? <s-text color="subdued">7-day free trial</s-text> : null}
-                  {key === "growth" ? <s-badge tone="info">Most stores choose this</s-badge> : null}
                   <s-unordered-list>
                     {plan.features.map((f) => (
                       <s-list-item key={f}>{f}</s-list-item>
