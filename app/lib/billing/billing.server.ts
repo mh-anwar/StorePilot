@@ -6,7 +6,7 @@ import type { Shop } from "@prisma/client";
 import prisma from "../../db.server";
 import { logActivity } from "../context.server";
 import type { AdminClient } from "../shopify/admin-client";
-import { ACTIVE_SUBSCRIPTIONS_QUERY } from "../shopify/queries";
+import { ACTIVE_SUBSCRIPTIONS_QUERY, ALL_SUBSCRIPTIONS_QUERY } from "../shopify/queries";
 import { formatShopDate } from "../shop-time";
 import { isPlanKey, PLANS, planKeyFromName, TRIAL_DAYS, type PlanKey } from "./plans";
 
@@ -90,15 +90,6 @@ export function trialDaysLeft(firstPaid: Date | null, now = new Date(), trialDay
 // are ones the merchant never approved, PENDING/ACCEPTED not running yet).
 const RAN_STATUSES = new Set(["ACTIVE", "CANCELLED", "FROZEN"]);
 
-export const ALL_SUBSCRIPTIONS_QUERY = `#graphql
-  query StorePilotAllSubscriptions {
-    currentAppInstallation {
-      allSubscriptions(first: 50, sortKey: CREATED_AT) {
-        nodes { name status createdAt }
-      }
-    }
-  }
-`;
 
 /**
  * When this store first went on a paid plan, or null if it never has: the

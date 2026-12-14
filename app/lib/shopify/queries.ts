@@ -304,3 +304,14 @@ export const DISPUTE_EVIDENCE_ATTACH_FILE = `#graphql
     }
   }
 `;
+
+/** Every subscription this install has had (billing.server firstPaidAt: one trial per store). */
+export const ALL_SUBSCRIPTIONS_QUERY = `#graphql
+  query StorePilotAllSubscriptions {
+    currentAppInstallation {
+      allSubscriptions(first: 50, sortKey: CREATED_AT) {
+        nodes { name status createdAt }
+      }
+    }
+  }
+`;

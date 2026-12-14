@@ -18,6 +18,8 @@ export default defineConfig({
       SHOPIFY_API_SECRET: "e2e-client-secret",
       SHOPIFY_APP_URL: "https://storepilot.test",
       BILLING_TEST_MODE: "true",
+      // Webhooks run their job inside the request, so each step sees its result.
+      JOBS: "inline",
     },
     globalSetup: ["test/setup/global-db.ts"],
     setupFiles: ["test/e2e/setup-fetch.ts"],

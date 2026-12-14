@@ -98,6 +98,7 @@ export class FakeShopify {
         data: {
           currentAppInstallation: {
             activeSubscriptions: this.subscriptions.filter((s) => s.status === "ACTIVE"),
+            allSubscriptions: { nodes: this.subscriptions.map(({ name, status, createdAt }) => ({ name, status, createdAt })) },
             oneTimePurchases: { edges: [], pageInfo: { hasNextPage: false, endCursor: null } },
           },
         },
