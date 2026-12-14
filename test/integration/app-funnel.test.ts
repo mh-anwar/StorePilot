@@ -56,7 +56,7 @@ it("groups real installs into weekly cohorts with each activation step", async (
   await activity(a.id, "pack_built", at(wk, 2));
   await activity(a.id, "submitted", at(wk, 3));
   // Synced, email but one policy missing; pack too late; submission only on the draft.
-  const b = await shop({ installedAt: at(wk, 3), lastSyncedAt: at(wk, 3), supportEmail: "b@b.test", refundPolicy: "x" });
+  const b = await shop({ installedAt: at(wk, 3), lastSyncedAt: at(wk, 3), supportEmail: "b@b.test", shippingPolicy: "x" }); // no refund policy: setup not complete
   await activity(b.id, "pack_built", at(wk, 3 + 31));
   const bd = await dispute(b.id);
   await prisma.evidenceDraft.create({ data: { disputeId: bd.id, version: 1, source: "TEMPLATE", fields: "{}", submittedAt: at(wk, 5) } });
