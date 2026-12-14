@@ -129,3 +129,17 @@ it("doesn't claim anything for intents that don't write to Shopify", async () =>
   expect(await detailAction(ctx, d.id, post({ intent: "save", uncategorizedText: "Edited" }))).toMatchObject({ ok: true });
   expect(await detailAction(ctx, d.id, post({ intent: "fight" }))).toMatchObject({ ok: true });
 });
+
+it("checks the store before touching this dispute's submit or prepare claim", async () => {
+  const { d } = await openDispute();
+  const other = await makeStore({ plan: "pro", domain: "other-store.myshopify.com" });
+  // Claims held: a request that reached for them first would answer "busy".
+  await acquireLease(submitClaimName(d.id), { holder: "this-store" });
+  await acquireLease(`prepare:${d.id}`, { holder: "this-store" });
+  for (const intent of ["submit", "prepare"]) {
+    expect(await detailAction(other, d.id, post({ intent, uncategorizedText: "Letter" }))).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/doesn't exist in this store/),
+    });
+  }
+});

@@ -283,6 +283,10 @@ export async function detailAction(ctx: StoreContext, id: string, request: Reque
       return r.code === "plan_limit" ? { ok: false, error: r.error, code: "plan_limit" } : { ok: false, error: r.error };
     }
     if (SERIALIZED_INTENTS.has(intent)) {
+      // Another store's dispute id must not take (and so block) this dispute's claim.
+      if (!(await prisma.dispute.count({ where: { id, shopId: ctx.shop.id } }))) {
+        return { ok: false, error: "That dispute doesn't exist in this store." };
+      }
       claim = await acquireLease(submitClaimName(id), { ttlMs: SUBMIT_CLAIM_TTL_MS });
       if (!claim) return { ok: false, error: BUSY_MESSAGE };
       const held = claim;

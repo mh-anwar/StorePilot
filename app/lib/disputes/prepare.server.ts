@@ -35,6 +35,10 @@ export type PrepareOutcome =
  * caller has to tell apart are returned.
  */
 export async function prepareDispute(ctx: StoreContext, id: string): Promise<PrepareOutcome> {
+  // Only this store's disputes: another store's id must not take (and so block) the claim.
+  if (!(await prisma.dispute.count({ where: { id, shopId: ctx.shop.id } }))) {
+    return { ok: false, error: "That dispute doesn't exist in this store.", code: "missing" };
+  }
   // Taken before the dispute is read, so a request that waited out another
   // prepare sees its draft.
   const claim = await acquireLease(prepareClaimName(id), { ttlMs: PREPARE_CLAIM_TTL_MS });
