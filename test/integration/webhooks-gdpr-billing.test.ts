@@ -135,11 +135,15 @@ describe("privacy webhooks", () => {
     const { ctx } = await storeWithPack();
     await markUninstalled(ctx.shop.domain); // Shopify only sends shop/redact after an uninstall.
     await prisma.session.create({ data: { id: "offline_y", shop: ctx.shop.domain, state: "", accessToken: "t" } });
+    // Jobs name the shop without a relation; an app-wide job (no shop) stays.
+    await prisma.job.create({ data: { kind: "dispute.process", shopId: ctx.shop.id, payload: '{"shopifyId":"x"}' } });
+    await prisma.job.create({ data: { kind: "reconcile" } });
     await handleCompliance("shop/redact", ctx.shop.domain, { shop_domain: ctx.shop.domain });
     expect(await prisma.shop.count()).toBe(0);
     expect(await prisma.dispute.count()).toBe(0);
     expect(await prisma.evidenceDraft.count()).toBe(0);
     expect(await prisma.session.count()).toBe(0);
+    expect(await prisma.job.findMany({ select: { kind: true } })).toEqual([{ kind: "reconcile" }]);
     expect(await prisma.gdprRequest.count({ where: { topic: "shop/redact" } })).toBe(1);
   });
 
@@ -157,8 +161,15 @@ describe("privacy webhooks", () => {
       billingAddress: { address1: "x" }, shippingAddress: { address1: "y" }, lineItems: [],
       payment: { gateway: null, cardBrand: "Visa", last4: "4242", avsResultCode: "Y", cvvResultCode: "M", browserIp: "192.0.2.1" },
       fulfillments: [], refunds: [], policies: { refund: null, shipping: null, terms: null },
+      customerHistory: {
+        priorOrders: 3, priorGoodOrders: 3, priorDisputed: 0, priorRefunded: 0, firstOrderAt: null, sampled: 3,
+        recent: [{ name: "#0998", createdAt: "2026-01-02", good: true, sameIp: true, sameShippingAddress: true }],
+      },
     });
     expect(s.customer).toMatchObject({ firstName: null, email: null, ordersCount: 2 });
+    // The counts stay; the list of the customer's other orders goes.
+    expect(s.customerHistory).toMatchObject({ priorOrders: 3, priorGoodOrders: 3 });
+    expect(JSON.stringify(s)).not.toContain("#0998");
     expect(s.payment).toMatchObject({ avsResultCode: "Y", browserIp: null });
   });
 });

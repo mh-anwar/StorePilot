@@ -170,6 +170,9 @@ export function scrubSnapshot(s: OrderSnapshot): OrderSnapshot {
     journey: s.journey
       ? { ...s.journey, firstVisit: null, lastVisit: null }
       : s.journey,
+    // The counts stay (they're the pack's score); the list of the customer's
+    // other orders (names, dates, same-IP/address matches) goes.
+    customerHistory: s.customerHistory ? { ...s.customerHistory, recent: undefined } : s.customerHistory,
   };
 }
 
@@ -278,6 +281,8 @@ export async function handleShopRedact(shopDomain: string, delivery: ComplianceD
   if (shop) {
     disputes = await prisma.dispute.count({ where: { shopId: shop.id } });
     await prisma.shop.delete({ where: { id: shop.id } }); // cascades
+    // Job rows name the shop without a relation (app-wide jobs have none), so no cascade.
+    await prisma.job.deleteMany({ where: { shopId: shop.id } });
   }
   await prisma.session.deleteMany({ where: { shop: shopDomain } });
   await prisma.gdprRequest.deleteMany({ where: { shopDomain } });
