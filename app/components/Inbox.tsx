@@ -29,6 +29,8 @@ export interface InboxData {
   q: string;
   stats: DashboardStats;
   rows: InboxRow[];
+  /** The list stopped at its cap; total is the tab's size (null when searching). */
+  capped?: { total: number | null } | null;
   activity: Array<{ id: string; kind: string; message: string; disputeId: string | null; createdAt: string }>;
   setup: SetupInput;
   firstDispute: FirstDispute | null;
@@ -214,6 +216,15 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
               ) : null}
             </s-stack>
           </s-box>
+          {data.capped ? (
+            <s-box paddingInline="base" paddingBlockEnd="base">
+              <s-text color="subdued">
+                {data.capped.total === null
+                  ? `Showing the first ${rows.length} matches. Add another word to narrow the search, or use Export CSV.`
+                  : `Showing the latest ${rows.length} of ${data.capped.total}. Search to find an older one, or use Export CSV for all of them.`}
+              </s-text>
+            </s-box>
+          ) : null}
           {rows.length === 0 ? (
             <s-box padding="large-200">
               <s-stack alignItems="center" gap="small-200">

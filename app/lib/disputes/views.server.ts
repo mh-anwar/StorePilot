@@ -19,8 +19,8 @@ import {
 } from "./stats";
 import { addAmount, type CurrencyAmount, type MoneyTotal } from "./money";
 import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
-import { assessmentOf, draftView, packsUsed, snapshotOf } from "./records.server";
-import type { DisputeReason } from "./types";
+import { assessmentOf, draftView, packsUsed, parseJson, snapshotOf } from "./records.server";
+import type { DisputeReason, OrderSnapshot } from "./types";
 import { pickMostUrgent } from "../onboarding";
 
 export type { InboxTab };
@@ -47,32 +47,53 @@ export interface InboxRow {
   hasDraft: boolean;
 }
 
+/** The most rows the inbox shows at once; search and Export CSV reach the rest. */
+export const INBOX_ROW_CAP = 200;
+
+/** Columns the inbox table shows. The pack JSON is read only to search customer names. */
+const INBOX_SELECT = {
+  id: true,
+  shopifyId: true,
+  orderName: true,
+  reason: true,
+  type: true,
+  status: true,
+  amountCents: true,
+  currencyCode: true,
+  initiatedAt: true,
+  evidenceDueBy: true,
+  evidenceSentOn: true,
+  redactedAt: true,
+  score: true,
+  recommendation: true,
+  decision: true,
+  _count: { select: { drafts: true } },
+} as const;
+
+/** Customer name and email from a stored evidence pack, for search. */
+function customerOf(snapshot: string | null) {
+  const customer = parseJson<OrderSnapshot>(snapshot)?.customer;
+  return {
+    customerName: [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
+    customerEmail: customer?.email,
+  };
+}
+
 export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q = ""): Promise<InboxRow[]> {
   const searching = q.trim() !== "";
-  const found = await prisma.dispute.findMany({
-    where: { shopId: ctx.shop.id, ...statusWhere(tab) },
-    orderBy: tab === "open" ? [{ evidenceDueBy: "asc" }] : [{ initiatedAt: "desc" }],
-    include: { _count: { select: { drafts: true } } },
+  const where = { shopId: ctx.shop.id, ...statusWhere(tab) };
+  const orderBy = tab === "open" ? [{ evidenceDueBy: "asc" as const }] : [{ initiatedAt: "desc" as const }];
+  let rows;
+  if (searching) {
     // Customer names live in the evidence pack JSON, so search filters in memory
     // over a wider window than the plain list shows.
-    take: searching ? 2000 : 200,
-  });
-  const rows = searching
-    ? found
-        .filter((r) => {
-          const customer = snapshotOf(r)?.customer;
-          return matchesSearch(
-            {
-              orderName: r.orderName,
-              customerName: [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
-              customerEmail: customer?.email,
-              shopifyId: r.shopifyId,
-            },
-            q,
-          );
-        })
-        .slice(0, 200)
-    : found;
+    const wide = await prisma.dispute.findMany({ where, orderBy, select: { ...INBOX_SELECT, snapshot: true }, take: 2000 });
+    rows = wide
+      .filter((r) => matchesSearch({ orderName: r.orderName, shopifyId: r.shopifyId, ...customerOf(r.snapshot) }, q))
+      .slice(0, INBOX_ROW_CAP);
+  } else {
+    rows = await prisma.dispute.findMany({ where, orderBy, select: INBOX_SELECT, take: INBOX_ROW_CAP });
+  }
   const now = new Date();
   return rows.map((r) => ({
     id: r.id,
@@ -100,27 +121,38 @@ export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q 
  * Scoped to ctx.shop like every other read here; capped well above any
  * real store's volume.
  */
+/** How many disputes a tab holds, asked only when the inbox list hit INBOX_ROW_CAP. */
+export async function countDisputes(ctx: StoreContext, tab: InboxTab): Promise<number> {
+  return prisma.dispute.count({ where: { shopId: ctx.shop.id, ...statusWhere(tab) } });
+}
+
 export async function exportDisputes(ctx: StoreContext, tab: InboxTab = "all", q = ""): Promise<CsvDispute[]> {
+  const searching = q.trim() !== "";
   const rows = await prisma.dispute.findMany({
     where: { shopId: ctx.shop.id, ...statusWhere(tab) },
     orderBy: [{ initiatedAt: "desc" }],
+    // Only the CSV's columns; the pack JSON only when searching customer names.
+    select: {
+      shopifyId: true,
+      orderName: true,
+      type: true,
+      reason: true,
+      networkReasonCode: true,
+      status: true,
+      amountCents: true,
+      currencyCode: true,
+      initiatedAt: true,
+      evidenceDueBy: true,
+      evidenceSentOn: true,
+      finalizedOn: true,
+      decision: true,
+      score: true,
+      snapshot: searching,
+    },
     take: 10_000,
   });
-  const searching = q.trim() !== "";
   return rows
-    .filter((r) => {
-      if (!searching) return true;
-      const customer = snapshotOf(r)?.customer;
-      return matchesSearch(
-        {
-          orderName: r.orderName,
-          customerName: [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
-          customerEmail: customer?.email,
-          shopifyId: r.shopifyId,
-        },
-        q,
-      );
-    })
+    .filter((r) => !searching || matchesSearch({ orderName: r.orderName, shopifyId: r.shopifyId, ...customerOf(r.snapshot ?? null) }, q))
     .map((r) => ({
       shopifyId: r.shopifyId,
       orderName: r.orderName,

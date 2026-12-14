@@ -11,11 +11,13 @@ import { syncDisputes } from "./disputes/sync.server";
 import { csvFilename, disputesCsv } from "./disputes/csv";
 import { lockedReason } from "./disputes/deadline";
 import {
+  countDisputes,
   dashboardStats,
   disputeBenchmark,
   disputeDetail,
   exportDisputes,
   firstDisputeToAnswer,
+  INBOX_ROW_CAP,
   listDisputes,
   recentActivity,
   submittedResponses,
@@ -56,6 +58,8 @@ export async function inboxLoader(ctx: StoreContext, request: Request) {
     q,
     stats,
     rows,
+    /** Set when the list stopped at INBOX_ROW_CAP: how many the tab holds (null when searching). */
+    capped: rows.length >= INBOX_ROW_CAP ? { total: q ? null : await countDisputes(ctx, tab) } : null,
     activity,
     /** The "Answer this one first" card; null when nothing open can still be answered. */
     firstDispute,
