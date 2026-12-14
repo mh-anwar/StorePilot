@@ -333,6 +333,8 @@ export async function privacyRequests(shopDomain: string) {
     where: { shopDomain },
     orderBy: { createdAt: "desc" },
     take: 20,
+    // Not payload or result: a data request's result is the customer's whole export.
+    select: { id: true, topic: true, status: true, createdAt: true },
   });
   return rows.map((r) => ({
     id: r.id,
