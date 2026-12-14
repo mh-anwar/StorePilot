@@ -19,6 +19,7 @@
 // which costs the merchant more than a duplicate would.
 
 import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import prisma from "../../db.server";
 import { hasAllReminders, planAlertStage, planFor, type Plan } from "../billing/plans";
 import { logActivity } from "../context.server";
@@ -180,8 +181,17 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
   const result: AlertRunResult = { shops: 0, emails: 0, disputes: 0, failures: 0 };
   if (!emailConfigured()) return { ...result, skipped: "email not configured" };
 
+  // What can still be answered; shops with none are skipped in the shop query itself.
+  const answerable = {
+    status: "NEEDS_RESPONSE",
+    evidenceSentOn: null,
+    redactedAt: null,
+    evidenceDueBy: { gt: now },
+    OR: [{ decision: null }, { decision: { not: "ACCEPT" } }],
+  } satisfies Prisma.DisputeWhereInput;
   const shops = await prisma.shop.findMany({
-    where: { uninstalledAt: null, isDemo: false, deadlineAlerts: true },
+    where: { uninstalledAt: null, isDemo: false, deadlineAlerts: true, disputes: { some: answerable } },
+    select: { id: true, domain: true, name: true, plan: true, alertEmail: true, email: true, timezone: true },
   });
   for (const shop of shops) {
     // Keep the lease alive on long runs; stop if another instance took it over.
@@ -196,14 +206,7 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
     result.shops++;
 
     const open = await prisma.dispute.findMany({
-      where: {
-        shopId: shop.id,
-        status: "NEEDS_RESPONSE",
-        evidenceSentOn: null,
-        redactedAt: null,
-        evidenceDueBy: { gt: now },
-        OR: [{ decision: null }, { decision: { not: "ACCEPT" } }],
-      },
+      where: { shopId: shop.id, ...answerable },
       // Only what the email needs: the pack itself (customer data) stays in the database.
       select: {
         id: true,
