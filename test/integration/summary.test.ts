@@ -67,6 +67,14 @@ describe("monthly summary", () => {
     expect(outbox).toHaveLength(1);
   });
 
+  it("doesn't count a dispute the merchant accepted as lost without a response", async () => {
+    const { lost } = await storeWithDecember("growth");
+    await prisma.dispute.update({ where: { id: lost.id }, data: { decision: "ACCEPT" } });
+    expect(await runMonthlySummaries(RUN_AT)).toMatchObject({ emails: 1 });
+    expect(outbox[0].text).toContain("- Lost: 1");
+    expect(outbox[0].text).not.toContain("without a response");
+  });
+
   it("uses the shop's own calendar month", async () => {
     expect(previousMonth(new Date("2031-01-01T02:00:00Z"), "Asia/Tokyo")).toMatchObject({
       key: "2030-12",

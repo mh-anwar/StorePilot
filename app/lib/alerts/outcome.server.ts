@@ -23,8 +23,8 @@ import prisma from "../../db.server";
 import { logActivity } from "../context.server";
 import { formatMoney, reasonLabel } from "../disputes/evidence";
 import { moneyWithOthers, sumByCurrency, type CurrencyAmount } from "../disputes/money";
-import { assessmentOf } from "../disputes/records.server";
-import type { DisputeReason, EvidenceItem } from "../disputes/types";
+import { parseJson } from "../disputes/records.server";
+import type { Assessment, DisputeReason, EvidenceItem } from "../disputes/types";
 import type { Lease } from "../job-lock.server";
 import { disputeUrl, manageLine } from "./deadlines.server";
 import { emailConfigured, sendEmail } from "./email.server";
@@ -55,6 +55,11 @@ export interface OutcomeItem {
   finalizedOn: Date;
   /** Whether a response reached the bank (Dispute.evidenceSentOn). */
   answered: boolean;
+  /**
+   * The merchant chose not to fight it (Dispute.decision ACCEPT) and sent nothing.
+   * Not "nobody answered": accepting is a fair choice, so no prevention tip either.
+   */
+  accepted?: boolean;
   /** Weak or missing evidence items from the stored assessment, most important first. */
   gaps: Array<{ key: string; label: string; status: "weak" | "missing" }>;
 }
@@ -166,6 +171,13 @@ export function outcomeEmail(shopName: string, shopDomain: string, items: Outcom
   if (lost.length) {
     lines.push(lost.length === 1 ? "Lost:" : `Lost (${lost.length}):`);
     for (const d of lost) {
+      if (d.accepted) {
+        lines.push(
+          `- ${onOrder(d.orderName).replace(/^./, (c) => c.toUpperCase())} (${reasonLabel(d.reason as DisputeReason)}). You chose not to fight this one; it closed on ${day(d.finalizedOn, f.zone)} and ${formatMoney(d.amountCents, d.currencyCode)} stays with the cardholder.`,
+          `  ${disputeUrl(shopDomain, d.id)}`,
+        );
+        continue;
+      }
       const decided = d.answered
         ? `The bank decided for the cardholder on ${day(d.finalizedOn, f.zone)}, so ${formatMoney(d.amountCents, d.currencyCode)} stays with them.`
         : `No response reached the bank before the deadline, so it closed as lost on ${day(d.finalizedOn, f.zone)} and ${formatMoney(d.amountCents, d.currencyCode)} stays with the cardholder.`;
@@ -181,7 +193,24 @@ export function outcomeEmail(shopName: string, shopDomain: string, items: Outcom
   return { subject, text: lines.join("\n") };
 }
 
-function toItem(d: Dispute): OutcomeItem {
+/** Only what toItem reads: the order snapshot and other JSON stay in the database. */
+const OUTCOME_SELECT = {
+  id: true,
+  status: true,
+  orderName: true,
+  reason: true,
+  amountCents: true,
+  currencyCode: true,
+  finalizedOn: true,
+  evidenceSentOn: true,
+  decision: true,
+  assessment: true,
+} as const;
+type OutcomeRow = Pick<Dispute, keyof typeof OUTCOME_SELECT>;
+
+function toItem(d: OutcomeRow): OutcomeItem {
+  const answered = Boolean(d.evidenceSentOn);
+  const accepted = !answered && d.decision === "ACCEPT";
   return {
     id: d.id,
     status: d.status === "WON" ? "WON" : "LOST",
@@ -190,8 +219,9 @@ function toItem(d: Dispute): OutcomeItem {
     amountCents: d.amountCents,
     currencyCode: d.currencyCode,
     finalizedOn: d.finalizedOn!,
-    answered: Boolean(d.evidenceSentOn),
-    gaps: d.status === "LOST" ? evidenceGaps(assessmentOf(d)?.checklist) : [],
+    answered,
+    accepted,
+    gaps: d.status === "LOST" && !accepted ? evidenceGaps(parseJson<Assessment>(d.assessment)?.checklist) : [],
   };
 }
 
@@ -236,6 +266,7 @@ export async function runOutcomeEmails(now = new Date(), opts: { lease?: Lease }
         finalizedOn: { gt: after, lte: now },
       },
       orderBy: { finalizedOn: "asc" },
+      select: OUTCOME_SELECT,
     });
     if (!rows.length) continue;
     const items = rows.map(toItem);

@@ -63,7 +63,7 @@ export async function summarize(
     prisma.dispute.count({ where: { shopId, evidenceSentOn: inMonth } }),
     prisma.dispute.findMany({
       where: { shopId, finalizedOn: inMonth, status: { in: ["WON", "LOST"] } },
-      select: { status: true, amountCents: true, currencyCode: true, evidenceSentOn: true },
+      select: { status: true, amountCents: true, currencyCode: true, evidenceSentOn: true, decision: true },
     }),
     // Still answerable: not past its deadline, not sent, not accepted.
     prisma.dispute.count({
@@ -79,7 +79,8 @@ export async function summarize(
   ]);
   const won = finalized.filter((d) => d.status === "WON");
   const lost = finalized.filter((d) => d.status === "LOST");
-  const unanswered = lost.filter((d) => !d.evidenceSentOn);
+  // Accepted on purpose (decision ACCEPT) isn't "without a response": the merchant chose not to fight.
+  const unanswered = lost.filter((d) => !d.evidenceSentOn && d.decision !== "ACCEPT");
   const openedSum = sumByCurrency(opened, currencyCode);
   const wonSum = sumByCurrency(won, currencyCode);
   const unansweredSum = sumByCurrency(unanswered, currencyCode);

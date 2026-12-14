@@ -129,6 +129,8 @@ export const BENCHMARK_MIN_DECIDED = 20;
 
 export interface HistoryRow extends OutcomeRow {
   evidenceSentOn: Date | string | null;
+  /** The merchant's call (FIGHT | ACCEPT); an accepted loss isn't "didn't answer". */
+  decision?: string | null;
   /** The stored assessment's checklist (only key, label, status are read). */
   checklist?: Array<{ key: string; label: string; status: string }> | null;
 }
@@ -154,7 +156,7 @@ export interface ReasonHistory {
   pending: number;
   /** 0..100 of answered won + lost, null when none decided. */
   winRate: number | null;
-  /** Lost without any evidence sent. */
+  /** Lost without any evidence sent, not counting ones the merchant chose to accept. */
   unansweredLost: number;
   /** Answered and won, in the shop's currency; other currencies apart (never added together). */
   recoveredCents: number;
@@ -183,7 +185,7 @@ export function reasonHistory(rows: HistoryRow[], reason: string, currency = "")
   for (const r of rows) {
     if (r.reason !== reason) continue;
     if (!r.evidenceSentOn) {
-      if (r.status === "LOST") h.unansweredLost++;
+      if (r.status === "LOST" && r.decision !== "ACCEPT") h.unansweredLost++;
       continue;
     }
     h.answered++;
