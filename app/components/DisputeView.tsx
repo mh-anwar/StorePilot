@@ -1,8 +1,8 @@
 // Dispute detail: the recommendation, the evidence pack, the response editor
 // and the history. Nothing reaches the bank until the merchant confirms.
 
-import { useMemo, useState } from "react";
-import { useFetcher } from "react-router";
+import { useEffect, useMemo, useState } from "react";
+import { useBlocker, useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import { FIELD_LABELS, fieldLimit, TEXT_FIELDS } from "../lib/disputes/evidence-input";
 import { NOTES_LIMIT } from "../lib/disputes/draft/template";
@@ -152,6 +152,30 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
     return TEXT_FIELDS.filter((k) => keys.has(k));
   }, [d.reason, fields, showAll]);
 
+  // Leaving with unsaved edits asks first: in-app links (breadcrumb, app nav,
+  // "Answer the next one") through the router, closing or reloading the tab
+  // through the browser. Saved edits reload into the editor, so a successful
+  // save clears this.
+  const unsaved = editable && (dirty || notes.trim() !== savedNotes.trim());
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) => unsaved && currentLocation.pathname !== nextLocation.pathname,
+  );
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    // Saved (or undone) while the question was up: nothing left to warn about.
+    if (!unsaved) blocker.reset();
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [blocker, unsaved]);
+
   const run = (intent: string, withFields = false) =>
     fetcher.submit({ intent, ...(withFields ? normalizeForSubmit(fields) : {}) }, { method: "post" });
 
@@ -178,6 +202,25 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
       ) : null}
 
       <s-stack gap="base">
+        {blocker.state === "blocked" ? (
+          <s-banner tone="warning" heading="You have unsaved changes">
+            <s-stack gap="small-200">
+              <s-text>
+                {dirty
+                  ? "Your edits to the response aren't saved. Leave anyway, or stay and press Save draft."
+                  : "Your notes for the bank aren't saved. Leave anyway, or stay and press Save notes."}
+              </s-text>
+              <s-stack direction="inline" gap="small-200">
+                <s-button variant="primary" onClick={() => blocker.reset()}>
+                  Stay on this page
+                </s-button>
+                <s-button tone="critical" onClick={() => blocker.proceed()}>
+                  Leave without saving
+                </s-button>
+              </s-stack>
+            </s-stack>
+          </s-banner>
+        ) : null}
         <Flash result={fetcher.data} base={base} />
         <StatusBanner data={data} base={base} />
         {editable && data.outOfPacks && !fetcher.data ? (
