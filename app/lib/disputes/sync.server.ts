@@ -11,7 +11,7 @@ import { disputeFromWebhook, type DisputeWebhookPayload } from "../shopify/norma
 import { formatMoney, reasonLabel } from "./evidence";
 import { prepareDispute } from "./prepare.server";
 import type { RemoteDispute } from "./types";
-import { mergeDisputeUpdate } from "./merge-update";
+import { changesDispute, mergeDisputeUpdate } from "./merge-update";
 
 export interface UpsertResult {
   row: Dispute;
@@ -59,7 +59,13 @@ export async function upsertDispute(ctx: StoreContext, remote: RemoteDispute, re
   }
   // Late, out-of-order or stale deliveries never move a dispute backwards or
   // blank out what an earlier read filled in (rules in merge-update.ts).
-  const row = await prisma.dispute.update({ where: { id: existing.id }, data: mergeDisputeUpdate(existing, remote) });
+  const merged = mergeDisputeUpdate(existing, remote);
+  // A sync or the hourly reconcile mostly re-reads disputes that haven't
+  // changed: skip the write (and SQLite's write lock) when nothing differs.
+  if (!changesDispute(existing, merged)) {
+    return { row: existing, created: false, statusChanged: false, previousStatus: existing.status };
+  }
+  const row = await prisma.dispute.update({ where: { id: existing.id }, data: merged });
   return {
     row,
     created: false,
@@ -154,12 +160,26 @@ async function autoDraftIfDue(
     if (outcome.code === "busy") throw new PrepareBusyError(outcome.error);
     // Locked, erased or out of packs since it arrived: nothing to draft.
     console.warn(`[webhook] auto-draft skipped for ${row.id}: ${outcome.error}`);
+    // Out of packs is worth telling the merchant, who expects a ready draft (S74).
+    if (outcome.code === "plan_limit") await noteAutoDraftFailed(ctx, row, outcome.error);
     return false;
   } catch (error) {
     if (onError === "rethrow" && !(error instanceof UserFacingError)) throw error;
     console.warn(`[webhook] auto-draft skipped for ${row.id}`, error);
+    await noteAutoDraftFailed(ctx, row, error instanceof UserFacingError ? error.message : null);
     return false;
   }
+}
+
+/** A failed auto-draft goes on the dispute's timeline and the inbox's recent activity, not only the server log. */
+async function noteAutoDraftFailed(ctx: StoreContext, row: Dispute, reason: string | null) {
+  const why = reason ?? "Shopify didn't answer in time";
+  await logActivity(
+    ctx.shop.id,
+    "error",
+    `${row.orderName ?? "New dispute"}: StorePilot couldn't prepare the response automatically (${why.replace(/\.$/, "")}). Open the dispute to prepare it.`,
+    { disputeId: row.id },
+  ).catch((error) => console.error(`[webhook] could not log the failed auto-draft for ${row.id}`, error));
 }
 
 /** Stores a dispute and logs what changed. The one path for webhooks, jobs and reconciliation. */

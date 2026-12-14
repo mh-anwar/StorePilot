@@ -23,6 +23,7 @@ export async function insightRows(shopId: string, now = new Date()): Promise<Ins
       initiatedAt: true,
       orderName: true,
       customerId: true,
+      evidenceSentOn: true,
       snapshot: true,
     },
     orderBy: { initiatedAt: "desc" },

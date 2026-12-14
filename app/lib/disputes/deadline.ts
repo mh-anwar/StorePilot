@@ -131,6 +131,20 @@ export function lockedReason(
   return null;
 }
 
+/**
+ * The one definition of a dispute the merchant can still answer: open, not
+ * answered, not erased, deadline not passed, and not marked to accept. The
+ * inbox's "Needs response" count and amount, its sort order, the "Answer this
+ * one first" card and the bulk bar all use it; everything else is dead for
+ * them (accepted, past the deadline, already answered).
+ */
+export function isAnswerable(
+  row: Parameters<typeof lockedReason>[0] & { decision: string | null },
+  now = new Date(),
+): boolean {
+  return row.decision !== "ACCEPT" && lockedReason(row, now) === null;
+}
+
 // ---- Counts for the dashboard banners ---------------------------------------
 
 export interface DeadlineCounts {

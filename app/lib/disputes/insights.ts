@@ -7,6 +7,7 @@
 
 import { guideForReason, guideBySlug, guidePath } from "../guides";
 import { formatMoney, reasonLabel } from "./evidence";
+import { isAnsweredOutcome } from "./stats";
 import type { DisputeReason, OrderSnapshot } from "./types";
 
 /** How far back the page looks. */
@@ -25,6 +26,8 @@ export interface InsightRow {
   initiatedAt: Date | string;
   orderName: string | null;
   customerId: string | null;
+  /** When evidence went to the bank; null when nobody answered (left out of win rates). */
+  evidenceSentOn: Date | string | null;
   snapshot: InsightSnapshot | null;
 }
 
@@ -274,10 +277,11 @@ export function buildInsights(all: InsightRow[], now = new Date()): Insights {
   const mid = median(days);
   const medianDays = mid === null ? null : Math.round(mid);
 
-  // Win rate by reason (decided disputes only).
+  // Win rate by reason: answered, decided disputes only (isAnsweredOutcome),
+  // the same figure as the inbox's Results and the dispute page benchmark.
   const winRows: ReasonWinRate[] = reasonRows
     .map(({ reason, label }) => {
-      const list = byReason.get(reason)!;
+      const list = byReason.get(reason)!.filter(isAnsweredOutcome);
       const won = list.filter((r) => r.status === "WON").length;
       const lost = list.filter((r) => r.status === "LOST").length;
       return { reason, label, won, lost, winRate: won + lost ? Math.round((won / (won + lost)) * 100) : null };

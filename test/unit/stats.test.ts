@@ -22,6 +22,8 @@ const row = (over: Partial<OutcomeRow>): OutcomeRow => ({
   amountCents: 1000,
   initiatedAt: "2026-12-01T00:00:00Z",
   finalizedOn: null,
+  // Answered unless a test says otherwise.
+  evidenceSentOn: "2026-11-01T00:00:00Z",
   ...over,
 });
 
@@ -51,8 +53,8 @@ describe("outcomesByMonth", () => {
   it("keeps empty months with no win rate", () => {
     const m = outcomesByMonth([], 2, now);
     expect(m).toEqual([
-      { month: "2026-11", opened: 0, won: 0, lost: 0, recoveredCents: 0, lostCents: 0, recoveredOther: [], lostOther: [], winRate: null },
-      { month: "2026-12", opened: 0, won: 0, lost: 0, recoveredCents: 0, lostCents: 0, recoveredOther: [], lostOther: [], winRate: null },
+      { month: "2026-11", opened: 0, won: 0, lost: 0, unanswered: 0, recoveredCents: 0, lostCents: 0, recoveredOther: [], lostOther: [], winRate: null },
+      { month: "2026-12", opened: 0, won: 0, lost: 0, unanswered: 0, recoveredCents: 0, lostCents: 0, recoveredOther: [], lostOther: [], winRate: null },
     ]);
   });
 });
@@ -72,6 +74,18 @@ describe("outcomesByReason", () => {
     expect(r[1]).toMatchObject({ total: 2, won: 0, lost: 1, winRate: 0 });
     expect(r[2]).toMatchObject({ total: 1, won: 0, lost: 0, winRate: null });
   });
+});
+
+it("leaves disputes nobody answered out of won, lost and the win rate, like the dispute page benchmark", () => {
+  const rows = [
+    row({ reason: "FRAUDULENT", status: "WON", finalizedOn: "2026-12-02T00:00:00Z" }),
+    row({ reason: "FRAUDULENT", status: "WON", finalizedOn: "2026-12-02T00:00:00Z" }),
+    ...Array.from({ length: 6 }, () => row({ reason: "FRAUDULENT", status: "LOST", evidenceSentOn: null, finalizedOn: "2026-12-02T00:00:00Z" })),
+  ];
+  const [fraud] = outcomesByReason(rows);
+  expect(fraud).toMatchObject({ total: 8, won: 2, lost: 0, unanswered: 6, winRate: 100 });
+  expect(reasonHistory(rows, "FRAUDULENT").winRate).toBe(fraud.winRate);
+  expect(outcomesByMonth(rows, 1, now)[0]).toMatchObject({ won: 2, lost: 0, unanswered: 6, winRate: 100 });
 });
 
 it("labels months", () => {

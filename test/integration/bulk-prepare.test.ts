@@ -120,8 +120,12 @@ describe("Prepare all", () => {
     const accepted = await disputeOf(ctx.shop.id, 903);
     await prisma.dispute.update({ where: { id: accepted.id }, data: { decision: "ACCEPT" } });
 
+    // The bar counts what the packs cover, not every open dispute.
+    expect((await inbox(ctx)).bulk).toMatchObject({ prepareCount: 3, needUpgrade: 4, nextPlan: "Growth" });
+
     const r = await inboxAction(ctx, post({ intent: "prepare_all" }));
-    expect(r).toEqual({ ok: false, code: "plan_limit", error: "Preparing 3. 4 more need Growth." });
+    // Partly done is a success; the rest needing Growth is said, not shown as a failure.
+    expect(r).toEqual({ ok: true, message: "Preparing 3 responses. 4 more need Growth: this month's evidence packs ran out." });
     // The two packs left go to the nearest deadlines; the built one rides along.
     const expected = await Promise.all([908, 902, 906].map(async (n) => (await disputeOf(ctx.shop.id, n)).id));
     expect(await jobDisputeIds(ctx.shop.id)).toEqual(expected);
@@ -136,7 +140,9 @@ describe("Prepare all", () => {
     const accepted = await disputeOf(ctx.shop.id, 906);
     await prisma.dispute.update({ where: { id: accepted.id }, data: { decision: "ACCEPT" } });
     const r = await inboxAction(ctx, post({ intent: "prepare_all" }));
-    expect(r).toEqual({ ok: false, code: "plan_limit", error: "Preparing 3. 4 more need Growth." });
+    expect(r).toEqual({ ok: true, message: "Preparing 3 responses. 4 more need Growth: this month's evidence packs ran out." });
+    // Packs that queued jobs will use are spoken for.
+    expect((await inbox(ctx)).bulk).toMatchObject({ prepareCount: 0, needUpgrade: 4 });
     const first3 = await Promise.all([908, 902, 907].map(async (n) => (await disputeOf(ctx.shop.id, n)).id));
     expect(await jobDisputeIds(ctx.shop.id)).toEqual(first3);
 
@@ -152,6 +158,28 @@ describe("Prepare all", () => {
       error: "This month's evidence packs are used up. 8 need Growth.",
     });
     expect(await prepareJobs(spent.shop.id)).toHaveLength(0);
+  });
+
+  it("a background prepare that gave up shows on its row with the reason, until it's prepared", async () => {
+    const ctx = await store({ plan: "growth" });
+    const [noOrder, flaky, other] = await Promise.all([908, 902, 907].map((n) => disputeOf(ctx.shop.id, n)));
+    const failed = (disputeId: string, lastError: string) =>
+      prisma.job.create({ data: { shopId: ctx.shop.id, kind: DISPUTE_PREPARE, payload: JSON.stringify({ disputeId }), status: "failed", lastError } });
+    await failed(noOrder.id, "PermanentJobError: Shopify didn't link this dispute to an order, so there's nothing to build a pack from.");
+    await failed(flaky.id, "Error: GraphQL request failed: 502 Bad Gateway");
+    await failed(other.id, "Error: throttled");
+    await enqueueJob({ kind: DISPUTE_PREPARE, shopId: ctx.shop.id, payload: { disputeId: other.id } }); // tried again: preparing, not failed
+
+    const { bulk } = await inbox(ctx);
+    expect(new Map(bulk.failed.map((f) => [f.disputeId, f.reason]))).toEqual(
+      new Map([
+        [noOrder.id, "Shopify didn't link this dispute to an order, so there's nothing to build a pack from."],
+        [flaky.id, "StorePilot couldn't get the order from Shopify. Open the dispute and press Prepare response to try again."],
+      ]),
+    );
+    // Prepared since (a draft exists): no longer reported.
+    expect(await detailAction(ctx, flaky.id, post({ intent: "prepare" }))).toMatchObject({ ok: true });
+    expect((await inbox(ctx)).bulk.failed.map((f) => f.disputeId)).toEqual([noOrder.id]);
   });
 
   it("only touches this shop's disputes", async () => {

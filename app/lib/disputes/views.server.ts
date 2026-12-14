@@ -6,10 +6,11 @@ import { planFor, packsRemaining } from "../billing/plans";
 import type { StoreContext } from "../context.server";
 import { UserFacingError } from "../errors";
 import type { CsvDispute } from "./csv";
-import { countUrgent, daysLeft, dueByText, hoursLeft, lockedReason } from "./deadline";
+import { countUrgent, daysLeft, dueByText, hoursLeft, isAnswerable, lockedReason } from "./deadline";
 import { reasonLabel } from "./evidence";
 import {
   crossStoreRate,
+  isAnsweredOutcome,
   outcomesByMonth,
   outcomesByReason,
   reasonHistory,
@@ -19,8 +20,8 @@ import {
 } from "./stats";
 import { addAmount, type CurrencyAmount, type MoneyTotal } from "./money";
 import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
-import { assessmentOf, draftView, packsUsed, snapshotOf } from "./records.server";
-import type { DisputeReason } from "./types";
+import { assessmentOf, draftView, packsUsed, parseJson, snapshotOf, type DraftView } from "./records.server";
+import type { DisputeReason, OrderSnapshot } from "./types";
 import { pickMostUrgent } from "../onboarding";
 
 export type { InboxTab };
@@ -47,33 +48,59 @@ export interface InboxRow {
   hasDraft: boolean;
 }
 
+/** The most rows the inbox shows at once; search and Export CSV reach the rest. */
+export const INBOX_ROW_CAP = 200;
+
+/** Columns the inbox table shows. The pack JSON is read only to search customer names. */
+const INBOX_SELECT = {
+  id: true,
+  shopifyId: true,
+  orderName: true,
+  reason: true,
+  type: true,
+  status: true,
+  amountCents: true,
+  currencyCode: true,
+  initiatedAt: true,
+  evidenceDueBy: true,
+  evidenceSentOn: true,
+  redactedAt: true,
+  score: true,
+  recommendation: true,
+  decision: true,
+  _count: { select: { drafts: true } },
+} as const;
+
+/** Customer name and email from a stored evidence pack, for search. */
+function customerOf(snapshot: string | null) {
+  const customer = parseJson<OrderSnapshot>(snapshot)?.customer;
+  return {
+    customerName: [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
+    customerEmail: customer?.email,
+  };
+}
+
 export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q = ""): Promise<InboxRow[]> {
   const searching = q.trim() !== "";
-  const found = await prisma.dispute.findMany({
-    where: { shopId: ctx.shop.id, ...statusWhere(tab) },
-    orderBy: tab === "open" ? [{ evidenceDueBy: "asc" }] : [{ initiatedAt: "desc" }],
-    include: { _count: { select: { drafts: true } } },
+  const where = { shopId: ctx.shop.id, ...statusWhere(tab) };
+  const orderBy = tab === "open" ? [{ evidenceDueBy: "asc" as const }] : [{ initiatedAt: "desc" as const }];
+  let rows;
+  if (searching) {
     // Customer names live in the evidence pack JSON, so search filters in memory
     // over a wider window than the plain list shows.
-    take: searching ? 2000 : 200,
-  });
-  const rows = searching
-    ? found
-        .filter((r) => {
-          const customer = snapshotOf(r)?.customer;
-          return matchesSearch(
-            {
-              orderName: r.orderName,
-              customerName: [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
-              customerEmail: customer?.email,
-              shopifyId: r.shopifyId,
-            },
-            q,
-          );
-        })
-        .slice(0, 200)
-    : found;
+    const wide = await prisma.dispute.findMany({ where, orderBy, select: { ...INBOX_SELECT, snapshot: true }, take: 2000 });
+    rows = wide
+      .filter((r) => matchesSearch({ orderName: r.orderName, shopifyId: r.shopifyId, ...customerOf(r.snapshot) }, q))
+      .slice(0, INBOX_ROW_CAP);
+  } else {
+    rows = await prisma.dispute.findMany({ where, orderBy, select: INBOX_SELECT, take: INBOX_ROW_CAP });
+  }
   const now = new Date();
+  if (tab === "open") {
+    // Disputes that can still be answered first (nearest deadline first);
+    // accepted and past-deadline ones after them. The sort is stable.
+    rows = [...rows].sort((a, b) => Number(!isAnswerable(a, now)) - Number(!isAnswerable(b, now)));
+  }
   return rows.map((r) => ({
     id: r.id,
     orderName: r.orderName,
@@ -100,27 +127,38 @@ export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q 
  * Scoped to ctx.shop like every other read here; capped well above any
  * real store's volume.
  */
+/** How many disputes a tab holds, asked only when the inbox list hit INBOX_ROW_CAP. */
+export async function countDisputes(ctx: StoreContext, tab: InboxTab): Promise<number> {
+  return prisma.dispute.count({ where: { shopId: ctx.shop.id, ...statusWhere(tab) } });
+}
+
 export async function exportDisputes(ctx: StoreContext, tab: InboxTab = "all", q = ""): Promise<CsvDispute[]> {
+  const searching = q.trim() !== "";
   const rows = await prisma.dispute.findMany({
     where: { shopId: ctx.shop.id, ...statusWhere(tab) },
     orderBy: [{ initiatedAt: "desc" }],
+    // Only the CSV's columns; the pack JSON only when searching customer names.
+    select: {
+      shopifyId: true,
+      orderName: true,
+      type: true,
+      reason: true,
+      networkReasonCode: true,
+      status: true,
+      amountCents: true,
+      currencyCode: true,
+      initiatedAt: true,
+      evidenceDueBy: true,
+      evidenceSentOn: true,
+      finalizedOn: true,
+      decision: true,
+      score: true,
+      snapshot: searching,
+    },
     take: 10_000,
   });
-  const searching = q.trim() !== "";
   return rows
-    .filter((r) => {
-      if (!searching) return true;
-      const customer = snapshotOf(r)?.customer;
-      return matchesSearch(
-        {
-          orderName: r.orderName,
-          customerName: [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
-          customerEmail: customer?.email,
-          shopifyId: r.shopifyId,
-        },
-        q,
-      );
-    })
+    .filter((r) => !searching || matchesSearch({ orderName: r.orderName, shopifyId: r.shopifyId, ...customerOf(r.snapshot ?? null) }, q))
     .map((r) => ({
       shopifyId: r.shopifyId,
       orderName: r.orderName,
@@ -142,7 +180,10 @@ export async function exportDisputes(ctx: StoreContext, tab: InboxTab = "all", q
 
 export interface DashboardStats {
   total: number; // every dispute on record, any status
+  /** Disputes the merchant can still answer (isAnswerable); atStakeCents is their amount. */
   open: number;
+  /** Needing a response in Shopify's eyes but not counted in `open`: marked to accept, or past the deadline. */
+  openAccepted: number;
   dueSoon: number; // open, due within 3 days (see countUrgent)
   /** Open, not accepted or answered, due within the next 24 hours. */
   dueToday: number;
@@ -156,9 +197,13 @@ export interface DashboardStats {
   /** Lost disputes that never got a response: the money StorePilot exists to save. */
   unanswered: number;
   unansweredCents: number;
+  /** Every win and loss, answered or not (Recovered, Lost). */
   won: number;
   lost: number;
-  winRate: number | null; // 0..100, of decided disputes
+  /** Wins and losses of disputes that got a response (isAnsweredOutcome): the win rate is of these. */
+  answeredWon: number;
+  answeredLost: number;
+  winRate: number | null; // 0..100, of answered decided disputes
   currencyCode: string;
   /** Disputes in currencies other than the shop's, for the same four amounts. */
   other: { atStake: CurrencyAmount[]; recovered: CurrencyAmount[]; lost: CurrencyAmount[]; unanswered: CurrencyAmount[] };
@@ -185,16 +230,23 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
       reason: true,
       initiatedAt: true,
       finalizedOn: true,
+      redactedAt: true,
     },
   });
   const now = new Date();
   const cur = ctx.shop.currencyCode;
   const atStake = zero(), recovered = zero(), lostMoney = zero(), unansweredMoney = zero();
-  let open = 0, won = 0, lost = 0, unanswered = 0;
+  let open = 0, openAccepted = 0, won = 0, lost = 0, unanswered = 0, answeredWon = 0, answeredLost = 0;
   for (const r of rows) {
+    if (isAnsweredOutcome(r)) {
+      if (r.status === "WON") answeredWon++;
+      else answeredLost++;
+    }
     if (r.status === "NEEDS_RESPONSE") {
-      open++;
-      addAmount(atStake, r.amountCents, r.currencyCode, cur);
+      if (isAnswerable(r, now)) {
+        open++;
+        addAmount(atStake, r.amountCents, r.currencyCode, cur);
+      } else if (r.decision === "ACCEPT") openAccepted++;
     } else if (r.status === "WON") {
       won++;
       addAmount(recovered, r.amountCents, r.currencyCode, cur);
@@ -214,6 +266,7 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
   return {
     total: rows.length,
     open,
+    openAccepted,
     dueSoon: urgent.dueSoon,
     dueToday: urgent.dueToday,
     overdue: urgent.overdue,
@@ -224,7 +277,9 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
     unansweredCents: unansweredMoney.cents,
     won,
     lost,
-    winRate: won + lost ? Math.round((won / (won + lost)) * 100) : null,
+    answeredWon,
+    answeredLost,
+    winRate: answeredWon + answeredLost ? Math.round((answeredWon / (answeredWon + answeredLost)) * 100) : null,
     currencyCode: cur,
     other: {
       atStake: atStake.other,
@@ -260,14 +315,33 @@ export function plansRecord(stats: DashboardStats) {
 }
 export type PlansRecord = ReturnType<typeof plansRecord>;
 
+/** A draft version without its text: the page lists versions but only shows one letter. */
+export interface DraftMeta {
+  id: string;
+  version: number;
+  source: DraftView["source"];
+  savedToShopifyAt: string | null;
+  submittedAt: string | null;
+  createdAt: string;
+}
+
+const DRAFT_META = { id: true, version: true, source: true, savedToShopifyAt: true, submittedAt: true, createdAt: true } as const;
+
 export async function disputeDetail(ctx: StoreContext, disputeId: string) {
-  const row = await prisma.dispute.findFirst({
-    where: { id: disputeId, shopId: ctx.shop.id },
-    include: {
-      drafts: { orderBy: { version: "desc" }, take: 20 },
-      activities: { orderBy: { createdAt: "desc" }, take: 30 },
-    },
-  });
+  const mine = { disputeId, dispute: { shopId: ctx.shop.id } };
+  // One round trip: the dispute with its latest draft and timeline, the
+  // version list without the letters, and the submitted version's letter.
+  const [row, versions, submitted] = await Promise.all([
+    prisma.dispute.findFirst({
+      where: { id: disputeId, shopId: ctx.shop.id },
+      include: {
+        drafts: { orderBy: { version: "desc" }, take: 1 },
+        activities: { orderBy: { createdAt: "desc" }, take: 30 },
+      },
+    }),
+    prisma.evidenceDraft.findMany({ where: mine, orderBy: { version: "desc" }, take: 20, select: DRAFT_META }),
+    prisma.evidenceDraft.findFirst({ where: { ...mine, submittedAt: { not: null } }, orderBy: { version: "desc" } }),
+  ]);
   if (!row) throw new UserFacingError("Dispute not found.");
   const editable = lockedReason(row) === null;
   return {
@@ -298,7 +372,19 @@ export async function disputeDetail(ctx: StoreContext, disputeId: string) {
     editable,
     snapshot: snapshotOf(row),
     assessment: assessmentOf(row),
-    drafts: row.drafts.map(draftView),
+    /** The latest version, and the submitted one when that is older: the only letters the page shows. */
+    drafts: [...row.drafts, ...(submitted && submitted.id !== row.drafts[0]?.id ? [submitted] : [])].map(draftView),
+    /** Every version, newest first (up to 20), without the letters. */
+    versions: versions.map(
+      (v): DraftMeta => ({
+        id: v.id,
+        version: v.version,
+        source: v.source as DraftView["source"],
+        savedToShopifyAt: v.savedToShopifyAt?.toISOString() ?? null,
+        submittedAt: v.submittedAt?.toISOString() ?? null,
+        createdAt: v.createdAt.toISOString(),
+      }),
+    ),
     activity: row.activities.map((a) => ({
       id: a.id,
       kind: a.kind,
@@ -411,7 +497,7 @@ export async function submittedResponses(ctx: StoreContext): Promise<number> {
  * this function except that one rate and its dispute count.
  */
 export async function disputeBenchmark(ctx: StoreContext, reason: string): Promise<DisputeBenchmark> {
-  const [rows, counts] = await Promise.all([
+  const [rows, network] = await Promise.all([
     prisma.dispute.findMany({
       where: { shopId: ctx.shop.id, reason },
       select: {
@@ -426,11 +512,7 @@ export async function disputeBenchmark(ctx: StoreContext, reason: string): Promi
         assessment: true,
       },
     }),
-    prisma.dispute.groupBy({
-      by: ["shopId", "status"],
-      where: { reason, status: { in: ["WON", "LOST"] }, evidenceSentOn: { not: null }, shop: { isDemo: false } },
-      _count: { _all: true },
-    }),
+    networkRate(reason),
   ]);
   const own = reasonHistory(
     rows.map((r) => {
@@ -446,9 +528,38 @@ export async function disputeBenchmark(ctx: StoreContext, reason: string): Promi
     reason,
     ctx.shop.currencyCode,
   );
-  const network = crossStoreRate(
-    counts.map((c) => ({ shopId: c.shopId, status: c.status, count: c._count._all })),
-    reason,
-  );
   return { reason, reasonLabel: reasonLabel(reason as DisputeReason), currencyCode: ctx.shop.currencyCode, own, network };
+}
+
+/**
+ * The cross-store rate moves slowly and reads every store's disputes of the
+ * reason, so it is computed at most once an hour per reason, per process.
+ */
+const NETWORK_RATE_TTL_MS = 60 * 60 * 1000;
+const networkRates = new Map<string, { at: number; rate: Promise<DisputeBenchmark["network"]> }>();
+
+/** For tests that change other stores' disputes between two reads. */
+export function clearNetworkRateCache() {
+  networkRates.clear();
+}
+
+function networkRate(reason: string, now = Date.now()): Promise<DisputeBenchmark["network"]> {
+  const hit = networkRates.get(reason);
+  if (hit && now - hit.at < NETWORK_RATE_TTL_MS) return hit.rate;
+  const rate = prisma.dispute
+    .groupBy({
+      by: ["shopId", "status"],
+      where: { reason, status: { in: ["WON", "LOST"] }, evidenceSentOn: { not: null }, shop: { isDemo: false } },
+      _count: { _all: true },
+    })
+    .then((counts) =>
+      crossStoreRate(
+        counts.map((c) => ({ shopId: c.shopId, status: c.status, count: c._count._all })),
+        reason,
+      ),
+    );
+  networkRates.set(reason, { at: now, rate });
+  // A failed read isn't cached.
+  rate.catch(() => networkRates.delete(reason));
+  return rate;
 }

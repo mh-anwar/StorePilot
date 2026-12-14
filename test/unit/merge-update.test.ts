@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeDisputeUpdate, statusRank, type ExistingDispute } from "../../app/lib/disputes/merge-update";
+import { changesDispute, mergeDisputeUpdate, statusRank, type ExistingDispute } from "../../app/lib/disputes/merge-update";
 import type { RemoteDispute } from "../../app/lib/disputes/types";
 import { disputeFromWebhook, disputeProvenance, normalizeDispute, type DisputeWebhookPayload, type RawDispute } from "../../app/lib/shopify/normalize";
 
@@ -162,5 +162,15 @@ describe("a fresh GraphQL read", () => {
       graphql({ type: "INQUIRY" } as Partial<RawDispute>),
     );
     expect(m).toMatchObject({ amountCents: 18900, currencyCode: "EUR", type: "INQUIRY", reason: "PRODUCT_NOT_RECEIVED" });
+  });
+});
+
+describe("changesDispute (sync and reconcile skip writes that change nothing)", () => {
+  it("is false when a re-read says what we already have, true when anything moved", () => {
+    expect(changesDispute(existing(), mergeDisputeUpdate(existing(), graphql()))).toBe(false);
+    expect(changesDispute(existing(), mergeDisputeUpdate(existing(), payload()))).toBe(false);
+    expect(changesDispute(existing(), mergeDisputeUpdate(existing(), graphql({ status: "UNDER_REVIEW", evidenceSentOn: SENT })))).toBe(true);
+    expect(changesDispute(existing(), mergeDisputeUpdate(existing(), graphql({ evidenceDueBy: "2026-11-21T23:59:00.000Z" })))).toBe(true);
+    expect(changesDispute(existing({ evidenceId: null }), mergeDisputeUpdate(existing({ evidenceId: null }), graphql()))).toBe(true);
   });
 });

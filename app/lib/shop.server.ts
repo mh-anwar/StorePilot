@@ -14,6 +14,10 @@ import { cleanZone } from "./shop-time";
 export async function ensureShop(domain: string, opts: { isDemo?: boolean } = {}): Promise<Shop> {
   // The public demo owns these domains; a real store must never share their rows.
   if (isReservedDemoDomain(domain) && !opts.isDemo) throw new Error("Reserved demo shop domain");
+  // Every embedded request lands here. Read first: an upsert is a write and
+  // would take SQLite's single write lock on a plain page view.
+  const existing = await prisma.shop.findUnique({ where: { domain } });
+  if (existing) return existing;
   return prisma.shop.upsert({
     where: { domain },
     create: { domain, isDemo: opts.isDemo ?? false },

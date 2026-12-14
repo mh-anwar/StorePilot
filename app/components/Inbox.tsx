@@ -29,20 +29,29 @@ export interface InboxData {
   q: string;
   stats: DashboardStats;
   rows: InboxRow[];
+  /** The list stopped at its cap; total is the tab's size (null when searching). */
+  capped?: { total: number | null } | null;
   activity: Array<{ id: string; kind: string; message: string; disputeId: string | null; createdAt: string }>;
   setup: SetupInput;
   firstDispute: FirstDispute | null;
   askForReview: boolean;
   bulk: BulkSummary;
+  /** Pro with auto-draft on: new disputes arrive with a pack and a draft. */
+  autoDraft?: boolean;
   isDemo: boolean;
 }
 
 export interface BulkSummary {
   prepareCount: number;
+  /** Open disputes without a response that this month's packs don't cover, and the plan that would. */
+  needUpgrade?: number;
+  nextPlan?: string;
   acceptSmallCount: number;
   minFightAmountCents: number;
   currencyCode: string;
   preparingIds: string[];
+  /** Background prepares that gave up, with the reason to show on the row. */
+  failed?: Array<{ disputeId: string; reason: string }>;
 }
 
 function Stat({ label, value, detail, tone }: { label: string; value: string; detail?: string; tone?: "critical" | "success" }) {
@@ -84,6 +93,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
   const banner = inboxBanner(stats);
   const free = stats.plan.key === "free" && stats.plan.packsLimit !== null;
   const preparing = new Set(data.bulk.preparingIds);
+  const failed = new Map((data.bulk.failed ?? []).map((f) => [f.disputeId, f.reason]));
   useRefreshWhilePreparing(preparing.size > 0);
 
   return (
@@ -118,7 +128,14 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
           </s-banner>
         ) : null}
         {data.firstDispute && tab === "open" && !q ? (
-          <AnswerFirst d={data.firstDispute} base={base} outOfPacks={stats.plan.packsLeft === 0} free={free} />
+          <AnswerFirst
+            d={data.firstDispute}
+            base={base}
+            outOfPacks={stats.plan.packsLeft === 0}
+            free={free}
+            preparing={preparing.has(data.firstDispute.id)}
+            failedReason={failed.get(data.firstDispute.id) ?? null}
+          />
         ) : null}
         {banner === "dueToday" ? (
           <s-banner
@@ -145,13 +162,18 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
             The open ones below each show their deadline and how strong your evidence is, so they don&apos;t have to go the same way.
           </s-banner>
         ) : null}
+        {failed.size ? (
+          <s-banner tone="warning" heading={`StorePilot couldn't prepare ${failed.size} dispute${failed.size === 1 ? "" : "s"}`}>
+            Each one is marked below with the reason. Open it to prepare it yourself, or to answer it without an evidence pack.
+          </s-banner>
+        ) : null}
         {guide.visible ? <SetupGuide guide={guide} practice={base === "/app"} /> : null}
 
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(180px, 1fr))" gap="base">
           <Stat
             label="Needs response"
             value={String(stats.open)}
-            detail={`${moneyWithOthers(stats.atStakeCents, cur, stats.other.atStake)} at stake`}
+            detail={`${moneyWithOthers(stats.atStakeCents, cur, stats.other.atStake)} at stake${notCounted(stats)}`}
             tone={stats.dueSoon ? "critical" : undefined}
           />
           <Stat label="Recovered" value={moneyWithOthers(stats.recoveredCents, cur, stats.other.recovered)} detail={`${stats.won} won`} tone="success" />
@@ -166,7 +188,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
           <Stat
             label="Win rate"
             value={stats.winRate === null ? "–" : `${stats.winRate}%`}
-            detail={`${stats.won} won, ${stats.lost} lost`}
+            detail={`${stats.answeredWon} won, ${stats.answeredLost} lost of the ones answered`}
           />
           {free ? (
             <Stat
@@ -214,6 +236,15 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
               ) : null}
             </s-stack>
           </s-box>
+          {data.capped ? (
+            <s-box paddingInline="base" paddingBlockEnd="base">
+              <s-text color="subdued">
+                {data.capped.total === null
+                  ? `Showing the first ${rows.length} matches. Add another word to narrow the search, or use Export CSV.`
+                  : `Showing the latest ${rows.length} of ${data.capped.total}. Search to find an older one, or use Export CSV for all of them.`}
+              </s-text>
+            </s-box>
+          ) : null}
           {rows.length === 0 ? (
             <s-box padding="large-200">
               <s-stack alignItems="center" gap="small-200">
@@ -232,7 +263,9 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                       ? "Search looks at order numbers, and at customer names and emails once an evidence pack is built."
                       : "Search looks at order numbers, and at customer names and emails once an evidence pack is built. Try the All filter."
                     : noDisputesYet
-                      ? "When a customer files a chargeback, it shows up here within seconds with the deadline, an evidence pack and a drafted response. You only have to read it and press submit."
+                      ? data.autoDraft
+                        ? "When a customer files a chargeback, it shows up here within seconds with the deadline, an evidence pack and a drafted response. You only have to read it and press submit."
+                        : "When a customer files a chargeback, it shows up here within seconds with its deadline. One click gathers the evidence and drafts the response; you read it and press submit."
                       : tab === "open"
                         ? "New Shopify Payments disputes show up here the moment Shopify opens them."
                         : "Try another filter, or sync from Shopify."}
@@ -266,6 +299,12 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                         {r.type === "INQUIRY" ? <s-badge tone="info">Inquiry</s-badge> : null}
                         {!showStatus && r.decision === "ACCEPT" ? <s-badge tone="neutral">Accepting</s-badge> : null}
                         {preparing.has(r.id) ? <s-badge tone="info">Preparing…</s-badge> : null}
+                        {!preparing.has(r.id) && failed.has(r.id) ? (
+                          <>
+                            <s-badge tone="warning">Couldn&apos;t prepare</s-badge>
+                            <s-text color="subdued">{failed.get(r.id)}</s-text>
+                          </>
+                        ) : null}
                       </s-table-cell>
                       <s-table-cell>{capitalize(r.reasonLabel)}</s-table-cell>
                       <s-table-cell>{formatMoney(r.amountCents, r.currencyCode)}</s-table-cell>
@@ -346,7 +385,8 @@ function BulkBar({ bulk, base }: { bulk: BulkSummary; base: string }) {
   const preparingAll = prep.state !== "idle";
   const accepting = accept.state !== "idle";
   const n = bulk.acceptSmallCount;
-  if (!bulk.prepareCount && !n && !prep.data && !accept.data) return null;
+  const short = bulk.needUpgrade ?? 0;
+  if (!bulk.prepareCount && !short && !n && !prep.data && !accept.data) return null;
   const minimum = formatMoney(bulk.minFightAmountCents, bulk.currencyCode);
   return (
     <s-stack gap="small-200">
@@ -384,6 +424,12 @@ function BulkBar({ bulk, base }: { bulk: BulkSummary; base: string }) {
               {`Prepare all (${bulk.prepareCount})`}
             </s-button>
           ) : null}
+          {short ? (
+            <s-text color="subdued">
+              {`${short} more need${short === 1 ? "s" : ""} ${bulk.nextPlan ?? "a bigger plan"}: this month's evidence packs are used up. `}
+              <s-link href={`${base}/billing`}>See plans</s-link>
+            </s-text>
+          ) : null}
           {n ? (
             <s-button loading={accepting || undefined} onClick={() => setConfirming(true)}>
               {`Accept ${n} small one${n === 1 ? "" : "s"}`}
@@ -395,12 +441,24 @@ function BulkBar({ bulk, base }: { bulk: BulkSummary; base: string }) {
   );
 }
 
-/** While prepare jobs run in the background, reload the inbox every few seconds so rows update. */
+/**
+ * While prepare jobs run in the background, reload the inbox so rows update:
+ * every 4 seconds for the first minute, then every 15, and not at all after
+ * 15 minutes (a stuck queue must not reload the page forever).
+ */
 function useRefreshWhilePreparing(active: boolean) {
   const { revalidate, state } = useRevalidator();
+  const since = useRef<number | null>(null);
   useEffect(() => {
-    if (!active || state !== "idle") return;
-    const timer = setTimeout(() => void revalidate(), 4000);
+    if (!active) {
+      since.current = null;
+      return;
+    }
+    if (state !== "idle") return;
+    since.current ??= Date.now();
+    const elapsed = Date.now() - since.current;
+    if (elapsed > 15 * 60_000) return;
+    const timer = setTimeout(() => void revalidate(), elapsed < 60_000 ? 4000 : 15_000);
     return () => clearTimeout(timer);
   }, [active, state, revalidate]);
 }
@@ -410,7 +468,17 @@ function useRefreshWhilePreparing(active: boolean) {
  * one button that gathers the evidence and drafts the response, then opens
  * the dispute so the merchant only has to read and submit.
  */
-function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: string; outOfPacks: boolean; free: boolean }) {
+function AnswerFirst(props: {
+  d: FirstDispute;
+  base: string;
+  outOfPacks: boolean;
+  free: boolean;
+  /** A background "Prepare all" job is on it right now. */
+  preparing: boolean;
+  /** Its last background prepare failed, and why. */
+  failedReason: string | null;
+}) {
+  const { d, base, outOfPacks, free } = props;
   const prep = useFetcher<ActionResult>();
   const navigate = useNavigate();
   const href = `${base}/disputes/${d.id}`;
@@ -419,7 +487,7 @@ function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: str
     if (done) navigate(href);
   }, [done, href, navigate]);
   // Stays busy after success until the dispute page has loaded.
-  const preparing = prep.state !== "idle" || done;
+  const preparing = prep.state !== "idle" || done || props.preparing;
   const due = deadlineLabel(d.hoursLeft);
   const blocked = outOfPacks && !d.packBuilt;
   const inquiry = d.type === "INQUIRY";
@@ -448,7 +516,12 @@ function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: str
             <s-badge tone={RECOMMENDATION_TONE[d.recommendation]}>{RECOMMENDATION_LABEL[d.recommendation]}</s-badge>
           </s-stack>
         ) : null}
-        {!d.hasOrder ? (
+        {props.failedReason && !props.preparing ? (
+          <s-paragraph tone="caution">{`StorePilot couldn't prepare this one: ${props.failedReason}`}</s-paragraph>
+        ) : null}
+        {props.preparing ? (
+          <s-paragraph color="subdued">StorePilot is preparing this one in the background. It opens here when it&apos;s ready.</s-paragraph>
+        ) : !d.hasOrder ? (
           <s-paragraph color="subdued">Shopify didn&apos;t link this dispute to an order, so there&apos;s no evidence to gather automatically.</s-paragraph>
         ) : blocked ? (
           <s-paragraph color="subdued">
@@ -477,9 +550,10 @@ function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: str
             <s-button
               variant="primary"
               loading={preparing || undefined}
+              disabled={props.preparing || undefined}
               onClick={() => prep.submit({ intent: "prepare" }, { method: "post", action: href })}
             >
-              Prepare response
+              {props.preparing ? "Preparing…" : "Prepare response"}
             </s-button>
           )}
         </s-stack>
@@ -492,14 +566,15 @@ function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: str
 function Results({ stats }: { stats: DashboardStats }) {
   const cur = stats.currencyCode;
   const rate = (r: number | null) => (r === null ? "–" : `${r}%`);
-  const decided = stats.byReason.filter((b) => b.won + b.lost > 0);
+  const decided = stats.byReason.filter((b) => b.won + b.lost + b.unanswered > 0);
   const mixed = stats.byMonth.some((m) => m.recoveredOther.length) || stats.byReason.some((b) => b.recoveredOther.length);
   return (
     <s-section heading="Results">
       <s-stack gap="base">
         <s-paragraph color="subdued">
-          Disputes the bank decided, counted in the month they closed. Win rate is won out of won plus lost; accepted
-          and refunded disputes aren&apos;t counted.
+          Disputes the bank decided, counted in the month they closed. Won, lost and win rate count disputes that got
+          a response, the same as on each dispute&apos;s page; ones that expired unanswered are under No response.
+          Accepted and refunded disputes aren&apos;t counted.
           {mixed ? ` Amounts are in ${cur}; disputes in other currencies are listed after a "+", not converted.` : ""}
         </s-paragraph>
         <s-table>
@@ -508,6 +583,7 @@ function Results({ stats }: { stats: DashboardStats }) {
             <s-table-header format="numeric">Opened</s-table-header>
             <s-table-header format="numeric">Won</s-table-header>
             <s-table-header format="numeric">Lost</s-table-header>
+            <s-table-header format="numeric">No response</s-table-header>
             <s-table-header format="numeric">Win rate</s-table-header>
             <s-table-header format="currency" listSlot="secondary">Recovered</s-table-header>
           </s-table-header-row>
@@ -518,6 +594,7 @@ function Results({ stats }: { stats: DashboardStats }) {
                 <s-table-cell>{String(m.opened)}</s-table-cell>
                 <s-table-cell>{String(m.won)}</s-table-cell>
                 <s-table-cell>{String(m.lost)}</s-table-cell>
+                <s-table-cell>{String(m.unanswered)}</s-table-cell>
                 <s-table-cell>{rate(m.winRate)}</s-table-cell>
                 <s-table-cell>{moneyWithOthers(m.recoveredCents, cur, m.recoveredOther)}</s-table-cell>
               </s-table-row>
@@ -531,6 +608,7 @@ function Results({ stats }: { stats: DashboardStats }) {
               <s-table-header format="numeric">Disputes</s-table-header>
               <s-table-header format="numeric">Won</s-table-header>
               <s-table-header format="numeric">Lost</s-table-header>
+              <s-table-header format="numeric">No response</s-table-header>
               <s-table-header format="numeric">Win rate</s-table-header>
               <s-table-header format="currency" listSlot="secondary">Recovered</s-table-header>
             </s-table-header-row>
@@ -541,6 +619,7 @@ function Results({ stats }: { stats: DashboardStats }) {
                   <s-table-cell>{String(b.total)}</s-table-cell>
                   <s-table-cell>{String(b.won)}</s-table-cell>
                   <s-table-cell>{String(b.lost)}</s-table-cell>
+                  <s-table-cell>{String(b.unanswered)}</s-table-cell>
                   <s-table-cell>{rate(b.winRate)}</s-table-cell>
                   <s-table-cell>{moneyWithOthers(b.recoveredCents, cur, b.recoveredOther)}</s-table-cell>
                 </s-table-row>
@@ -609,6 +688,15 @@ function useReviewRequest(ask: boolean) {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask]);
+}
+
+/** What the "Needs response" tile leaves out, so its number matches the rows below. */
+function notCounted(stats: DashboardStats): string {
+  const parts = [
+    stats.openAccepted ? `${stats.openAccepted} accepted` : "",
+    stats.overdue ? `${stats.overdue} past the deadline` : "",
+  ].filter(Boolean);
+  return parts.length ? ` · not counting ${parts.join(" and ")}` : "";
 }
 
 export function capitalize(s: string) {

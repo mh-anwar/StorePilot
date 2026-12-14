@@ -275,6 +275,27 @@ export async function saveEdits(ctx: StoreContext, disputeId: string, fields: Ev
 }
 
 /**
+ * Brings back an earlier version of the letter as the newest one (a new
+ * "edited by you" version, so nothing in between is lost either).
+ */
+export async function restoreVersion(ctx: StoreContext, disputeId: string, draftId: string) {
+  const row = await getWritableDispute(ctx, disputeId);
+  const from = await prisma.evidenceDraft.findFirst({ where: { id: draftId, disputeId: row.id } });
+  if (!from) throw new UserFacingError("That version of the response isn't there any more.");
+  const stored = JSON.parse(from.fields) as EvidenceFields & { _notes?: string[] };
+  const { _notes, ...fields } = stored;
+  const current = await latestDraft(row.id);
+  if (current?.id === from.id) return { draft: current, restoredFrom: from.version };
+  const draft = await createDraft(row.id, "MERCHANT", fields, { notes: _notes });
+  await dropIfErased(row.id, draft.id);
+  await logActivity(ctx.shop.id, "edited", `${label(row)}: response v${from.version} restored as v${draft.version}.`, {
+    disputeId: row.id,
+    actor: ctx.actor,
+  });
+  return { draft, restoredFrom: from.version };
+}
+
+/**
  * Whether Shopify already has evidence submitted for this dispute. Used when a
  * submit's outcome is unknown; a failed re-read counts as "no" so the merchant
  * sees the original error and can check in Shopify admin.
