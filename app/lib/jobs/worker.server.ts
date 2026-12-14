@@ -8,8 +8,10 @@
 //
 // JOBS (env):
 //   unset / "on"  the in-process worker (default)
-//   "inline"      no background worker: the webhook runs its job before it
-//                 answers (slow, like before the queue; for debugging)
+//   "inline"      the webhook runs its job before it answers (slow, like
+//                 before the queue; for debugging). The background loop still
+//                 runs, but only for jobs no request ran within INLINE_GRACE_MS:
+//                 retries after a failed inline run, and the hourly tasks.
 //   "off"         nothing runs jobs. They stay queued until a worker is on again.
 // The worker never starts under tests (NODE_ENV=test or VITEST); tests call
 // runJobsOnce().
@@ -48,6 +50,16 @@ export interface RunOptions {
   limit?: number;
   /** Only run this job (inline mode). */
   id?: string;
+  /** See ClaimOptions.graceMs. */
+  graceMs?: number;
+}
+
+/** JOBS=inline: how long the background loop leaves a due job to the request that queued it. */
+export const INLINE_GRACE_MS = 30_000;
+
+/** How often a running job's lease is pushed out: well inside the lease. */
+function heartbeatEveryMs(leaseMs: number): number {
+  return Math.max(1_000, Math.min(60_000, Math.floor(leaseMs / 3)));
 }
 
 export type JobOutcome = "done" | "retry" | "failed" | "lost";
@@ -64,6 +76,22 @@ async function runClaimed(job: Job, workerId: string, opts: RunOptions): Promise
   } catch {
     return failJob(job, workerId, new PermanentJobError("Payload is not JSON"), { permanent: true, now: clock() });
   }
+  // Keep the lease while the handler works: an auto-draft waiting on Claude, a
+  // slow Shopify re-read or a busy database must not let another worker take
+  // the job and run it twice. (handler.heartbeat is still there for loops.)
+  let held = true;
+  const beat = setInterval(() => {
+    if (!held) return;
+    extendJob(job, workerId, clock(), leaseMs)
+      .then((ok) => {
+        if (!held) return; // finished meanwhile
+        held = ok;
+        if (ok) lastBeat = clock().getTime();
+        else console.warn(`[jobs] ${job.kind} ${job.id} lost its lease mid-run`);
+      })
+      .catch((error) => console.error(`[jobs] extending the lease on ${job.id} failed`, error));
+  }, heartbeatEveryMs(leaseMs));
+  beat.unref?.();
   try {
     await handler({
       job,
@@ -77,10 +105,14 @@ async function runClaimed(job: Job, workerId: string, opts: RunOptions): Promise
       },
     });
   } catch (error) {
+    held = false;
+    clearInterval(beat);
     const outcome = await failJob(job, workerId, error, { permanent: error instanceof PermanentJobError, now: clock() });
     console.warn(`[jobs] ${job.kind} ${job.id} attempt ${job.attempts}/${job.maxAttempts} failed (${outcome})`, error);
     return outcome;
   }
+  held = false;
+  clearInterval(beat);
   return (await completeJob(job, workerId)) ? "done" : "lost";
 }
 
@@ -90,7 +122,7 @@ export async function runJobsOnce(opts: RunOptions = {}) {
   const clock = opts.now ?? (() => new Date());
   const counts: Record<JobOutcome, number> & { ran: number } = { ran: 0, done: 0, retry: 0, failed: 0, lost: 0 };
   while (opts.limit === undefined || counts.ran < opts.limit) {
-    const job = await claimJob({ workerId, now: clock(), leaseMs: opts.leaseMs, id: opts.id });
+    const job = await claimJob({ workerId, now: clock(), leaseMs: opts.leaseMs, id: opts.id, graceMs: opts.graceMs });
     if (!job) break;
     counts.ran++;
     counts[await runClaimed(job, workerId, opts)]++;
@@ -143,7 +175,7 @@ async function drain(state: WorkerState) {
   try {
     do {
       state.again = false;
-      await runJobsOnce({ workerId: state.id });
+      await runJobsOnce({ workerId: state.id, graceMs: jobsMode() === "inline" ? INLINE_GRACE_MS : 0 });
     } while (state.again);
   } catch (error) {
     console.error("[jobs] worker pass failed", error);
@@ -168,7 +200,8 @@ async function hourly(state: WorkerState) {
 
 export function startJobWorker() {
   if (globalThis.__storepilotJobWorker) return;
-  if (process.env.NODE_ENV === "test" || process.env.VITEST || jobsMode() !== "on") return;
+  // Inline mode runs the loop too, for the retries and hourly tasks no request runs.
+  if (process.env.NODE_ENV === "test" || process.env.VITEST || jobsMode() === "off") return;
   const state: WorkerState = { id: newWorkerId(), draining: false, again: false };
   globalThis.__storepilotJobWorker = state;
   state.poll = setInterval(() => void drain(state), POLL_MS);

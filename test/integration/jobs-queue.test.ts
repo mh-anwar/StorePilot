@@ -181,6 +181,35 @@ describe("leases", () => {
   });
 });
 
+describe("leases without a handler heartbeat", () => {
+  it("the worker keeps the lease while a handler waits (a slow auto-draft)", async () => {
+    const leaseMs = 1_500;
+    let stolen: unknown = "not checked";
+    const handlers: Record<string, JobHandler> = {
+      // Never calls heartbeat(): one long await, like waiting on Claude.
+      slow: async () => {
+        await new Promise((r) => setTimeout(r, 2_600));
+        // Past the original lease: another worker still can't take it.
+        stolen = await claimJob({ workerId: "other", leaseMs });
+      },
+    };
+    await enqueueJob({ kind: "slow" });
+    expect(await runJobsOnce({ handlers, leaseMs })).toMatchObject({ done: 1 });
+    expect(stolen).toBeNull();
+  });
+});
+
+describe("JOBS=inline", () => {
+  it("the background loop leaves fresh jobs to the request, then picks up what it left (a retry)", async () => {
+    const { job } = await enqueueJob({ kind: "t", runAfter: T0 });
+    const ran: string[] = [];
+    const handlers: Record<string, JobHandler> = { t: async ({ job: j }) => void ran.push(j.id) };
+    expect(await runJobsOnce({ handlers, now: () => at(5_000), graceMs: 30_000 })).toMatchObject({ ran: 0 });
+    expect(await runJobsOnce({ handlers, now: () => at(31_000), graceMs: 30_000 })).toMatchObject({ done: 1 });
+    expect(ran).toEqual([job.id]);
+  });
+});
+
 describe("housekeeping", () => {
   it("prunes old finished jobs and reports queue depth without details", async () => {
     const old = new Date(T0.getTime() - 8 * 24 * 3600_000);

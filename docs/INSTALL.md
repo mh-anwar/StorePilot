@@ -122,7 +122,7 @@ distributed; Shopify doesn't allow Billing API charges from custom-distribution 
 | `ALERTS_FROM_EMAIL` | with Resend | Sender address on a domain verified in Resend, e.g. `StorePilot <alerts@yourdomain.com>` |
 | `DEADLINE_ALERTS` | no | `off` stops the built-in hourly alert run |
 | `CRON_SECRET` | no | Enables `GET/POST /cron/deadlines` (with `Authorization: Bearer <secret>`) to trigger an alert run from an outside scheduler. If a run is already going it answers `200 {"skipped":"locked"}` and sends nothing |
-| `JOBS` | no | `off` stops the built-in background worker (jobs wait in the database until it is back on); `inline` runs each webhook's job before answering, for debugging |
+| `JOBS` | no | `off` stops the built-in background worker (jobs wait in the database until it is back on); `inline` runs each webhook's job before answering, for debugging (the worker then only picks up retries and the hourly tasks) |
 
 ### Deadline alerts
 

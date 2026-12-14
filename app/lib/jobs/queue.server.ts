@@ -18,7 +18,7 @@ import prisma from "../../db.server";
 export type JobStatus = "queued" | "running" | "done" | "failed";
 
 export const DEFAULT_MAX_ATTEMPTS = 5;
-/** Longer than any normal run (an auto-draft can take ~90 s). Handlers can extend it. */
+/** Longer than any normal run (an auto-draft can take ~90 s). The worker extends it while a handler runs. */
 export const JOB_LEASE_MS = 5 * 60 * 1000;
 const BACKOFF_BASE_MS = 30 * 1000;
 const BACKOFF_MAX_MS = 60 * 60 * 1000;
@@ -66,11 +66,14 @@ export async function enqueueJob(input: EnqueueInput): Promise<{ job: Job; dedup
   }
 }
 
-/** A queued job that is due, or a running job whose lease ran out. */
-function dueWhere(now: Date) {
+/**
+ * A queued job that is due, or a running job whose lease ran out. `graceMs`:
+ * only queued jobs due at least that long ago (see ClaimOptions.graceMs).
+ */
+function dueWhere(now: Date, graceMs = 0) {
   return {
     OR: [
-      { status: "queued", runAfter: { lte: now } },
+      { status: "queued", runAfter: { lte: new Date(now.getTime() - graceMs) } },
       { status: "running", lockedUntil: { lte: now } },
     ],
   };
@@ -82,6 +85,12 @@ export interface ClaimOptions {
   leaseMs?: number;
   /** Only claim this job (inline runs). */
   id?: string;
+  /**
+   * Leave queued jobs alone until they've been due this long. With JOBS=inline
+   * the request runs its own job at once; the background loop only picks up
+   * what no request did (retries, the hourly reconcile).
+   */
+  graceMs?: number;
 }
 
 /**
@@ -93,7 +102,7 @@ export async function claimJob(opts: ClaimOptions): Promise<Job | null> {
   const now = opts.now ?? new Date();
   const leaseMs = opts.leaseMs ?? JOB_LEASE_MS;
   for (let tries = 0; tries < 10; tries++) {
-    const where = { ...dueWhere(now), ...(opts.id ? { id: opts.id } : {}) };
+    const where = { ...dueWhere(now, opts.graceMs), ...(opts.id ? { id: opts.id } : {}) };
     const candidate = await prisma.job.findFirst({
       where,
       orderBy: [{ runAfter: "asc" }, { createdAt: "asc" }],
@@ -101,7 +110,7 @@ export async function claimJob(opts: ClaimOptions): Promise<Job | null> {
     });
     if (!candidate) return null;
     const won = await prisma.job.updateMany({
-      where: { ...dueWhere(now), id: candidate.id },
+      where: { ...dueWhere(now, opts.graceMs), id: candidate.id },
       data: {
         status: "running",
         lockedBy: opts.workerId,
