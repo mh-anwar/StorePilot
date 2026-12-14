@@ -115,10 +115,11 @@ distributed; Shopify doesn't allow Billing API charges from custom-distribution 
 | `STOREPILOT_MODEL` | no | Force one Claude model for every draft |
 | `BILLING_TEST_MODE` | no | `true` (default) creates test charges |
 | `REGISTER_WEBHOOKS` | no | `off` skips API webhook registration (if you deploy `shopify.app.toml` instead) |
-| `DEMO_MODE` | no | `off` disables `/demo` |
+| `DEMO_MODE` | no | `off` disables `/demo`; the public pages then hide their demo links and the sitemap leaves it out |
 | `DEMO_AI` | no | `on` lets the public demo use your Anthropic key (off by default) |
-| `PRIVACY_CONTACT_EMAIL` | no | Shown on `/privacy` |
-| `RESEND_API_KEY` | no | Sends deadline alerts, welcome emails and monthly summaries through [Resend](https://resend.com). Without it alerts are skipped |
+| `SHOPIFY_APP_STORE_URL` | no | The app's App Store listing (https). Once set, every public Install button goes there (the domain form stays as "Already installed? Log in") and won-dispute emails ask for a review |
+| `PRIVACY_CONTACT_EMAIL` | before listing | The data-request address shown on `/privacy`. Without it (or with the `example.com` placeholder) the page points to the App Store listing's support contact instead |
+| `RESEND_API_KEY` | no | Sends deadline alerts, outcome emails (won/lost), welcome emails and monthly summaries through [Resend](https://resend.com). Without it no email is sent |
 | `ALERTS_FROM_EMAIL` | with Resend | Sender address on a domain verified in Resend, e.g. `StorePilot <alerts@yourdomain.com>` |
 | `DEADLINE_ALERTS` | no | `off` stops the built-in hourly alert run |
 | `CRON_SECRET` | no | Enables `GET/POST /cron/deadlines` (with `Authorization: Bearer <secret>`) to trigger an alert run from an outside scheduler. If a run is already going it answers `200 {"skipped":"locked"}` and sends nothing |
@@ -126,8 +127,8 @@ distributed; Shopify doesn't allow Billing API charges from custom-distribution 
 
 ### Deadline alerts
 
-Growth and Pro shops get an email when a dispute arrives and again when it has
-7, 3 and 1 day left, one digest per shop per run. The server runs this every hour
+Every plan gets an email when a dispute arrives and again on its last day;
+Growth and Pro also get reminders with 7 and 3 days left. One digest per shop per run. The server runs this every hour
 by itself; each dispute is emailed at most once per stage, so extra runs through
 `/cron/deadlines` are harmless. Accepted, submitted and expired disputes are left
 out. Merchants can turn alerts off or change the address in Settings. Emails go to
