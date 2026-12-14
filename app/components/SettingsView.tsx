@@ -3,6 +3,7 @@ import { useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import { Flash } from "./Flash";
 import { formatDate } from "./format";
+import { useAuthedDownload } from "./useAuthedDownload";
 
 export interface SettingsData {
   shop: {
@@ -26,7 +27,17 @@ export interface SettingsData {
   emailConfigured: boolean;
   aiConfigured: boolean;
   privacy: Array<{ id: string; topic: string; status: string; createdAt: string; hasExport: boolean }>;
+  /** How long a customer data export stays downloadable. */
+  privacyExportDays: number;
   isDemo: boolean;
+}
+
+/** What happened to a privacy request, for rows with nothing to download. */
+function privacyStatus(r: SettingsData["privacy"][number], days: number): { tone: "success" | "info" | "neutral"; label: string } {
+  if (r.status === "received") return { tone: "info", label: "Processing" };
+  if (r.status === "expired") return { tone: "neutral", label: `Export removed after ${days} days` };
+  if (r.status === "skipped") return { tone: "neutral", label: "Nothing to erase" };
+  return { tone: "success", label: "Done" };
 }
 
 const TOPIC_LABEL: Record<string, string> = {
@@ -37,6 +48,7 @@ const TOPIC_LABEL: Record<string, string> = {
 
 export function SettingsView({ data, base }: { data: SettingsData; base: string }) {
   const fetcher = useFetcher<ActionResult>();
+  const exportDownload = useAuthedDownload();
   const [form, setForm] = useState({
     supportEmail: data.shop.supportEmail,
     refundPolicy: data.shop.refundPolicy,
@@ -221,18 +233,35 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
             </s-paragraph>
           ) : (
             <s-stack gap="small-200">
-              {data.privacy.map((r) => (
-                <s-stack key={r.id} direction="inline" justifyContent="space-between">
-                  <s-text>{`${TOPIC_LABEL[r.topic] ?? r.topic} · ${formatDate(r.createdAt)}`}</s-text>
-                  {r.hasExport ? (
-                    <s-link href={`${base}/settings/export/${r.id}`} target="_blank">
-                      Download export
-                    </s-link>
-                  ) : (
-                    <s-badge tone="success">Done</s-badge>
-                  )}
-                </s-stack>
-              ))}
+              <s-paragraph color="subdued">
+                {`A customer data export stays here for ${data.privacyExportDays} days, the time you have to send it to the customer. Download it before then.`}
+              </s-paragraph>
+              {exportDownload.error ? (
+                <s-banner tone="critical" heading="The export didn't download">
+                  {exportDownload.error}
+                </s-banner>
+              ) : null}
+              {data.privacy.map((r) => {
+                const href = `${base}/settings/export/${r.id}`;
+                const status = privacyStatus(r, data.privacyExportDays);
+                return (
+                  <s-stack key={r.id} direction="inline" justifyContent="space-between" alignItems="center">
+                    <s-text>{`${TOPIC_LABEL[r.topic] ?? r.topic} · ${formatDate(r.createdAt)}`}</s-text>
+                    {r.hasExport ? (
+                      <s-button
+                        variant="tertiary"
+                        icon="download"
+                        loading={(exportDownload.busy === href) || undefined}
+                        onClick={() => void exportDownload.download(href, `storepilot-data-request-${r.id}.json`)}
+                      >
+                        Download export
+                      </s-button>
+                    ) : (
+                      <s-badge tone={status.tone}>{status.label}</s-badge>
+                    )}
+                  </s-stack>
+                );
+              })}
             </s-stack>
           )}
         </s-section>

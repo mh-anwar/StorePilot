@@ -26,7 +26,7 @@ import { aiTrialFlags } from "./disputes/draft/ai-trial.server";
 import { messageOf, PlanLimitError, UserFacingError } from "./errors";
 import { emailConfigured, sendEmail } from "./alerts/email.server";
 import { manageLine } from "./alerts/deadlines.server";
-import { privacyRequests } from "./gdpr.server";
+import { PRIVACY_EXPORT_DAYS, privacyRequests } from "./gdpr.server";
 import { isEmail, shouldAskForReview } from "./onboarding";
 import { refreshShopDetails } from "./shop.server";
 import { acquireLease, type Lease } from "./job-lock.server";
@@ -404,6 +404,7 @@ export async function settingsLoader(ctx: StoreContext) {
     emailConfigured: emailConfigured(),
     aiConfigured: aiAvailable(),
     privacy: await privacyRequests(ctx.shop.domain),
+    privacyExportDays: PRIVACY_EXPORT_DAYS,
     isDemo: ctx.isDemo,
   };
 }
@@ -487,6 +488,8 @@ export async function privacyExport(ctx: StoreContext, requestId: string) {
     where: { id: requestId, shopDomain: ctx.shop.domain, topic: "customers/data_request" },
   });
   if (!row) return new Response("Not found", { status: 404 });
+  // Purged after PRIVACY_EXPORT_DAYS: the row stays, the export is gone.
+  if (row.status === "expired") return new Response("Export removed", { status: 410 });
   return new Response(row.result ?? "{}", {
     headers: {
       "Content-Type": "application/json",

@@ -5,6 +5,7 @@ import { buildPack, draftEvidence, saveEdits, saveEvidenceNotes } from "../../ap
 import { setAnthropicClient, type MessagesClient } from "../../app/lib/disputes/draft/ai.server";
 import { packsUsed, snapshotOf } from "../../app/lib/disputes/records.server";
 import { syncDisputes } from "../../app/lib/disputes/sync.server";
+import { privacyExport } from "../../app/lib/handlers.server";
 import { handleCompliance, privacyRequests, purgeOldPrivacyExports, scrubSnapshot } from "../../app/lib/gdpr.server";
 import type { AdminClient } from "../../app/lib/shopify/admin-client";
 import { prisma, resetDb } from "../helpers/db";
@@ -109,6 +110,9 @@ describe("data request exports", () => {
     const list = await privacyRequests(ctx.shop.domain);
     expect(list.find((r) => r.id === old.id)?.hasExport).toBe(false);
     expect(list.find((r) => r.id === recent.id)?.hasExport).toBe(true);
+    // The download route says the export is gone rather than serving the placeholder.
+    expect((await privacyExport(ctx, old.id)).status).toBe(410);
+    expect((await privacyExport(ctx, recent.id)).status).toBe(200);
     // Running it again changes nothing.
     expect(await purgeOldPrivacyExports(now)).toBe(0);
   });

@@ -341,6 +341,6 @@ export async function privacyRequests(shopDomain: string) {
     topic: r.topic,
     status: r.status,
     createdAt: r.createdAt.toISOString(),
-    hasExport: r.topic === "customers/data_request" && r.status !== "expired",
+    hasExport: r.topic === "customers/data_request" && r.status === "completed",
   }));
 }
