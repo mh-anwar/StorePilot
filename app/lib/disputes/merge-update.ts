@@ -82,3 +82,15 @@ export function mergeDisputeUpdate(existing: ExistingDispute, incoming: RemoteDi
     orderName: incoming.order?.name || existing.orderName,
   };
 }
+
+/** True when writing `update` would change anything stored in `existing`. Dates compare by instant. */
+export function changesDispute(existing: ExistingDispute, update: DisputeUpdate): boolean {
+  for (const key of Object.keys(update) as Array<keyof DisputeUpdate>) {
+    const a = existing[key];
+    const b = update[key];
+    if (a instanceof Date || b instanceof Date) {
+      if ((a instanceof Date ? a.getTime() : a) !== (b instanceof Date ? b.getTime() : b)) return true;
+    } else if (a !== b) return true;
+  }
+  return false;
+}
