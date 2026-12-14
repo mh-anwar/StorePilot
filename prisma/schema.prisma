@@ -117,8 +117,12 @@ model Dispute {
   activities Activity[]
 
   @@unique([shopId, shopifyId])
-  @@index([shopId, status])
+  // Inbox "Needs response" (status, then deadline order) and the "All" tab (newest first).
+  @@index([shopId, status, evidenceDueBy])
+  @@index([shopId, initiatedAt])
   @@index([shopId, customerId])
+  // The cross-store benchmark on the dispute page groups every store's disputes of one reason.
+  @@index([reason, status, evidenceSentOn])
 }
 
 model EvidenceDraft {
@@ -149,6 +153,8 @@ model Activity {
   createdAt DateTime @default(now())
 
   @@index([shopId, createdAt])
+  // The dispute page's timeline, and the FK check on every cascaded Dispute delete.
+  @@index([disputeId, createdAt])
 }
 
 model UsageCounter {
@@ -222,5 +228,6 @@ model Job {
   updatedAt   DateTime  @updatedAt
 
   @@index([status, runAfter])
-  @@index([shopId])
+  // "Preparing…" in the inbox: a shop's queued/running jobs of one kind.
+  @@index([shopId, kind, status])
 }
