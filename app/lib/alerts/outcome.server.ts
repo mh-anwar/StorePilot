@@ -18,7 +18,7 @@
 // it twice.
 
 import { createHash } from "node:crypto";
-import type { Dispute } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import prisma from "../../db.server";
 import { logActivity } from "../context.server";
 import { formatMoney, reasonLabel } from "../disputes/evidence";
@@ -56,6 +56,12 @@ export interface OutcomeItem {
   /** Whether a response reached the bank (Dispute.evidenceSentOn). */
   answered: boolean;
   /**
+   * A win StorePilot had a hand in: one of its drafts was submitted to the bank.
+   * Only these count toward "Recovered with StorePilot" and the review ask; a
+   * response sent in Shopify admin (or before install) is just a win.
+   */
+  viaStorePilot?: boolean;
+  /**
    * The merchant chose not to fight it (Dispute.decision ACCEPT) and sent nothing.
    * Not "nobody answered": accepting is a fair choice, so no prevention tip either.
    */
@@ -66,7 +72,7 @@ export interface OutcomeItem {
 
 export interface OutcomeFacts {
   currencyCode: string;
-  /** Won this calendar year (in the shop's zone) since install, in the shop's currency, other currencies apart. */
+  /** Won this calendar year (in the shop's zone) with a StorePilot draft submitted, in the shop's currency, other currencies apart. */
   yearCents: number;
   yearOther: CurrencyAmount[];
   year: number;
@@ -158,9 +164,12 @@ export function outcomeEmail(shopName: string, shopDomain: string, items: Outcom
         `  ${disputeUrl(shopDomain, d.id)}`,
       );
     }
-    const yearTotal = moneyWithOthers(f.yearCents, f.currencyCode, f.yearOther);
-    lines.push("", `Recovered with StorePilot in ${f.year} so far: ${yearTotal}.`);
-    if (f.reviewUrl) {
+    // Only wins StorePilot submitted are "with StorePilot", and only those earn a review ask.
+    if (f.yearCents > 0 || f.yearOther.length) {
+      const yearTotal = moneyWithOthers(f.yearCents, f.currencyCode, f.yearOther);
+      lines.push("", `Recovered with StorePilot in ${f.year} so far: ${yearTotal}.`);
+    }
+    if (f.reviewUrl && won.some((d) => d.viaStorePilot)) {
       lines.push(
         "",
         `If StorePilot helped, a short review on the Shopify App Store helps other merchants find it: ${f.reviewUrl}`,
@@ -205,8 +214,9 @@ const OUTCOME_SELECT = {
   evidenceSentOn: true,
   decision: true,
   assessment: true,
-} as const;
-type OutcomeRow = Pick<Dispute, keyof typeof OUTCOME_SELECT>;
+  _count: { select: { drafts: { where: { submittedAt: { not: null } } } } },
+} as const satisfies Prisma.DisputeSelect;
+type OutcomeRow = Prisma.DisputeGetPayload<{ select: typeof OUTCOME_SELECT }>;
 
 function toItem(d: OutcomeRow): OutcomeItem {
   const answered = Boolean(d.evidenceSentOn);
@@ -221,6 +231,7 @@ function toItem(d: OutcomeRow): OutcomeItem {
     finalizedOn: d.finalizedOn!,
     answered,
     accepted,
+    viaStorePilot: d.status === "WON" && d._count.drafts > 0,
     gaps: d.status === "LOST" && !accepted ? evidenceGaps(parseJson<Assessment>(d.assessment)?.checklist) : [],
   };
 }
@@ -272,7 +283,7 @@ export async function runOutcomeEmails(now = new Date(), opts: { lease?: Lease }
     const items = rows.map(toItem);
     const ids = items.map((i) => i.id);
 
-    // Wins this year since install: earlier ones weren't StorePilot's.
+    // Wins this year since install that StorePilot submitted: the others weren't its doing.
     const shopYear = Number(shopMonthKey(now, shop.timezone).slice(0, 4));
     const yearStart = startOfShopMonth(`${shopYear}-01`, shop.timezone);
     const wonThisYear = await prisma.dispute.findMany({
@@ -281,6 +292,7 @@ export async function runOutcomeEmails(now = new Date(), opts: { lease?: Lease }
         status: "WON",
         finalizedOn: { gte: yearStart, lte: now },
         AND: [{ finalizedOn: { gt: shop.installedAt } }],
+        drafts: { some: { submittedAt: { not: null } } },
       },
       select: { amountCents: true, currencyCode: true },
     });
