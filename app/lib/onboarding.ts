@@ -20,6 +20,8 @@ export interface SetupStep {
   href: string | null;
   intent?: "sync" | "use_shop_email";
   cta: string;
+  /** Not needed to finish setup (the plan step); left out of the progress count. */
+  optional?: boolean;
   /** A second, quieter way through the step (e.g. "Use another address"). */
   alt?: { href: string; label: string };
 }
@@ -41,6 +43,7 @@ export interface SetupInput {
 
 export interface SetupGuide {
   steps: SetupStep[];
+  /** Required steps done and in all; the optional plan step isn't counted, so finishing setup reads "N of N". */
   completed: number;
   total: number;
   /** Show the guide at all: not dismissed and something is left to do. */
@@ -101,8 +104,10 @@ export function setupGuide(input: SetupInput, base: string): SetupGuide {
     id: "policies",
     title: "Check your refund and shipping policies",
     description:
-      "Policies are attached as evidence for “not as described” and “not received” claims. We load them from your store; make sure both are there.",
-    done: Boolean(input.refundPolicy?.trim()) && Boolean(input.shippingPolicy?.trim()),
+      "Policies are attached as evidence for “not as described” and “not received” claims. We load them from your store; make sure your refund policy is there, and your shipping policy if you ship physical goods.",
+    // A shipping policy isn't required: stores selling digital goods have none, and
+    // asking for one would keep the guide open for good (or get a made-up policy quoted to banks).
+    done: Boolean(input.refundPolicy?.trim()),
     href: `${base}/settings`,
     cta: "Review policies",
   };
@@ -110,8 +115,9 @@ export function setupGuide(input: SetupInput, base: string): SetupGuide {
     id: "plan",
     title: "Pick a plan",
     description:
-      "Free covers 3 evidence packs a month with template drafts. Growth and Pro add Claude-written rebuttals, and Pro drafts the moment a dispute arrives.",
+      "Free covers 3 evidence packs a month with template drafts, plus one free draft written by Claude. Growth and Pro have Claude draft your responses, and Pro drafts the moment a dispute arrives.",
     done: input.plan !== "free",
+    optional: true,
     href: `${base}/billing`,
     cta: "Compare plans",
   };
@@ -122,14 +128,13 @@ export function setupGuide(input: SetupInput, base: string): SetupGuide {
     : sync.done
       ? [contact, policies, sync, plan]
       : [sync, contact, policies, plan];
-  const completed = steps.filter((s) => s.done).length;
   // The plan step is optional: finishing the others is "set up".
-  const required = steps.filter((s) => s.id !== "plan");
+  const required = steps.filter((s) => !s.optional);
   const requiredDone = required.every((s) => s.done);
   return {
     steps,
-    completed,
-    total: steps.length,
+    completed: required.filter((s) => s.done).length,
+    total: required.length,
     visible: !input.setupDismissedAt && !requiredDone,
     restorable: Boolean(input.setupDismissedAt) && !requiredDone,
   };

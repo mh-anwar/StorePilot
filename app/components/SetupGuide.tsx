@@ -50,7 +50,7 @@ export function SetupGuide({ guide, practice = false }: { guide: Guide; practice
                     <s-text>{step.done ? "Done:" : "To do:"}</s-text>
                   </s-box>
                   <s-text fontWeight={step.done ? "base" : "semibold"} color={step.done ? "subdued" : undefined}>
-                    {step.title}
+                    {step.optional ? `${step.title} (optional)` : step.title}
                   </s-text>
                   {step.id === next?.id ? (
                     <s-stack gap="small-200">

@@ -36,15 +36,22 @@ describe("setup guide", () => {
     expect(g.steps.find((s) => s.id === "plan")?.href).toBe("/demo/billing");
   });
 
-  it("needs both policies, and ignores whitespace-only values", () => {
-    const g = setupGuide({ ...fresh, refundPolicy: "30 days", shippingPolicy: "  ", supportEmail: " " }, "/app");
+  it("needs a refund policy, and ignores whitespace-only values", () => {
+    const g = setupGuide({ ...fresh, refundPolicy: "  ", shippingPolicy: "s", supportEmail: " " }, "/app");
     expect(g.steps.find((s) => s.id === "policies")?.done).toBe(false);
     expect(g.steps.find((s) => s.id === "contact")?.done).toBe(false);
   });
 
-  it("hides once the required steps are done, even on the free plan", () => {
+  it("finishes for a store with no shipping policy (digital goods)", () => {
+    const g = setupGuide({ ...synced, supportEmail: "a@b.co", refundPolicy: "30 days", shippingPolicy: null }, "/app");
+    expect(g.steps.find((s) => s.id === "policies")?.done).toBe(true);
+    expect(g.visible).toBe(false);
+  });
+
+  it("hides once the required steps are done, even on the free plan, and counts only those", () => {
     const g = setupGuide({ ...synced, supportEmail: "a@b.co", refundPolicy: "r", shippingPolicy: "s" }, "/app");
     expect(g.completed).toBe(3);
+    expect(g.total).toBe(3);
     expect(g.visible).toBe(false);
   });
 
