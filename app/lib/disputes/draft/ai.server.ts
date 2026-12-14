@@ -119,6 +119,26 @@ export interface AiDraftResult {
   merchantNotes: string[];
 }
 
+/** Why Claude didn't write a draft the plan (or the free trial) would have let it write. */
+export type AiSkipReason = "timeout" | "rate_limited" | "rejected" | "unavailable";
+
+/**
+ * The note on a template draft that stood in for Claude, for the merchant: what
+ * happened, that it's usually temporary, and that Redraft tries Claude again.
+ * `trialKept`: a Free store's one free Claude draft was given back.
+ */
+export function aiFallbackNote(reason: AiSkipReason, trialKept = false): string {
+  const why =
+    reason === "timeout"
+      ? "Claude didn't answer in time"
+      : reason === "rate_limited"
+        ? "Claude was busy"
+        : reason === "rejected"
+          ? "Claude's draft didn't pass StorePilot's checks against your order's facts"
+          : "Claude drafting isn't available right now";
+  return `${why}, so this is a template draft. Press Redraft to try Claude again${trialKept ? " (your free Claude draft wasn't used)" : ""}.`;
+}
+
 export function modelForPlan(plan: string): string | null {
   if (process.env.STOREPILOT_MODEL) return process.env.STOREPILOT_MODEL;
   if (plan === "pro") return MODEL_PRO;
@@ -328,9 +348,14 @@ export function aiAvailable(): boolean {
 export async function draftWithClaude(
   ctx: DraftContext,
   model: string,
+  opts: { onSkip?: (reason: AiSkipReason) => void } = {},
 ): Promise<AiDraftResult | null> {
+  const skip = (reason: AiSkipReason) => {
+    opts.onSkip?.(reason);
+    return null;
+  };
   const anthropic = getClient();
-  if (!anthropic) return null;
+  if (!anthropic) return skip("unavailable");
 
   // Sonnet supports server-side fallback on refusals; Haiku does not.
   const fallback = model.startsWith("claude-sonnet")
@@ -366,14 +391,14 @@ export async function draftWithClaude(
 
     if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
       console.warn(`[draft] ${model} stopped with ${response.stop_reason}; using template`);
-      return null;
+      return skip("rejected");
     }
     const parsed = response.parsed_output;
-    if (!parsed) return null;
+    if (!parsed) return skip("rejected");
     const problems = draftProblems(ctx, parsed);
     if (problems.length) {
       console.warn(`[draft] ${model} draft rejected (${problems.slice(0, 3).join("; ")}); using template`);
-      return null;
+      return skip("rejected");
     }
     const notes = (parsed.merchantNotes ?? []).map((n) => n.trim()).filter(Boolean);
     return {
@@ -384,14 +409,18 @@ export async function draftWithClaude(
   } catch (error) {
     if (error instanceof AiTimeoutError || controller.signal.aborted) {
       console.warn(`[draft] ${model} timed out after ${AI_TOTAL_TIMEOUT_MS / 1000} s; using template`);
-    } else if (error instanceof Anthropic.RateLimitError) {
+      return skip("timeout");
+    }
+    if (error instanceof Anthropic.RateLimitError) {
       console.warn("[draft] rate limited; using template");
-    } else if (error instanceof Anthropic.APIError) {
+      return skip("rate_limited");
+    }
+    if (error instanceof Anthropic.APIError) {
       console.error(`[draft] Anthropic API error ${error.status}: ${error.message}`);
     } else {
       console.error("[draft] failed", error);
     }
-    return null;
+    return skip("unavailable");
   } finally {
     clearTimeout(timer);
   }

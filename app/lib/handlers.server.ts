@@ -324,6 +324,7 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
       case "draft": {
         try {
           const draft = await draftEvidence(ctx, id);
+          if (draft.aiFallback) return { ok: true, message: `Draft v${draft.version} ready. ${draft.aiFallback}` };
           return { ok: true, message: `Draft v${draft.version} ready (${draft.source === "AI" ? "written by Claude" : "template"}).` };
         } catch (error) {
           // Drafting builds the pack first when there is none, which can hit the plan limit.

@@ -15,7 +15,7 @@ import {
   type EvidenceUpdateResult,
 } from "../shopify/api.server";
 import { normalizeOrder, policiesFromShop } from "../shopify/normalize";
-import { aiAvailable, draftWithClaude, modelForPlan } from "./draft/ai.server";
+import { aiAvailable, aiFallbackNote, draftWithClaude, modelForPlan, type AiSkipReason } from "./draft/ai.server";
 import { claimAiTrial, returnAiTrial } from "./draft/ai-trial.server";
 import { draftFromTemplate, NOTES_LIMIT, templateNotes, type DraftContext } from "./draft/template";
 import { lockedReason } from "./deadline";
@@ -136,6 +136,13 @@ export async function buildPack(ctx: StoreContext, disputeId: string) {
   return { dispute: updated, snapshot, assessment };
 }
 
+const AI_SKIP_LOG: Record<AiSkipReason, string> = {
+  timeout: "Claude didn't answer in time",
+  rate_limited: "Claude was busy",
+  rejected: "Claude's draft didn't pass the fact checks",
+  unavailable: "Claude drafting was unavailable",
+};
+
 /** Writes a new draft version. Claude when the plan (or Free's one free AI draft) and an API key allow it, otherwise the template. */
 export async function draftEvidence(ctx: StoreContext, disputeId: string) {
   let row = await getWritableDispute(ctx, disputeId);
@@ -159,19 +166,28 @@ export async function draftEvidence(ctx: StoreContext, disputeId: string) {
   const trial = plan.aiDrafts ? null : await claimAiTrial(ctx);
   const model = aiAllowed ? modelForPlan(plan.key) : trial ? modelForPlan("growth") : null;
   let draft;
+  // Why Claude didn't write it when it should have; told to the merchant on the draft.
+  let aiSkipped: AiSkipReason | null = null;
+  /** The merchant-facing line for that (also the template draft's first note). */
+  let aiFallback: string | null = null;
   try {
     if (model && aiAvailable()) {
-      const ai = await draftWithClaude(draftCtx, model);
+      const ai = await draftWithClaude(draftCtx, model, { onSkip: (reason) => (aiSkipped = reason) });
       if (ai) {
         draft = await createDraft(row.id, "AI", ai.fields, { model: ai.model, notes: ai.merchantNotes });
       }
+    } else if (model) {
+      aiSkipped = "unavailable";
     }
   } finally {
     // Claude didn't write it (failed, timed out, rejected): the template does, and the trial is kept.
     if (trial && !draft) await returnAiTrial(ctx, trial);
   }
   if (!draft) {
-    draft = await createDraft(row.id, "TEMPLATE", draftFromTemplate(draftCtx), { notes: templateNotes(draftCtx) });
+    aiFallback = aiSkipped ? aiFallbackNote(aiSkipped, Boolean(trial)) : null;
+    draft = await createDraft(row.id, "TEMPLATE", draftFromTemplate(draftCtx), {
+      notes: [...(aiFallback ? [aiFallback] : []), ...templateNotes(draftCtx)],
+    });
   }
   await dropIfErased(row.id, draft.id);
   await logActivity(
@@ -179,10 +195,10 @@ export async function draftEvidence(ctx: StoreContext, disputeId: string) {
     "drafted",
     draft.source === "AI"
       ? `${label(row)}: Claude drafted response v${draft.version} (${draft.model}).`
-      : `${label(row)}: response v${draft.version} drafted from the template.`,
+      : `${label(row)}: response v${draft.version} drafted from the template${aiSkipped ? ` (${AI_SKIP_LOG[aiSkipped]})` : ""}.`,
     { disputeId: row.id, actor: ctx.actor },
   );
-  return draft;
+  return Object.assign(draft, { aiFallback });
 }
 
 /**
