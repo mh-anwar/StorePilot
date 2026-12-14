@@ -242,7 +242,7 @@ function Full({ insights, base }: { insights: Insights; base: string }) {
               </s-table-body>
             </s-table>
           ) : (
-            <Empty>No decided disputes yet. Win rates show once the bank rules.</Empty>
+            <Empty>No answered disputes decided yet. Win rates show once the bank rules on one you responded to.</Empty>
           )}
           <Action action={winRates.action} />
         </s-stack>

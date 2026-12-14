@@ -6,10 +6,11 @@ import { planFor, packsRemaining } from "../billing/plans";
 import type { StoreContext } from "../context.server";
 import { UserFacingError } from "../errors";
 import type { CsvDispute } from "./csv";
-import { countUrgent, daysLeft, dueByText, hoursLeft, lockedReason } from "./deadline";
+import { countUrgent, daysLeft, dueByText, hoursLeft, isAnswerable, lockedReason } from "./deadline";
 import { reasonLabel } from "./evidence";
 import {
   crossStoreRate,
+  isAnsweredOutcome,
   outcomesByMonth,
   outcomesByReason,
   reasonHistory,
@@ -95,6 +96,11 @@ export async function listDisputes(ctx: StoreContext, tab: InboxTab = "open", q 
     rows = await prisma.dispute.findMany({ where, orderBy, select: INBOX_SELECT, take: INBOX_ROW_CAP });
   }
   const now = new Date();
+  if (tab === "open") {
+    // Disputes that can still be answered first (nearest deadline first);
+    // accepted and past-deadline ones after them. The sort is stable.
+    rows = [...rows].sort((a, b) => Number(!isAnswerable(a, now)) - Number(!isAnswerable(b, now)));
+  }
   return rows.map((r) => ({
     id: r.id,
     orderName: r.orderName,
@@ -174,7 +180,10 @@ export async function exportDisputes(ctx: StoreContext, tab: InboxTab = "all", q
 
 export interface DashboardStats {
   total: number; // every dispute on record, any status
+  /** Disputes the merchant can still answer (isAnswerable); atStakeCents is their amount. */
   open: number;
+  /** Needing a response in Shopify's eyes but not counted in `open`: marked to accept, or past the deadline. */
+  openAccepted: number;
   dueSoon: number; // open, due within 3 days (see countUrgent)
   /** Open, not accepted or answered, due within the next 24 hours. */
   dueToday: number;
@@ -188,9 +197,13 @@ export interface DashboardStats {
   /** Lost disputes that never got a response: the money StorePilot exists to save. */
   unanswered: number;
   unansweredCents: number;
+  /** Every win and loss, answered or not (Recovered, Lost). */
   won: number;
   lost: number;
-  winRate: number | null; // 0..100, of decided disputes
+  /** Wins and losses of disputes that got a response (isAnsweredOutcome): the win rate is of these. */
+  answeredWon: number;
+  answeredLost: number;
+  winRate: number | null; // 0..100, of answered decided disputes
   currencyCode: string;
   /** Disputes in currencies other than the shop's, for the same four amounts. */
   other: { atStake: CurrencyAmount[]; recovered: CurrencyAmount[]; lost: CurrencyAmount[]; unanswered: CurrencyAmount[] };
@@ -217,16 +230,23 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
       reason: true,
       initiatedAt: true,
       finalizedOn: true,
+      redactedAt: true,
     },
   });
   const now = new Date();
   const cur = ctx.shop.currencyCode;
   const atStake = zero(), recovered = zero(), lostMoney = zero(), unansweredMoney = zero();
-  let open = 0, won = 0, lost = 0, unanswered = 0;
+  let open = 0, openAccepted = 0, won = 0, lost = 0, unanswered = 0, answeredWon = 0, answeredLost = 0;
   for (const r of rows) {
+    if (isAnsweredOutcome(r)) {
+      if (r.status === "WON") answeredWon++;
+      else answeredLost++;
+    }
     if (r.status === "NEEDS_RESPONSE") {
-      open++;
-      addAmount(atStake, r.amountCents, r.currencyCode, cur);
+      if (isAnswerable(r, now)) {
+        open++;
+        addAmount(atStake, r.amountCents, r.currencyCode, cur);
+      } else if (r.decision === "ACCEPT") openAccepted++;
     } else if (r.status === "WON") {
       won++;
       addAmount(recovered, r.amountCents, r.currencyCode, cur);
@@ -246,6 +266,7 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
   return {
     total: rows.length,
     open,
+    openAccepted,
     dueSoon: urgent.dueSoon,
     dueToday: urgent.dueToday,
     overdue: urgent.overdue,
@@ -256,7 +277,9 @@ export async function dashboardStats(ctx: StoreContext): Promise<DashboardStats>
     unansweredCents: unansweredMoney.cents,
     won,
     lost,
-    winRate: won + lost ? Math.round((won / (won + lost)) * 100) : null,
+    answeredWon,
+    answeredLost,
+    winRate: answeredWon + answeredLost ? Math.round((answeredWon / (answeredWon + answeredLost)) * 100) : null,
     currencyCode: cur,
     other: {
       atStake: atStake.other,

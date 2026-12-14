@@ -13,14 +13,30 @@ export interface OutcomeRow {
   currencyCode?: string | null;
   initiatedAt: Date | string;
   finalizedOn: Date | string | null;
+  /** When evidence went to the bank; null when nobody answered. */
+  evidenceSentOn: Date | string | null;
+}
+
+/**
+ * The one definition of an outcome that counts toward a win rate: the bank
+ * decided (won or lost) a dispute that got a response. A dispute that expired
+ * unanswered says nothing about how well responses work, so the inbox, the
+ * Results tables, Insights and the dispute page benchmark all leave it out
+ * and count it as "lost without a response" instead.
+ */
+export function isAnsweredOutcome(r: { status: string; evidenceSentOn: Date | string | null }): boolean {
+  return (r.status === "WON" || r.status === "LOST") && Boolean(r.evidenceSentOn);
 }
 
 export interface OutcomeBucket {
+  /** Answered disputes won and lost (isAnsweredOutcome); the win rate is of these. */
   won: number;
   lost: number;
-  /** Won amount in the shop's currency. */
+  /** Lost without a response: not in won, lost or the win rate. */
+  unanswered: number;
+  /** Won amount in the shop's currency (every win, answered or not). */
   recoveredCents: number;
-  /** Lost amount in the shop's currency. */
+  /** Lost amount in the shop's currency (every loss, answered or not). */
   lostCents: number;
   /** Won disputes in other currencies, per currency. */
   recoveredOther: CurrencyAmount[];
@@ -45,16 +61,18 @@ export interface ReasonBucket extends OutcomeBucket {
 const monthOf = (v: Date | string) => new Date(v).toISOString().slice(0, 7);
 
 function empty(): OutcomeBucket {
-  return { won: 0, lost: 0, recoveredCents: 0, lostCents: 0, recoveredOther: [], lostOther: [], winRate: null };
+  return { won: 0, lost: 0, unanswered: 0, recoveredCents: 0, lostCents: 0, recoveredOther: [], lostOther: [], winRate: null };
 }
 
 function add(b: OutcomeBucket, r: OutcomeRow, currency: string) {
+  const answered = isAnsweredOutcome(r);
   if (r.status === "WON") {
-    b.won++;
+    if (answered) b.won++;
     if (isShopCurrency(r.currencyCode, currency)) b.recoveredCents += r.amountCents;
     else addOther(b.recoveredOther, r.currencyCode ?? "", r.amountCents);
   } else if (r.status === "LOST") {
-    b.lost++;
+    if (answered) b.lost++;
+    else b.unanswered++;
     if (isShopCurrency(r.currencyCode, currency)) b.lostCents += r.amountCents;
     else addOther(b.lostOther, r.currencyCode ?? "", r.amountCents);
   }
@@ -128,7 +146,6 @@ export const BENCHMARK_MIN_SHOPS = 5;
 export const BENCHMARK_MIN_DECIDED = 20;
 
 export interface HistoryRow extends OutcomeRow {
-  evidenceSentOn: Date | string | null;
   /** The stored assessment's checklist (only key, label, status are read). */
   checklist?: Array<{ key: string; label: string; status: string }> | null;
 }

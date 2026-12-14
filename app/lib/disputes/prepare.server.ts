@@ -10,7 +10,7 @@ import prisma from "../../db.server";
 import type { StoreContext } from "../context.server";
 import { PlanLimitError } from "../errors";
 import { acquireLease } from "../job-lock.server";
-import { lockedReason } from "./deadline";
+import { isAnswerable, lockedReason } from "./deadline";
 import { buildPack, decide, draftEvidence } from "./pack.server";
 import { latestDraft } from "./records.server";
 
@@ -79,8 +79,6 @@ export async function prepareDispute(ctx: StoreContext, id: string): Promise<Pre
 
 // ---- Bulk selection ---------------------------------------------------------
 
-const answerable = (row: Parameters<typeof lockedReason>[0], now: Date) => lockedReason(row, now) === null;
-
 /**
  * Open disputes "Prepare all" covers, nearest deadline first: still
  * answerable, linked to an order (no order, no pack), no draft yet, and not
@@ -98,9 +96,9 @@ export async function prepareCandidates(ctx: StoreContext, now = new Date()) {
       OR: [{ decision: null }, { decision: { not: "ACCEPT" } }],
     },
     orderBy: [{ evidenceDueBy: "asc" }, { initiatedAt: "asc" }],
-    select: { id: true, status: true, evidenceSentOn: true, redactedAt: true, evidenceDueBy: true, snapshotAt: true },
+    select: { id: true, status: true, evidenceSentOn: true, redactedAt: true, evidenceDueBy: true, decision: true, snapshotAt: true },
   });
-  return rows.filter((r) => answerable(r, now)).map((r) => ({ id: r.id, packBuilt: r.snapshotAt !== null }));
+  return rows.filter((r) => isAnswerable(r, now)).map((r) => ({ id: r.id, packBuilt: r.snapshotAt !== null }));
 }
 
 /**
@@ -121,9 +119,9 @@ export async function smallAcceptCandidates(ctx: StoreContext, now = new Date())
       amountCents: { lt: ctx.shop.minFightAmountCents },
     },
     orderBy: [{ evidenceDueBy: "asc" }],
-    select: { id: true, status: true, evidenceSentOn: true, redactedAt: true, evidenceDueBy: true },
+    select: { id: true, status: true, evidenceSentOn: true, redactedAt: true, evidenceDueBy: true, decision: true },
   });
-  return rows.filter((r) => answerable(r, now)).map((r) => r.id);
+  return rows.filter((r) => isAnswerable(r, now)).map((r) => r.id);
 }
 
 /** Marks every small, accept-recommended open dispute as accepted. Local only: nothing goes to Shopify. */

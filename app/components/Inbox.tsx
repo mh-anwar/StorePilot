@@ -153,7 +153,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
           <Stat
             label="Needs response"
             value={String(stats.open)}
-            detail={`${moneyWithOthers(stats.atStakeCents, cur, stats.other.atStake)} at stake`}
+            detail={`${moneyWithOthers(stats.atStakeCents, cur, stats.other.atStake)} at stake${notCounted(stats)}`}
             tone={stats.dueSoon ? "critical" : undefined}
           />
           <Stat label="Recovered" value={moneyWithOthers(stats.recoveredCents, cur, stats.other.recovered)} detail={`${stats.won} won`} tone="success" />
@@ -168,7 +168,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
           <Stat
             label="Win rate"
             value={stats.winRate === null ? "–" : `${stats.winRate}%`}
-            detail={`${stats.won} won, ${stats.lost} lost`}
+            detail={`${stats.answeredWon} won, ${stats.answeredLost} lost of the ones answered`}
           />
           {free ? (
             <Stat
@@ -515,14 +515,15 @@ function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: str
 function Results({ stats }: { stats: DashboardStats }) {
   const cur = stats.currencyCode;
   const rate = (r: number | null) => (r === null ? "–" : `${r}%`);
-  const decided = stats.byReason.filter((b) => b.won + b.lost > 0);
+  const decided = stats.byReason.filter((b) => b.won + b.lost + b.unanswered > 0);
   const mixed = stats.byMonth.some((m) => m.recoveredOther.length) || stats.byReason.some((b) => b.recoveredOther.length);
   return (
     <s-section heading="Results">
       <s-stack gap="base">
         <s-paragraph color="subdued">
-          Disputes the bank decided, counted in the month they closed. Win rate is won out of won plus lost; accepted
-          and refunded disputes aren&apos;t counted.
+          Disputes the bank decided, counted in the month they closed. Won, lost and win rate count disputes that got
+          a response, the same as on each dispute&apos;s page; ones that expired unanswered are under No response.
+          Accepted and refunded disputes aren&apos;t counted.
           {mixed ? ` Amounts are in ${cur}; disputes in other currencies are listed after a "+", not converted.` : ""}
         </s-paragraph>
         <s-table>
@@ -531,6 +532,7 @@ function Results({ stats }: { stats: DashboardStats }) {
             <s-table-header format="numeric">Opened</s-table-header>
             <s-table-header format="numeric">Won</s-table-header>
             <s-table-header format="numeric">Lost</s-table-header>
+            <s-table-header format="numeric">No response</s-table-header>
             <s-table-header format="numeric">Win rate</s-table-header>
             <s-table-header format="currency" listSlot="secondary">Recovered</s-table-header>
           </s-table-header-row>
@@ -541,6 +543,7 @@ function Results({ stats }: { stats: DashboardStats }) {
                 <s-table-cell>{String(m.opened)}</s-table-cell>
                 <s-table-cell>{String(m.won)}</s-table-cell>
                 <s-table-cell>{String(m.lost)}</s-table-cell>
+                <s-table-cell>{String(m.unanswered)}</s-table-cell>
                 <s-table-cell>{rate(m.winRate)}</s-table-cell>
                 <s-table-cell>{moneyWithOthers(m.recoveredCents, cur, m.recoveredOther)}</s-table-cell>
               </s-table-row>
@@ -554,6 +557,7 @@ function Results({ stats }: { stats: DashboardStats }) {
               <s-table-header format="numeric">Disputes</s-table-header>
               <s-table-header format="numeric">Won</s-table-header>
               <s-table-header format="numeric">Lost</s-table-header>
+              <s-table-header format="numeric">No response</s-table-header>
               <s-table-header format="numeric">Win rate</s-table-header>
               <s-table-header format="currency" listSlot="secondary">Recovered</s-table-header>
             </s-table-header-row>
@@ -564,6 +568,7 @@ function Results({ stats }: { stats: DashboardStats }) {
                   <s-table-cell>{String(b.total)}</s-table-cell>
                   <s-table-cell>{String(b.won)}</s-table-cell>
                   <s-table-cell>{String(b.lost)}</s-table-cell>
+                  <s-table-cell>{String(b.unanswered)}</s-table-cell>
                   <s-table-cell>{rate(b.winRate)}</s-table-cell>
                   <s-table-cell>{moneyWithOthers(b.recoveredCents, cur, b.recoveredOther)}</s-table-cell>
                 </s-table-row>
@@ -632,6 +637,15 @@ function useReviewRequest(ask: boolean) {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask]);
+}
+
+/** What the "Needs response" tile leaves out, so its number matches the rows below. */
+function notCounted(stats: DashboardStats): string {
+  const parts = [
+    stats.openAccepted ? `${stats.openAccepted} accepted` : "",
+    stats.overdue ? `${stats.overdue} past the deadline` : "",
+  ].filter(Boolean);
+  return parts.length ? ` · not counting ${parts.join(" and ")}` : "";
 }
 
 export function capitalize(s: string) {

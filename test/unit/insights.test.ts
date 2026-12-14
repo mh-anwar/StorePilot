@@ -36,6 +36,8 @@ function row(over: Partial<InsightRow> = {}): InsightRow {
     initiatedAt: "2026-11-11T00:00:00Z",
     orderName: `#${1000 + n}`,
     customerId: null,
+    // Answered unless a test says otherwise (unanswered ones stay out of win rates).
+    evidenceSentOn: "2026-11-12T00:00:00Z",
     snapshot: null,
     ...over,
   };
