@@ -90,6 +90,9 @@ const REASON_FIELDS: Record<string, EvidenceTextField[]> = {
   SUBSCRIPTION_CANCELLED: ["cancellationPolicyDisclosure", "cancellationRebuttal"],
 };
 
+/** Actions on the response editor: their result shows next to its buttons. */
+const EDITOR_INTENTS = new Set(["draft", "save", "save_shopify", "submit", "restore"]);
+
 const CUSTOMER_FIELDS: EvidenceTextField[] = ["customerFirstName", "customerLastName", "customerEmailAddress"];
 
 /** Inquiries get the inquiry guide; chargebacks get the guide for their reason. */
@@ -129,6 +132,10 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   }
   const busy = fetcher.state !== "idle";
   const pending = fetcher.formData?.get("intent");
+  // Which button the last result belongs to: editor results show next to the
+  // editor's buttons (far down the page), the rest at the top.
+  const [lastIntent, setLastIntent] = useState<string | null>(null);
+  const editorResult = lastIntent !== null && EDITOR_INTENTS.has(lastIntent);
 
   // A new version arrived (drafted, saved, submitted): load it into the editor.
   // Adjusting state during render is React's recommended pattern for this.
@@ -136,7 +143,9 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   if (latest?.id !== loadedId) {
     setLoadedId(latest?.id);
     setFields(textFields(latest));
-    setConfirming(false);
+    // A failed submit can still store the letter as a new version: keep the
+    // confirmation (and its error) open then. A successful one locks the page.
+    if (lastIntent !== "submit") setConfirming(false);
     setConfirmRedraft(false);
   }
 
@@ -176,8 +185,11 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
     else window.scrollTo({ top: 0, behavior: "smooth" });
   }, [blocker, unsaved]);
 
-  const run = (intent: string, withFields = false) =>
-    fetcher.submit({ intent, ...(withFields ? normalizeForSubmit(fields) : {}) }, { method: "post" });
+  const send = (intent: string, extra: Record<string, string> = {}) => {
+    setLastIntent(intent);
+    void fetcher.submit({ intent, ...extra }, { method: "post" });
+  };
+  const run = (intent: string, withFields = false) => send(intent, withFields ? normalizeForSubmit(fields) : {});
 
   const due = deadlineLabel(d.hoursLeft);
   const progress = assessment ? evidenceProgress(assessment.checklist) : null;
@@ -221,7 +233,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
             </s-stack>
           </s-banner>
         ) : null}
-        <Flash result={fetcher.data} base={base} />
+        {editorResult ? null : <Flash result={fetcher.data} base={base} />}
         <StatusBanner data={data} base={base} />
         {editable && data.outOfPacks && !fetcher.data ? (
           <s-banner tone="warning" heading="Your evidence packs for this month are used up">
@@ -346,7 +358,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                       <s-button
                         disabled={(notes.trim() === savedNotes.trim()) || undefined}
                         loading={(busy && pending === "save_notes") || undefined}
-                        onClick={() => fetcher.submit({ intent: "save_notes", evidenceNotes: notes }, { method: "post" })}
+                        onClick={() => send("save_notes", { evidenceNotes: notes })}
                       >
                         Save notes
                       </s-button>
@@ -483,6 +495,14 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                             <s-paragraph>
                               {`Shopify sends it to the cardholder's bank for ${formatMoney(d.amountCents, d.currencyCode)}. A dispute gets one submission: you can't change or add evidence afterwards.`}
                             </s-paragraph>
+                            {snapshot && !d.redactedAt ? (
+                              <s-paragraph>
+                                StorePilot sends the letter and the fields above, not the evidence packet PDF. To include the PDF, add it to the dispute in Shopify before you submit.
+                              </s-paragraph>
+                            ) : null}
+                            {lastIntent === "submit" && !busy && fetcher.data && !fetcher.data.ok ? (
+                              <s-text tone="critical">{`The response wasn't submitted. ${fetcher.data.error}`}</s-text>
+                            ) : null}
                             <s-stack direction="inline" gap="small-200">
                               <s-button variant="primary" tone="critical" loading={(busy && pending === "submit") || undefined} onClick={() => run("submit", true)}>
                                 Submit to the bank
@@ -519,11 +539,16 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                       currentId={latest.id}
                       canRestore={editable && !busy}
                       restoring={busy && pending === "restore" ? String(fetcher.formData?.get("draftId") ?? "") : null}
-                      onRestore={(draftId) => fetcher.submit({ intent: "restore", draftId }, { method: "post" })}
+                      onRestore={(draftId) => send("restore", { draftId })}
                     />
                   ) : null}
                 </s-stack>
               )}
+              {editorResult && !(lastIntent === "submit" && confirming && editable) ? (
+                <s-box paddingBlockStart="base">
+                  <Flash result={fetcher.data} base={base} />
+                </s-box>
+              ) : null}
             </s-section>
           </s-stack>
 
@@ -569,7 +594,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
             {/* Evidence packet PDF (track D): needs a pack; erased disputes have none. */}
             {snapshot && !d.redactedAt ? (
               <s-section heading="Evidence packet">
-                <PacketDownload href={`${base}/disputes/${d.id}/packet.pdf`} />
+                <PacketDownload href={`${base}/disputes/${d.id}/packet.pdf`} editable={editable} />
               </s-section>
             ) : null}
 

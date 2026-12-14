@@ -15,7 +15,8 @@ export function attachHrefFor(href: string): string {
   return href.replace(/\/packet\.pdf$/, "/attach-packet");
 }
 
-export function PacketDownload({ href }: { href: string }) {
+/** `editable`: the dispute still takes evidence. Once it doesn't, the PDF is only a record. */
+export function PacketDownload({ href, editable = true }: { href: string; editable?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attachHref = attachHrefFor(href);
@@ -73,7 +74,7 @@ export function PacketDownload({ href }: { href: string }) {
     }
   };
 
-  const showAttach = Boolean(status?.enabled && status.canAttach);
+  const showAttach = editable && Boolean(status?.enabled && status.canAttach);
   return (
     <s-stack gap="small-200">
       <s-stack direction="inline" gap="small-200">
@@ -87,9 +88,11 @@ export function PacketDownload({ href }: { href: string }) {
         ) : null}
       </s-stack>
       <s-text color="subdued">
-        {showAttach
-          ? "Attaching saves the PDF with your evidence in Shopify. Nothing goes to the bank until you submit."
-          : "Upload it in Shopify's dispute page as a supporting document."}
+        {!editable
+          ? "A copy of the evidence for your records."
+          : showAttach
+            ? "Attaching saves the PDF with your evidence in Shopify. Nothing goes to the bank until you submit."
+            : "Upload it in Shopify's dispute page as a supporting document, before you submit."}
       </s-text>
       {error ? <s-text tone="critical">{`The packet didn't download. ${error}`}</s-text> : null}
       {attachResult ? (
