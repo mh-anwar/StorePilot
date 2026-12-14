@@ -36,6 +36,8 @@ export interface InboxData {
   firstDispute: FirstDispute | null;
   askForReview: boolean;
   bulk: BulkSummary;
+  /** Pro with auto-draft on: new disputes arrive with a pack and a draft. */
+  autoDraft?: boolean;
   isDemo: boolean;
 }
 
@@ -261,7 +263,9 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                       ? "Search looks at order numbers, and at customer names and emails once an evidence pack is built."
                       : "Search looks at order numbers, and at customer names and emails once an evidence pack is built. Try the All filter."
                     : noDisputesYet
-                      ? "When a customer files a chargeback, it shows up here within seconds with the deadline, an evidence pack and a drafted response. You only have to read it and press submit."
+                      ? data.autoDraft
+                        ? "When a customer files a chargeback, it shows up here within seconds with the deadline, an evidence pack and a drafted response. You only have to read it and press submit."
+                        : "When a customer files a chargeback, it shows up here within seconds with its deadline. One click gathers the evidence and drafts the response; you read it and press submit."
                       : tab === "open"
                         ? "New Shopify Payments disputes show up here the moment Shopify opens them."
                         : "Try another filter, or sync from Shopify."}

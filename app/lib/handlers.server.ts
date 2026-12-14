@@ -81,6 +81,8 @@ export async function inboxLoader(ctx: StoreContext, request: Request) {
       shopEmail: ctx.shop.email,
     },
     bulk,
+    /** New disputes arrive with a pack and a draft (Pro with auto-draft on); otherwise one click prepares them. */
+    autoDraft: planFor(ctx.shop.plan).autoDraft && ctx.shop.autoDraft,
     isDemo: ctx.isDemo,
   };
 }
