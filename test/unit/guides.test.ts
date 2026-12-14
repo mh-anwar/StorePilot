@@ -13,6 +13,7 @@ import {
   relatedGuides,
 } from "../../app/lib/guides";
 import { demoLinkFor } from "../../app/lib/demo/links";
+import { NETWORK_CODES } from "../../app/lib/disputes/network-codes";
 import { sitemapXml } from "../../app/routes/sitemap[.]xml";
 
 describe("chargeback guides", () => {
@@ -242,7 +243,8 @@ const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 function knownPaths(): Set<string> {
   const xml = sitemapXml("https://s.example");
   const paths = [...xml.matchAll(/<loc>https:\/\/s\.example([^<]*)<\/loc>/g)].map((m) => m[1] || "/");
-  return new Set([...paths, "/demo"]);
+  // Reason-code pages stay up while they are left out of the sitemap (unreviewed).
+  return new Set([...paths, "/demo", ...NETWORK_CODES.map((c) => `/reason-codes/${c.slug}`)]);
 }
 
 describe("batch 2 long-form guides", () => {

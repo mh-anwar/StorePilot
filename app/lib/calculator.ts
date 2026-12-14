@@ -62,3 +62,29 @@ export const CALCULATOR_DEFAULTS: CalculatorInput = {
 /** Whole dollars for the calculator pages: "$1,250". */
 export const dollars = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
+
+/**
+ * The one-line verdict both calculator pages show. Rounded to whole dollars
+ * first, so a few cents either way reads as "about the same", never "$0 more".
+ */
+export function savingsSentence(r: Pick<CalculatorResult, "savingsPerYear">): string {
+  const s = Math.round(r.savingsPerYear);
+  if (s > 0) return `At these numbers a flat price leaves you ${dollars(s)} more a year.`;
+  if (s < 0) {
+    return `At these numbers the percentage service costs ${dollars(-s)} less a year. If you win little, a flat price may not pay off.`;
+  }
+  return "At these numbers both cost about the same.";
+}
+
+const KEYS: Array<keyof CalculatorInput> = ["disputesPerMonth", "averageAmount", "winRate", "feePercent"];
+
+/** Calculator inputs from the URL, so the numbers work (and can be shared) without JavaScript. */
+export function calculatorFromParams(params: URLSearchParams): CalculatorInput {
+  const out = { ...CALCULATOR_DEFAULTS };
+  for (const k of KEYS) {
+    const raw = params.get(k);
+    const n = raw === null || raw.trim() === "" ? NaN : Number(raw);
+    if (Number.isFinite(n) && n >= 0) out[k] = n;
+  }
+  return out;
+}

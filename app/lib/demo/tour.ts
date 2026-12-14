@@ -18,6 +18,10 @@ export interface TourFacts {
   submitted: boolean;
   /** A response the visitor submitted has been decided: its outcome. */
   outcome: "WON" | "LOST" | null;
+  /** The visitor has opened a dispute page in this store (so leaving it doesn't undo step 1). */
+  opened?: boolean;
+  /** The dispute page the visitor opened last, for the later steps' links. */
+  lastDisputeId?: string | null;
 }
 
 export type StepKey = "open" | "read" | "draft" | "submit";
@@ -28,7 +32,7 @@ export interface TourStep {
   title: string;
   help: string;
   state: StepState;
-  /** Link for the step, when it has one (step 1: the dispute). */
+  /** Link for the step: the dispute to work on, unless the visitor is already on it. */
   href?: string;
 }
 
@@ -58,11 +62,15 @@ export function tourFor(facts: TourFacts, pathname: string): Tour {
   const submitted = facts.submitted || decided;
   const edited = facts.edited || submitted;
   const read = facts.worked || edited;
-  const opened = Boolean(viewing) || read;
+  // Sticky: once any dispute has been opened, looking around elsewhere doesn't send the tour back to step 1.
+  const opened = Boolean(viewing) || Boolean(facts.opened) || read;
   const done = [opened, read, edited, decided];
   const firstOpen = done.indexOf(false);
   const current = firstOpen < 0 ? null : firstOpen;
-  const urgentHref = facts.urgentDisputeId ? `/demo/disputes/${facts.urgentDisputeId}` : undefined;
+  const linkTo = (id: string | null | undefined) => (id && id !== viewing ? `/demo/disputes/${id}` : undefined);
+  const urgentHref = linkTo(facts.urgentDisputeId);
+  // Steps 2-4 happen on the dispute being worked on: the last one opened, else the urgent one.
+  const workHref = linkTo(facts.lastDisputeId ?? facts.urgentDisputeId);
   const defs: Array<Omit<TourStep, "state">> = [
     {
       key: "open",
@@ -74,11 +82,13 @@ export function tourFor(facts: TourFacts, pathname: string): Tour {
       key: "read",
       title: "Read the recommendation and the evidence",
       help: "The score says how strong the case is. Fight or Accept records your call.",
+      href: workHref,
     },
     {
       key: "draft",
       title: "Edit the draft response",
       help: "StorePilot wrote it from the evidence. Change anything, then save.",
+      href: workHref,
     },
     {
       key: "submit",
@@ -86,6 +96,7 @@ export function tourFor(facts: TourFacts, pathname: string): Tour {
       help: submitted
         ? "In real life this takes weeks. Strong cases win."
         : "Submit sends the response to the bank (here, a pretend Shopify).",
+      href: submitted ? undefined : workHref,
     },
   ];
   const steps = defs.map((d, i) => ({ ...d, state: (done[i] ? "done" : i === current ? "current" : "todo") as StepState }));

@@ -68,4 +68,11 @@ describe("demo visitor ids", () => {
     expect(isCrawler("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15")).toBe(false);
     expect(isCrawler(null)).toBe(false);
   });
+
+  it("also catches scripts, monitors and link previews, but not CUBOT phones", () => {
+    for (const ua of ["curl/8.5.0", "python-requests/2.32", "Go-http-client/1.1", "WhatsApp/2.23.20.0", "Mozilla/5.0 (compatible; GoogleOther)", "UptimeRobot/2.0"]) {
+      expect(isCrawler(ua), ua).toBe(true);
+    }
+    expect(isCrawler("Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")).toBe(false);
+  });
 });

@@ -5,8 +5,11 @@
 import { guideBySlug, guideForReason } from "../guides";
 
 /** Where a demo link came from, kept as one fixed word in the funnel counts. */
-export type DemoLinkSource = "guide" | "tool";
-export const DEMO_LINK_SOURCES: readonly DemoLinkSource[] = ["guide", "tool"];
+export type DemoLinkSource = "guide" | "tool" | "landing";
+export const DEMO_LINK_SOURCES: readonly DemoLinkSource[] = ["guide", "tool", "landing"];
+
+/** Query parameter on the first visit's cookie redirect (demo.server.ts demoContext). */
+export const HANDSHAKE_PARAM = "sp_c";
 
 /** Pseudo-reason for inquiries (the guide `/guides/inquiry` has no reason code). */
 export const INQUIRY = "INQUIRY";

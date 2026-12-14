@@ -2,7 +2,20 @@
 // guides, tools, reason codes, privacy): a skip link, a <header> banner, one
 // <main> and a <footer>, so every public page has the same landmarks.
 import type { ReactNode } from "react";
+import { useRouteLoaderData } from "react-router";
+import { DEFAULT_SITE, installHref, type InstallSource, type PublicSite } from "../../lib/public-site";
+import type { loader as rootLoader } from "../../root";
 import styles from "./styles.module.css";
+
+/** This server's demo and install settings, from the root loader (DEFAULT_SITE when rendered without it). */
+export function usePublicSite(): PublicSite {
+  return useRouteLoaderData<typeof rootLoader>("root")?.site ?? DEFAULT_SITE;
+}
+
+/** The "Install" href for a button on a page, by where it sits. */
+export function useInstallHref(from: InstallSource): string {
+  return installHref(usePublicSite(), from);
+}
 
 export const TOP_LINKS = [
   { href: "/demo", label: "Demo" },
@@ -11,20 +24,21 @@ export const TOP_LINKS = [
   { href: "/#pricing", label: "Pricing" },
 ] as const;
 
-export function TopNav() {
+export function TopNav({ className }: { className?: string } = {}) {
+  const site = usePublicSite();
   return (
-    <header className={styles.topbar}>
+    <header className={className ? `${styles.topbar} ${className}` : styles.topbar}>
       <nav className={styles.topnav} aria-label="Main">
         <a className={styles.brand} href="/">
           StorePilot
         </a>
         <div className={styles.toplinks}>
-          {TOP_LINKS.map((l) => (
+          {TOP_LINKS.filter((l) => site.demo || l.href !== "/demo").map((l) => (
             <a key={l.href} className={styles.toplink} href={l.href}>
               {l.label}
             </a>
           ))}
-          <a className={styles.topcta} href="/#install">
+          <a className={styles.topcta} href={installHref(site, "nav")}>
             Install
           </a>
         </div>
@@ -47,10 +61,11 @@ export const FOOTER_LINKS = [
 
 /** The footer links, minus the page you're on (`skip`). `className` adds to the footer's own class. */
 export function FooterNav({ skip, className }: { skip?: string; className?: string }) {
+  const { demo } = usePublicSite();
   return (
     <footer className={className ? `${styles.footer} ${className}` : styles.footer}>
       <nav className={styles.nav} aria-label="Footer">
-        {FOOTER_LINKS.filter((l) => l.href !== skip).map((l) => (
+        {FOOTER_LINKS.filter((l) => l.href !== skip && (demo || l.href !== "/demo")).map((l) => (
           <a key={l.href} className={styles.link} href={l.href}>
             {l.label}
           </a>
@@ -65,18 +80,29 @@ export function FooterNav({ skip, className }: { skip?: string; className?: stri
  * out of the footer links. Structured data and other head-ish extras go in
  * `before` so they sit outside <main>.
  */
-export function PublicPage({ path, before, children }: { path?: string; before?: ReactNode; children: ReactNode }) {
+export function PublicPage({
+  path,
+  before,
+  chromeClassName,
+  children,
+}: {
+  path?: string;
+  before?: ReactNode;
+  /** Added to the header and footer (e.g. the letter tool hides them when printing). */
+  chromeClassName?: string;
+  children: ReactNode;
+}) {
   return (
     <div className={styles.page}>
       <a className={styles.skip} href="#main">
         Skip to content
       </a>
       {before}
-      <TopNav />
+      <TopNav className={chromeClassName} />
       <main id="main" tabIndex={-1} className={styles.main}>
         {children}
       </main>
-      <FooterNav skip={path} />
+      <FooterNav skip={path} className={chromeClassName} />
     </div>
   );
 }

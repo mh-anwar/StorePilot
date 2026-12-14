@@ -3,7 +3,8 @@ import { timingSafeEqual } from "node:crypto";
 import { appCohortsCsv, appFunnelReport, funnelReport } from "../lib/funnel.server";
 
 // Internal funnel report as JSON. Top level: the demo funnel, counts per kind
-// per UTC day for the last 30 days (unchanged shape). `app`: weekly install
+// per UTC day for the last 30 days, plus distinct visitors per kind (use
+// these for conversion rates) and counts by where each event came from. `app`: weekly install
 // cohorts of real stores and all-time totals (lib/funnel.server.ts
 // appFunnelReport). `?format=csv` returns only the cohort table. Uses the same secret as /cron/deadlines: disabled (404)
 // unless CRON_SECRET is set; callers send `Authorization: Bearer <CRON_SECRET>`.

@@ -14,10 +14,12 @@ import * as compare from "../../app/routes/compare.percentage-fee-chargeback-ser
 import * as guide from "../../app/routes/guides.$slug";
 import * as guides from "../../app/routes/guides._index";
 import * as privacy from "../../app/routes/privacy";
+import * as notFound from "../../app/routes/$";
 import * as reasonCode from "../../app/routes/reason-codes.$slug";
 import * as reasonCodes from "../../app/routes/reason-codes._index";
 import * as letter from "../../app/routes/tools.response-letter/route";
 import * as fight from "../../app/routes/tools.should-i-fight/route";
+import { NETWORK_CODES } from "../../app/lib/disputes/network-codes";
 import { GUIDES } from "../../app/lib/guides";
 
 type RouteModule = { default: ComponentType; loader?: unknown };
@@ -33,6 +35,7 @@ const ROUTES: Array<{ path: string; mod: RouteModule }> = [
   { path: "/reason-codes", mod: reasonCodes },
   { path: "/reason-codes/:slug", mod: reasonCode },
   { path: "/privacy", mod: privacy },
+  { path: "*", mod: notFound },
 ];
 
 const routes = ROUTES.map((r) => ({
@@ -124,7 +127,19 @@ function problems(html: string): string[] {
 }
 
 // Pages move into this list as they move onto the shared PublicPage frame.
-const pages = ["/", "/guides", ...GUIDES.map((g) => `/guides/${g.slug}`)];
+const pages = [
+  "/",
+  "/guides",
+  ...GUIDES.map((g) => `/guides/${g.slug}`),
+  "/privacy",
+  "/calculator",
+  "/compare/percentage-fee-chargeback-services",
+  "/tools/should-i-fight",
+  "/tools/response-letter",
+  "/no-such-page",
+  "/reason-codes",
+  ...NETWORK_CODES.map((c) => `/reason-codes/${c.slug}`),
+];
 
 describe("public pages: headings, landmarks, labels and images", () => {
   it.each(pages)("%s", async (url) => {

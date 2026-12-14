@@ -2,9 +2,10 @@ import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { useState } from "react";
 import { PLANS } from "../lib/billing/plans";
-import { calculate, CALCULATOR_DEFAULTS, dollars, type CalculatorInput } from "../lib/calculator";
+import { calculate, calculatorFromParams, dollars, savingsSentence, type CalculatorInput } from "../lib/calculator";
 import { articleData, breadcrumbData, canonicalUrl, jsonLd, PAGE_UPDATED, pageMeta, publicOrigin } from "../lib/seo";
-import { FooterNav, TopNav } from "./_index/site-nav";
+import { demoLinkFor } from "../lib/demo/links";
+import { PublicPage, useInstallHref, usePublicSite } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 const PATH = "/compare/percentage-fee-chargeback-services";
@@ -12,19 +13,6 @@ const TITLE = "Flat fee vs percentage chargeback services for Shopify stores | S
 const H1 = "Flat monthly fee or a percentage of what you win?";
 const DESCRIPTION =
   "How chargeback services that take a percentage of recovered money compare with a flat monthly price, with a calculator for your own numbers.";
-
-const KEYS: Array<keyof CalculatorInput> = ["disputesPerMonth", "averageAmount", "winRate", "feePercent"];
-
-/** Calculator inputs from the URL, so the numbers work (and can be shared) without JavaScript. */
-export function calculatorFromParams(params: URLSearchParams): CalculatorInput {
-  const out = { ...CALCULATOR_DEFAULTS };
-  for (const k of KEYS) {
-    const raw = params.get(k);
-    const n = raw === null || raw.trim() === "" ? NaN : Number(raw);
-    if (Number.isFinite(n) && n >= 0) out[k] = n;
-  }
-  return out;
-}
 
 export const loader = ({ request }: LoaderFunctionArgs) => {
   const origin = publicOrigin(request);
@@ -93,11 +81,11 @@ export default function Compare() {
   const { input: initial, jsonLd: data } = useLoaderData<typeof loader>();
   const [input, setInput] = useState<CalculatorInput>(initial);
   const r = calculate(input);
+  const { demo } = usePublicSite();
+  const installHref = useInstallHref("compare");
 
   return (
-    <main className={styles.page}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: data }} />
-      <TopNav />
+    <PublicPage path={PATH} before={<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: data }} />}>
       <section className={styles.hero}>
         <p className={styles.eyebrow}>Comparison</p>
         <h1 className={styles.name}>{H1}</h1>
@@ -117,7 +105,7 @@ export default function Compare() {
             <table className={`${styles.table} ${styles.card}`} style={{ padding: 0 }}>
               <thead>
                 <tr>
-                  <th scope="col" />
+                  <td />
                   <th scope="col">Services that take a percentage</th>
                   <th scope="col">StorePilot (flat price)</th>
                 </tr>
@@ -192,11 +180,7 @@ export default function Compare() {
           </div>
         </div>
         <p className={styles.pitch} style={{ marginTop: 24, textAlign: "center" }}>
-          {r.savingsPerYear > 0
-            ? `At these numbers a flat price leaves you ${dollars(r.savingsPerYear)} more a year.`
-            : r.savingsPerYear < 0
-              ? `At these numbers the percentage service costs ${dollars(-r.savingsPerYear)} less a year. If you win little, a flat price may not pay off.`
-              : "At these numbers both cost about the same."}
+          {savingsSentence(r)}
         </p>
         <p className={styles.small}>
           Estimates only. It assumes both win the same share of disputes, which depends on the reason and your
@@ -235,10 +219,12 @@ export default function Compare() {
           See what the flat-price route looks like
         </h2>
         <div className={styles.ctas}>
-          <a className={styles.primary} href="/demo">
-            Try the live demo
-          </a>
-          <a className={styles.secondary} href="/#install">
+          {demo ? (
+            <a className={styles.primary} href={demoLinkFor(null, "tool")}>
+              Try the live demo
+            </a>
+          ) : null}
+          <a className={demo ? styles.secondary : styles.primary} href={installHref}>
             Install on my store
           </a>
         </div>
@@ -258,7 +244,6 @@ export default function Compare() {
         </p>
       </section>
 
-      <FooterNav skip={PATH} />
-    </main>
+    </PublicPage>
   );
 }

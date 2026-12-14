@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData } from "react-router";
 import { demoLinkFor } from "../lib/demo/links";
 import { reasonLabel } from "../lib/disputes/evidence";
+import { codeLabel, NETWORK_CODES } from "../lib/disputes/network-codes";
 import {
   cardTitle,
   exampleLetter,
@@ -20,7 +21,8 @@ import {
 import { formatDay } from "../lib/letter-tool";
 import { canonicalUrl, pageMeta, publicOrigin } from "../lib/seo";
 import { CopyBox } from "./_index/copy-box";
-import { PublicPage } from "./_index/site-nav";
+import { errorMeta, PublicErrorBoundary } from "./_index/not-found";
+import { PublicPage, useInstallHref, usePublicSite } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
@@ -42,6 +44,14 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
       ? reasonGuides().map((g) => ({ slug: g.slug, title: cardTitle(g), description: g.description }))
       : [],
     related: relatedGuides(guide).map((g) => ({ slug: g.slug, title: g.title })),
+    // The card networks' own codes that show up as this guide's reason.
+    networkCodes: guide.reasons.length
+      ? NETWORK_CODES.filter((c) => c.guide === guide.slug || c.reasons.some((r) => guide.reasons.includes(r))).map((c) => ({
+          slug: c.slug,
+          label: codeLabel(c),
+          title: c.title,
+        }))
+      : [],
     // The pillar page already lists every reason guide above.
     others: GUIDES.filter(
       (g) => g.slug !== guide.slug && !guide.related?.includes(g.slug) && !(guide.pillar && g.group === "reason"),
@@ -65,10 +75,15 @@ export const meta: MetaFunction<typeof loader> = ({ data }) =>
         { property: "article:published_time", content: data.dates.published },
         { property: "article:modified_time", content: data.dates.updated },
       ]
-    : [{ title: "Guide not found | StorePilot" }, { name: "robots", content: "noindex" }];
+    : errorMeta(404);
+
+export const ErrorBoundary = PublicErrorBoundary;
 
 export default function GuidePage() {
-  const { guide, related, others, jsonLd, faqJsonLd, breadcrumbs, example, reasonList, dates, demoHref } = useLoaderData<typeof loader>();
+  const { guide, related, others, jsonLd, faqJsonLd, breadcrumbs, example, reasonList, dates, demoHref, networkCodes } =
+    useLoaderData<typeof loader>();
+  const { demo } = usePublicSite();
+  const installHref = useInstallHref("guide");
   const headings = guide.headings ?? {};
   return (
     <PublicPage
@@ -82,19 +97,22 @@ export default function GuidePage() {
       }
     >
       <article className={styles.section}>
+        {/* The same trail as the BreadcrumbList data: Chargeback guides > this guide. */}
         <nav aria-label="Breadcrumb" className={styles.crumbs}>
           <a className={styles.link} href="/guides">
             Chargeback guides
           </a>
-          {guide.slug !== PILLAR_SLUG ? (
-            <>
-              {" / "}
-              <a className={styles.link} href={`/guides/${PILLAR_SLUG}`}>
-                Just got a chargeback? Start here
-              </a>
-            </>
-          ) : null}
+          {" / "}
+          <span aria-current="page">{cardTitle(guide)}</span>
         </nav>
+        {guide.slug !== PILLAR_SLUG ? (
+          <p className={styles.small} style={{ textAlign: "left" }}>
+            New to chargebacks?{" "}
+            <a className={styles.link} href={`/guides/${PILLAR_SLUG}`}>
+              Start here
+            </a>
+          </p>
+        ) : null}
         <h1 className={styles.name} style={{ textAlign: "left", marginLeft: 0 }}>
           {guide.title}
         </h1>
@@ -294,10 +312,12 @@ export default function GuidePage() {
           </p>
           )}
           <div className={styles.ctas} style={{ justifyContent: "flex-start", marginTop: 16 }}>
-            <a className={styles.primary} href={demoHref}>
-              Try the live demo
-            </a>
-            <a className={styles.secondary} href="/#install">
+            {demo ? (
+              <a className={styles.primary} href={demoHref}>
+                Try the live demo
+              </a>
+            ) : null}
+            <a className={demo ? styles.secondary : styles.primary} href={installHref}>
               Install on my store
             </a>
           </div>
@@ -320,6 +340,34 @@ export default function GuidePage() {
                 </a>
               ))}
             </div>
+            <p className={styles.prose} style={{ marginTop: 16 }}>
+              Only have a code like 10.4, 4853 or F29?{" "}
+              <a className={styles.link} href="/reason-codes">
+                Look up the reason code
+              </a>
+            </p>
+          </section>
+        ) : null}
+
+        {networkCodes.length ? (
+          <section aria-labelledby="network-codes">
+            <h2 id="network-codes" className={styles.h2} style={{ textAlign: "left", marginTop: 48 }}>
+              Card network codes for this reason
+            </h2>
+            <p className={styles.prose}>
+              Shopify&apos;s email may name the card network&apos;s code instead. These are the ones that usually show up as
+              this reason.
+            </p>
+            <ul className={`${styles.features} ${styles.linklist}`}>
+              {networkCodes.map((c) => (
+                <li key={c.slug}>
+                  <a className={styles.link} href={`/reason-codes/${c.slug}`}>
+                    {c.label}
+                  </a>
+                  : {c.title}
+                </li>
+              ))}
+            </ul>
           </section>
         ) : null}
 

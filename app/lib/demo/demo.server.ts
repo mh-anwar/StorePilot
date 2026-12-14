@@ -21,6 +21,7 @@
 // count it. They are swept, recycled and reset like visitor stores.
 
 import { createHash } from "node:crypto";
+import { redirect } from "react-router";
 import prisma from "../../db.server";
 import { track } from "../funnel.server";
 import type { StoreContext } from "../context.server";
@@ -28,12 +29,13 @@ import { buildPack, draftEvidence } from "../disputes/pack.server";
 import { handleDisputeWebhook, syncDisputes } from "../disputes/sync.server";
 import { refreshShopDetails } from "../shop.server";
 import { incomingDemoDispute } from "./fixtures";
-import { DEMO_LINK_SOURCES, INQUIRY, resolveDemoReason } from "./links";
+import { DEMO_LINK_SOURCES, HANDSHAKE_PARAM, INQUIRY, resolveDemoReason } from "./links";
 import { MockShopifyAdmin, webhookPayloadFor } from "./mock-admin";
 import type { TourFacts } from "./tour";
 import {
   CRAWLER_DEMO_ID,
   demoCookieHeader,
+  demoEnabled,
   demoIdFromCookie,
   demoIdFromDomain,
   demoShopDomain,
@@ -41,9 +43,7 @@ import {
   newDemoId,
 } from "./visitor";
 
-export function demoEnabled(): boolean {
-  return process.env.DEMO_MODE !== "off";
-}
+export { demoEnabled };
 
 const PRACTICE_PREFIX = "practice-";
 const PRACTICE_DOMAIN_PATTERN = /^(practice-[0-9a-f]{32})\.storepilot\.local$/;
@@ -93,6 +93,11 @@ export const demoLimits = {
   sweepEveryMs: 60 * 1000,
   /** "Install on my store" clicks counted per minute at most. Past it the click still redirects, uncounted. */
   installClicksPerMinute: 120,
+  /**
+   * Draft versions one demo store may hold (each edit or redraft adds one, up
+   * to ~20 KB). Past it, drafting and saving are refused until Start over.
+   */
+  maxDrafts: 150,
 };
 
 /**
@@ -108,24 +113,54 @@ interface DemoStore {
   lastSeen: number;
   /** The demo shop's row id, once seeded (for the funnel counts). */
   shopId?: string;
+  /** The dispute page the visitor opened last (the guided tour's links). */
+  lastDisputeId?: string;
 }
 
 interface Registry {
   stores: Map<string, DemoStore>;
   /** The layout and page loaders ask for the same store at once; one check-reset-seed per id. */
   inflight: Map<string, Promise<StoreContext>>;
-  /** Loaders of one request share one Request object, so a new visitor gets one id, not one per loader. */
+  /** One visitor per Request object. Each loader gets its own Request, hence the cookie redirect (HANDSHAKE_PARAM). */
   visitors: WeakMap<Request, Visitor>;
   created: number[];
   lastSweep: number;
   /** When each counted install click happened, for the per-minute cap. */
   installClicks: number[];
+  /** When each counted install form submission happened, for the same cap. */
+  installSubmits?: number[];
 }
 
 interface Visitor {
   id: string;
   /** The request had no usable cookie; responses must set it. */
   isNew: boolean;
+  /** A browser's first page: send it its cookie with a redirect before making a store (see demoContext). */
+  handshake?: boolean;
+  /** Just back from that redirect with the cookie: this is the visit to count. */
+  arrived?: boolean;
+}
+
+/**
+ * A browser's first page is a redirect that hands it its cookie, marked with
+ * ?sp_c=<seconds> (HANDSHAKE_PARAM). React Router gives each loader of a page
+ * its own Request, so without it the layout and the page each made a new
+ * visitor and seeded two stores for one first visit. Clients that never send
+ * the cookie back never get a store of their own.
+ */
+const HANDSHAKE_WINDOW_S = 60;
+
+/** Seconds since this request's handshake redirect, or null when it isn't one (or is too old to count). */
+function handshakeAge(request: Request): number | null {
+  const raw = new URL(request.url).searchParams.get(HANDSHAKE_PARAM);
+  const sent = raw && /^\d{1,12}$/.test(raw) ? Number(raw) : NaN;
+  const age = Math.floor(Date.now() / 1000) - sent;
+  return Number.isFinite(age) && age >= 0 && age < HANDSHAKE_WINDOW_S ? age : null;
+}
+
+/** A browser asking for a page (not a script, a fetch or a test calling a loader directly). */
+function isPageRequest(request: Request): boolean {
+  return request.method === "GET" && (request.headers.get("Accept") ?? "").includes("text/html");
 }
 
 const g = globalThis as unknown as { __storepilotDemoStores?: Registry };
@@ -147,9 +182,12 @@ function visitor(request: Request): Visitor {
   let v = r.visitors.get(request);
   if (!v) {
     const fromCookie = demoIdFromCookie(request.headers.get("Cookie"));
-    if (fromCookie) v = { id: fromCookie, isNew: false };
-    else if (isCrawler(request.headers.get("User-Agent"))) v = { id: CRAWLER_DEMO_ID, isNew: false };
-    else v = { id: newDemoId(), isNew: true };
+    if (fromCookie) v = { id: fromCookie, isNew: false, arrived: handshakeAge(request) !== null };
+    // HEAD requests are link checkers and uptime monitors: they read the shared store, never seed one.
+    else if (isCrawler(request.headers.get("User-Agent")) || request.method === "HEAD") v = { id: CRAWLER_DEMO_ID, isNew: false };
+    // Back from the cookie redirect without the cookie: cookies are off. Read-only, like a crawler.
+    else if (isPageRequest(request) && handshakeAge(request) !== null) v = { id: CRAWLER_DEMO_ID, isNew: false };
+    else v = { id: newDemoId(), isNew: true, handshake: isPageRequest(request) };
     r.visitors.set(request, v);
   }
   return v;
@@ -192,6 +230,29 @@ export function countsAsInstallClick(request: Request, now = Date.now()): boolea
   return true;
 }
 
+/** The demo shop row behind the visitor's sp_demo cookie, if they have a live one (for the funnel counts). */
+export async function demoShopIdFor(request: Request): Promise<string | null> {
+  const id = demoIdFromCookie(request.headers.get("Cookie"));
+  if (!id) return null;
+  const shop = await prisma.shop.findUnique({ where: { domain: demoShopDomain(id) }, select: { id: true, isDemo: true } });
+  return shop?.isDemo ? shop.id : null;
+}
+
+/**
+ * Counts a valid install form submission from the landing page, with where
+ * the visitor pressed Install and, for someone who has been in the demo, their
+ * demo store (so demo visitors who go on to install can be told apart). Bots
+ * are skipped and counts are capped per minute, like install clicks.
+ */
+export async function trackInstallSubmitted(request: Request, from: string, now = Date.now()): Promise<void> {
+  if (isCrawler(request.headers.get("User-Agent"))) return;
+  const r = registry();
+  r.installSubmits = (r.installSubmits ?? []).filter((t) => now - t < 60_000);
+  if (r.installSubmits.length >= demoLimits.installClicksPerMinute) return;
+  r.installSubmits.push(now);
+  await track("install_submitted", { from }, await demoShopIdFor(request).catch(() => null));
+}
+
 /**
  * The shared crawler store is what search engines and link previews show, and
  * anyone can claim it with a bot-like User-Agent. Crawlers only read, so it
@@ -206,11 +267,18 @@ function refuseCrawlerWrite(request: Request, id: string) {
 /** This visitor's demo store, created and seeded on first use. */
 export function demoContext(request: Request): Promise<StoreContext> {
   if (!demoEnabled()) throw new Response("Demo is disabled on this server", { status: 404 });
-  const { id, isNew } = visitor(request);
-  refuseCrawlerWrite(request, id);
-  // A visitor without a cookie is a first visit: count it when their store is made.
-  const firstVisit = isNew ? { from: arrivalSource(request) } : null;
-  return storeOnce(id, firstVisit);
+  const v = visitor(request);
+  if (v.handshake) {
+    // Set the cookie and come back, so every loader of the next request agrees on the visitor.
+    const url = new URL(request.url);
+    url.searchParams.set(HANDSHAKE_PARAM, String(Math.floor(Date.now() / 1000)));
+    throw redirect(url.pathname + url.search, { headers: { "Set-Cookie": demoCookieHeader(v.id, request), "Cache-Control": "no-store" } });
+  }
+  refuseCrawlerWrite(request, v.id);
+  // A first visit (just back from the cookie redirect, or a client that called without one):
+  // count it when their store is made.
+  const firstVisit = v.isNew || v.arrived ? { from: arrivalSource(request) } : null;
+  return storeOnce(v.id, firstVisit);
 }
 
 /** One check-reset-seed per key at a time; concurrent loaders share it. */
@@ -245,7 +313,7 @@ export async function resetPractice(shopDomain: string) {
 
 const ACTOR = "demo@storepilot.app";
 
-/** "guide" or "tool" when the visitor followed a demoLinkFor() link, else null. */
+/** "guide", "tool" or "landing" when the visitor followed a marked demo link, else null. */
 function arrivalSource(request: Request): string | null {
   const from = new URL(request.url).searchParams.get("from");
   return (DEMO_LINK_SOURCES as readonly string[]).includes(from ?? "") ? from : null;
@@ -386,6 +454,7 @@ export async function resetAllDemoStores() {
   r.created = [];
   r.lastSweep = 0;
   r.installClicks = [];
+  r.installSubmits = [];
   await prisma.shop.deleteMany({ where: { isDemo: true } });
 }
 
@@ -403,6 +472,24 @@ function storeFor(ctx: StoreContext): DemoStore {
 
 export function demoIsFull(ctx: StoreContext): boolean {
   return storeFor(ctx).seq >= MAX_SIMULATED_DISPUTES;
+}
+
+/** Remembers the dispute page the visitor opened, for the guided tour. */
+export function noteDemoDisputeViewed(ctx: StoreContext, disputeId: string) {
+  if (!ctx.isDemo) return;
+  const key = keyFromDomain(ctx.shop.domain);
+  const store = key ? registry().stores.get(key) : undefined;
+  if (store) store.lastDisputeId = disputeId;
+}
+
+export const DEMO_DRAFT_LIMIT_MESSAGE =
+  "This demo store has saved as many draft versions as it can hold. Use Start over in the bar to keep trying things.";
+
+/** Whether the demo store already holds demoLimits.maxDrafts draft versions. */
+export async function demoDraftLimitReached(ctx: StoreContext): Promise<boolean> {
+  if (!ctx.isDemo) return false;
+  const count = await prisma.evidenceDraft.count({ where: { dispute: { shopId: ctx.shop.id } } });
+  return count >= demoLimits.maxDrafts;
 }
 
 /** Runs the real disputes/create webhook handler with a new dispute. */
@@ -462,7 +549,11 @@ export async function demoTourFacts(ctx: StoreContext, now = new Date()): Promis
   ]);
   const kinds = new Set(actions.map((a) => a.kind));
   const statuses = new Set(submitted.map((d) => d.status));
+  const key = keyFromDomain(ctx.shop.domain);
+  const lastDisputeId = (key ? registry().stores.get(key)?.lastDisputeId : undefined) ?? null;
   return {
+    opened: lastDisputeId !== null,
+    lastDisputeId,
     urgentDisputeId: urgent?.id ?? null,
     urgentLabel: urgent?.orderName ?? null,
     worked: kinds.size > 0,

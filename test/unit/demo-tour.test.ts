@@ -33,6 +33,15 @@ describe("tourFor", () => {
     expect(states(fresh, "/demo/settings")).toEqual(["current", "todo", "todo", "todo"]);
   });
 
+  it("stays past step 1 after leaving the dispute, and links later steps back to it", () => {
+    const after = { ...fresh, opened: true, lastDisputeId: "d7" };
+    expect(states(after, "/demo/settings")).toEqual(["done", "current", "todo", "todo"]);
+    expect(tourFor(after, "/demo/settings").steps[1].href).toBe("/demo/disputes/d7");
+    expect(tourFor({ ...after, worked: true }, "/demo/billing").steps[2].href).toBe("/demo/disputes/d7");
+    // Already on it: no link to the page you're on.
+    expect(tourFor(after, "/demo/disputes/d7").steps[1].href).toBeUndefined();
+  });
+
   it("choosing Fight or Accept counts as reading the case", () => {
     expect(states({ ...fresh, worked: true })).toEqual(["done", "done", "current", "todo"]);
   });

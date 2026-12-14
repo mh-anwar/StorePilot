@@ -139,9 +139,9 @@ it("serves the app funnel next to the unchanged demo counts, and CSV, behind CRO
   const res = (await opsLoader(args(get("/ops/funnel", auth)))) as Response;
   expect(res.status).toBe(200);
   const body = await res.json();
-  expect(body.totals).toEqual({ demo_opened: 1, demo_submitted: 0, demo_install_clicked: 0 });
+  expect(body.totals).toEqual({ demo_opened: 1, demo_submitted: 0, demo_install_clicked: 0, install_submitted: 0 });
   expect(body.days).toBe(30);
-  expect(Object.keys(body.perDay)).toEqual(["demo_opened", "demo_submitted", "demo_install_clicked"]);
+  expect(Object.keys(body.perDay)).toEqual(["demo_opened", "demo_submitted", "demo_install_clicked", "install_submitted"]);
   expect(body.app.cohorts).toHaveLength(12);
   expect(body.app.cohorts[11]).toMatchObject({ installed: 1, synced: 1 });
   expect(body.app.note).toBeTruthy();

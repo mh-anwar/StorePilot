@@ -13,8 +13,8 @@ import {
   type FieldSpec,
   type LetterInput,
 } from "../../lib/letter-tool";
-import { pageMeta, publicOrigin } from "../../lib/seo";
-import { FooterNav } from "../_index/site-nav";
+import { breadcrumbData, jsonLd, pageMeta, publicOrigin } from "../../lib/seo";
+import { PublicPage, useInstallHref, usePublicSite } from "../_index/site-nav";
 import styles from "../_index/styles.module.css";
 import tool from "./letter.module.css";
 
@@ -32,18 +32,25 @@ export const loader = ({ request }: LoaderFunctionArgs) => {
 };
 
 export const meta: MetaFunction<typeof loader> = ({ data }) =>
-  pageMeta({ title: TITLE, description: DESCRIPTION, path: "/tools/response-letter", origin: data?.origin });
+  pageMeta({ title: TITLE, description: DESCRIPTION, path: PATH, origin: data?.origin });
+
+const PATH = "/tools/response-letter";
 
 // Static structured data only: nothing the visitor types goes in here.
-const JSON_LD = JSON.stringify({
-  "@context": "https://schema.org",
-  "@type": "WebApplication",
-  name: "Chargeback response letter generator",
-  applicationCategory: "BusinessApplication",
-  operatingSystem: "Any",
-  description: DESCRIPTION,
-  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-}).replace(/</g, "\\u003c");
+function letterJsonLd(origin: string): string {
+  return jsonLd([
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      name: "Chargeback response letter generator",
+      applicationCategory: "BusinessApplication",
+      operatingSystem: "Any",
+      description: DESCRIPTION,
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    },
+    breadcrumbData(origin, [{ name: "Letter generator", path: PATH }]),
+  ]);
+}
 
 const SECTIONS: Array<{ key: FieldSpec["section"]; title: string }> = [
   { key: "order", title: "The order" },
@@ -131,6 +138,9 @@ export default function ResponseLetterTool() {
   const letterRef = useRef<HTMLTextAreaElement>(null);
   const reasonId = useId();
   const typeId = useId();
+  const { origin } = initial;
+  const { demo } = usePublicSite();
+  const installHref = useInstallHref("tool");
 
   const result = useMemo(() => generateLetter(input), [input]);
   const fields = fieldsFor(result.kind);
@@ -144,8 +154,11 @@ export default function ResponseLetterTool() {
   };
 
   return (
-    <main className={styles.page}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON_LD }} />
+    <PublicPage
+      path={PATH}
+      chromeClassName={tool.noPrint}
+      before={<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: letterJsonLd(origin) }} />}
+    >
 
       <section className={`${styles.hero} ${tool.noPrint}`}>
         <p className={styles.eyebrow}>Free chargeback letter generator</p>
@@ -337,17 +350,18 @@ export default function ResponseLetterTool() {
             review it before anything is sent.
           </p>
           <div className={styles.ctas} style={{ justifyContent: "flex-start", marginTop: 16, marginBottom: 0 }}>
-            <a className={styles.primary} href="/#install">
+            <a className={styles.primary} href={installHref}>
               Install on my store
             </a>
-            <a className={styles.secondary} href={demoLinkFor(input.inquiry ? "inquiry" : input.reason, "tool")}>
-              Try the live demo
-            </a>
+            {demo ? (
+              <a className={styles.secondary} href={demoLinkFor(input.inquiry ? "inquiry" : input.reason, "tool")}>
+                Try the live demo
+              </a>
+            ) : null}
           </div>
         </div>
       </section>
 
-      <FooterNav skip="/tools/response-letter" className={tool.noPrint} />
-    </main>
+    </PublicPage>
   );
 }

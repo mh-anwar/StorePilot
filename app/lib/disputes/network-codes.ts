@@ -5,9 +5,11 @@
 //
 // Written from memory of the networks' published rules. Every entry is
 // `reviewed: false` until the owner proofreads it against the current Visa,
-// Mastercard, American Express and Discover rule books.
+// Mastercard, American Express and Discover rule books. Until then its page
+// stays up for visitors but is kept out of search: noindex, left out of the
+// sitemap, and no FAQ rich-result data (networkCodeIndexable).
 
-import { jsonLd, ORGANIZATION } from "../seo";
+import { articleData, breadcrumbData, jsonLd } from "../seo";
 import type { DisputeReason } from "./types";
 
 export type CardNetwork = "visa" | "mastercard" | "amex" | "discover";
@@ -594,27 +596,52 @@ export function codeLabel(c: NetworkCode): string {
 export const DEADLINE_NOTE =
   "Shopify shows a response deadline on the dispute page and in its email, usually 7 to 21 days after the dispute opens. The card network's own time limits are longer, but Shopify's date is the one that counts: after it, Shopify can't send your evidence and the dispute is closed as lost.";
 
-/** schema.org Article + FAQ for a code page. "<" is escaped so the JSON can't close its script tag. */
-export function networkCodeJsonLd(c: NetworkCode, url: string): string {
+/** When the reason-code pages were first published and last changed (YYYY-MM-DD): sitemap lastmod and Article dates. */
+export const REASON_CODES_PUBLISHED = "2026-12-10";
+export const REASON_CODES_UPDATED = "2026-12-10";
+
+/** Whether a code's page may be indexed and offered as a rich answer: only once the owner has checked it. */
+export function networkCodeIndexable(c: Pick<NetworkCode, "reviewed">): boolean {
+  return c.reviewed;
+}
+
+/**
+ * schema.org Article and BreadcrumbList for a code page, plus its FAQ once the
+ * code is reviewed. "<" is escaped so the JSON can't close its script tag.
+ */
+export function networkCodeJsonLd(c: NetworkCode, url: string, origin: string): string {
   const label = codeLabel(c);
+  const strip = <T extends Record<string, unknown>>({ "@context": _context, ...rest }: T) => rest;
+  const article = articleData({
+    title: `${label} chargeback: ${c.name}`,
+    description: c.claim,
+    url,
+    origin,
+    published: REASON_CODES_PUBLISHED,
+    modified: REASON_CODES_UPDATED,
+  });
+  const crumbs = breadcrumbData(origin, [
+    { name: "Reason codes", path: "/reason-codes" },
+    { name: label, path: `/reason-codes/${c.slug}` },
+  ]);
   return jsonLd({
     "@context": "https://schema.org",
     "@graph": [
-      {
-        "@type": "Article",
-        headline: `${label} chargeback: ${c.name}`,
-        description: c.claim,
-        url,
-        publisher: ORGANIZATION,
-      },
-      {
-        "@type": "FAQPage",
-        mainEntity: [
-          { q: `What does ${label} mean?`, a: `${c.title}. ${c.claim}` },
-          { q: `What evidence wins a ${label} dispute?`, a: c.evidence.join(". ") + "." },
-          { q: `How long do I have to respond to a ${label} dispute on Shopify?`, a: DEADLINE_NOTE },
-        ].map(({ q, a }) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
-      },
+      strip(article),
+      strip(crumbs),
+      ...(networkCodeIndexable(c) ? [networkCodeFaq(c)] : []),
     ],
   });
+}
+
+function networkCodeFaq(c: NetworkCode) {
+  const label = codeLabel(c);
+  return {
+    "@type": "FAQPage",
+    mainEntity: [
+      { q: `What does ${label} mean?`, a: `${c.title}. ${c.claim}` },
+      { q: `What evidence wins a ${label} dispute?`, a: c.evidence.join(". ") + "." },
+      { q: `How long do I have to respond to a ${label} dispute on Shopify?`, a: DEADLINE_NOTE },
+    ].map(({ q, a }) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
+  };
 }

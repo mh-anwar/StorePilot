@@ -4,10 +4,12 @@ import { redirect, useActionData, useLoaderData } from "react-router";
 
 import { PLANS } from "../../lib/billing/plans";
 import { pillarGuide } from "../../lib/guides";
+import { trackInstallSubmitted } from "../../lib/demo/demo.server";
+import { installSource } from "../../lib/public-site";
 import { pageMeta } from "../../lib/seo";
-import { appUrl, login } from "../../shopify.server";
+import { appUrl, shopifyConfigured } from "../../shopify.server";
 import { normalizeShopDomain } from "./shop-domain";
-import { PublicPage } from "./site-nav";
+import { PublicPage, useInstallHref, usePublicSite } from "./site-nav";
 import styles from "./styles.module.css";
 
 const TITLE = "StorePilot: win Shopify Payments chargebacks without the 25% fee";
@@ -24,7 +26,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     throw redirect(`/app?${url.searchParams.toString()}`);
   }
 
-  return { showForm: Boolean(login), origin: (appUrl || url.origin).replace(/\/$/, "") };
+  // Where the visitor pressed "Install" (installHref), kept for the form's submission count.
+  return { from: installSource(url.searchParams.get("from")) ?? "landing", origin: (appUrl || url.origin).replace(/\/$/, "") };
 };
 
 /**
@@ -36,9 +39,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const form = await request.formData();
   const raw = form.get("shop");
   const value = typeof raw === "string" ? raw.slice(0, 200) : "";
-  if (!login) return { error: "Installs are not open on this server yet.", value };
+  if (!shopifyConfigured) return { error: "Installs are not open on this server yet.", value };
   const result = normalizeShopDomain(value);
   if (!result.ok) return { error: result.error, value };
+  // Counted with where the install button was (a fixed word), never the domain.
+  await trackInstallSubmitted(request, installSource(form.get("from")) ?? "landing");
   throw redirect(`/auth/login?shop=${encodeURIComponent(result.shop)}`);
 };
 
@@ -76,20 +81,26 @@ const FAQ = [
   },
   {
     q: "What data does it read?",
-    a: "Only what a response needs: orders, the customers on disputed orders, your legal policies and the disputes themselves. Customer data is erased when Shopify asks, and everything is deleted when you uninstall.",
-  },
-  {
-    q: "Can I see it before installing?",
-    a: "Yes. The demo runs the real app against a sample store with ten disputes. Draft, edit, submit and let the bank decide.",
+    a: "Only what a response needs: orders, the customers on disputed orders, your legal policies and the disputes themselves. Claude (Anthropic) reads the evidence pack when it writes a draft. Customer data is erased when Shopify asks, and everything is deleted about 48 hours after you uninstall.",
   },
 ];
 
+const DEMO_FAQ = {
+  q: "Can I see it before installing?",
+  a: "Yes. The demo runs the real app against a sample store with ten disputes. Draft, edit, submit and let the bank decide.",
+};
+
+/** The questions, with the demo one only when this server runs the demo. */
+function faqFor(demo: boolean) {
+  return demo ? [...FAQ, DEMO_FAQ] : FAQ;
+}
+
 /** schema.org FAQPage for search rich results. "<" is escaped so the JSON can't close the script tag. */
-export function faqJsonLd(): string {
+export function faqJsonLd(demo = true): string {
   return JSON.stringify({
     "@context": "https://schema.org",
     "@type": "FAQPage",
-    mainEntity: FAQ.map((f) => ({
+    mainEntity: faqFor(demo).map((f) => ({
       "@type": "Question",
       name: f.q,
       acceptedAnswer: { "@type": "Answer", text: f.a },
@@ -130,18 +141,22 @@ const TOOLS = [
   },
 ];
 
-function InstallForm() {
+function InstallForm({ from, submitLabel }: { from: string; submitLabel: string }) {
   const actionData = useActionData<typeof action>();
   const [value, setValue] = useState(actionData?.value ?? "");
   const [clientError, setClientError] = useState<string | null>(null);
+  // The server's error is about what was submitted; once the merchant edits the box it no longer applies.
+  // (The form posts natively, so each server answer is a fresh page and this starts false again.)
+  const [edited, setEdited] = useState(false);
   const result = value.trim() ? normalizeShopDomain(value) : null;
   const preview = result?.ok && result.shop !== value.trim().toLowerCase() ? result.shop : null;
-  const error = clientError ?? actionData?.error ?? null;
+  const error = clientError ?? (edited ? null : actionData?.error) ?? null;
 
   return (
     <form
       method="post"
-      action="/?index"
+      // #install: when the server answers (no JavaScript yet), the page opens at the form and its message.
+      action="/?index#install"
       className={styles.form}
       noValidate
       onSubmit={(e) => {
@@ -174,8 +189,10 @@ function InstallForm() {
         onChange={(e) => {
           setValue(e.currentTarget.value);
           setClientError(null);
+          setEdited(true);
         }}
       />
+      <input type="hidden" name="from" value={from} />
       <div id="shop-help" aria-live="polite">
         {error ? (
           <p className={styles.error}>{error}</p>
@@ -205,19 +222,22 @@ function InstallForm() {
         </ul>
       </details>
       <button type="submit" className={styles.button}>
-        Install or log in
+        {submitLabel}
       </button>
     </form>
   );
 }
 
 export default function Index() {
-  const { showForm } = useLoaderData<typeof loader>();
+  const { from } = useLoaderData<typeof loader>();
+  const site = usePublicSite();
+  const installHref = useInstallHref("landing");
   const plans = [PLANS.free, PLANS.growth, PLANS.pro];
   const pillar = pillarGuide();
+  const faq = faqFor(site.demo);
 
   return (
-    <PublicPage path="/" before={<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: faqJsonLd() }} />}>
+    <PublicPage path="/" before={<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: faqJsonLd(site.demo) }} />}>
       <section className={styles.hero}>
         <p className={styles.eyebrow}>For stores on Shopify Payments</p>
         <h1 className={styles.name}>Stop losing chargebacks you never answered.</h1>
@@ -226,10 +246,12 @@ export default function Index() {
           the response. You review it and press submit. No 25% cut of what you win.
         </p>
         <div className={styles.ctas}>
-          <a className={styles.primary} href="/demo">
-            Try the live demo
-          </a>
-          <a className={styles.secondary} href="#install">
+          {site.demo ? (
+            <a className={styles.primary} href="/demo?from=landing">
+              Try the live demo
+            </a>
+          ) : null}
+          <a className={site.demo ? styles.secondary : styles.primary} href={installHref}>
             Install on my store
           </a>
         </div>
@@ -336,7 +358,7 @@ export default function Index() {
           Questions
         </h2>
         <div className={styles.faq}>
-          {FAQ.map((f) => (
+          {faq.map((f) => (
             <details key={f.q} className={styles.qa}>
               <summary>{f.q}</summary>
               <p>{f.a}</p>
@@ -357,10 +379,26 @@ export default function Index() {
             </li>
           ))}
         </ol>
-        {showForm ? (
-          <InstallForm />
+        {site.appStoreUrl ? (
+          <>
+            <div className={styles.ctas}>
+              <a className={styles.primary} href={site.appStoreUrl}>
+                Install from the Shopify App Store
+              </a>
+            </div>
+            {site.installsOpen ? (
+              <details className={styles.hint} style={{ maxWidth: 480, margin: "16px auto 0" }}>
+                <summary>Already installed? Log in</summary>
+                <InstallForm from={from} submitLabel="Log in" />
+              </details>
+            ) : null}
+          </>
+        ) : site.installsOpen ? (
+          <InstallForm from={from} submitLabel="Install or log in" />
         ) : (
-          <p className={styles.small}>Installs are not open on this server yet. The demo works without a store.</p>
+          <p className={styles.small}>
+            Installs are not open on this server yet.{site.demo ? " The demo works without a store." : ""}
+          </p>
         )}
       </section>
 

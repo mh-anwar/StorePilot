@@ -47,6 +47,12 @@ export default function Guides() {
             Check if a dispute is worth fighting
           </a>
         </p>
+        <p className={styles.small} style={{ marginTop: 8 }}>
+          Your email shows a code like 10.4, 4853 or F29?{" "}
+          <a className={styles.link} href="/reason-codes">
+            Look up the reason code
+          </a>
+        </p>
       </section>
       {GUIDE_GROUPS.map((group, i) => (
         <section key={group.id} className={i % 2 ? styles.section : styles.band} aria-labelledby={`group-${group.id}`}>

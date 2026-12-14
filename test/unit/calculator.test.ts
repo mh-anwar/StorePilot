@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculate, CALCULATOR_DEFAULTS, planForVolume } from "../../app/lib/calculator";
+import { calculate, CALCULATOR_DEFAULTS, planForVolume, savingsSentence } from "../../app/lib/calculator";
 
 describe("fee calculator", () => {
   it("picks the cheapest plan that covers the volume", () => {
@@ -34,5 +34,13 @@ describe("fee calculator", () => {
     expect(calculate({ ...CALCULATOR_DEFAULTS, feePercent: 25 }).feePercent).toBe(25);
     expect(calculate({ ...CALCULATOR_DEFAULTS, feePercent: 12.5 }).feePercent).toBe(12.5);
     expect(calculate({ ...CALCULATOR_DEFAULTS, feePercent: 7 }).feePercent).toBe(7);
+  });
+
+  it("says when the percentage service is cheaper instead of calling it a draw", () => {
+    // 4 disputes, $15, 30% won, 25% fee: the service keeps $54 a year, Growth costs $348.
+    const r = calculate({ disputesPerMonth: 4, averageAmount: 15, winRate: 30, feePercent: 25 });
+    expect(savingsSentence(r)).toMatch(/percentage service costs \$294 less a year/);
+    expect(savingsSentence({ savingsPerYear: 0.4 })).toBe("At these numbers both cost about the same.");
+    expect(savingsSentence({ savingsPerYear: 1152 })).toMatch(/leaves you \$1,152 more a year/);
   });
 });

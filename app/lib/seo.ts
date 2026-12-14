@@ -58,7 +58,8 @@ export const PAGE_UPDATED: Record<string, string> = {
   "/tools/should-i-fight": "2026-12-10",
   "/compare/percentage-fee-chargeback-services": "2026-12-10",
   "/guides": "2026-12-10",
-  "/privacy": "2026-12-03",
+  "/reason-codes": "2026-12-10",
+  "/privacy": "2026-12-14",
 };
 
 export interface PageMetaInput {
