@@ -8,6 +8,9 @@ import { guideBySlug, guideForReason } from "../guides";
 export type DemoLinkSource = "guide" | "tool" | "landing";
 export const DEMO_LINK_SOURCES: readonly DemoLinkSource[] = ["guide", "tool", "landing"];
 
+/** Query parameter on the first visit's cookie redirect (demo.server.ts demoContext). */
+export const HANDSHAKE_PARAM = "sp_c";
+
 /** Pseudo-reason for inquiries (the guide `/guides/inquiry` has no reason code). */
 export const INQUIRY = "INQUIRY";
 

@@ -21,7 +21,16 @@ const ID_PATTERN = /^[0-9a-f]{32}$/;
  * visitor can't opt into it.
  */
 export const CRAWLER_DEMO_ID = "crawler";
-const CRAWLER_UA = /bot|crawl|spider|slurp|facebookexternalhit|embedly|preview|lighthouse/i;
+/**
+ * Crawlers, link previews, monitors and scripts: none keep cookies, so each
+ * hit would otherwise seed a store and count as a demo visit. "bot" matches
+ * Googlebot, bingbot, Slackbot and the like; the CUBOT phone brand is taken
+ * out first so those phones get a store of their own. Headless browsers are
+ * left alone: they keep cookies (the listing screenshot script is one).
+ */
+const CRAWLER_UA =
+  /bot|crawl|spider|slurp|facebookexternalhit|embedly|preview|lighthouse|curl\/|wget\/|python-|go-http-client|whatsapp|googleother|inspectiontool|uptime|monitor|okhttp|axios\/|node-fetch|java\/|libwww|scrapy/i;
+const PHONE_BRANDS = /\bcubot\b/gi;
 
 /** Demo shops live under a domain Shopify never issues (real ones end in .myshopify.com). */
 const DEMO_DOMAIN_SUFFIX = ".storepilot.local";
@@ -68,7 +77,7 @@ export function demoIdFromCookie(cookieHeader: string | null): string | null {
 }
 
 export function isCrawler(userAgent: string | null): boolean {
-  return Boolean(userAgent && CRAWLER_UA.test(userAgent));
+  return Boolean(userAgent && CRAWLER_UA.test(userAgent.replace(PHONE_BRANDS, "")));
 }
 
 /** Secure when the visitor reached us over https (directly or through the proxy). */

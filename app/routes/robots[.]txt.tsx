@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs } from "react-router";
 import { publicOrigin } from "../lib/seo";
 
 // Let search engines index the public pages, not the embedded app or auth.
+// The demo's own pages (/demo/...) are a visitor's sample data; /demo itself stays open.
 export function robotsTxt(origin: string): string {
   return [
     "User-agent: *",
@@ -9,6 +10,7 @@ export function robotsTxt(origin: string): string {
     "Disallow: /auth",
     "Disallow: /webhooks",
     "Disallow: /cron",
+    "Disallow: /demo/",
     "Allow: /",
     `Sitemap: ${origin}/sitemap.xml`,
     "",
