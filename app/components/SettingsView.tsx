@@ -26,6 +26,8 @@ export interface SettingsData {
   planAllReminders: boolean;
   emailConfigured: boolean;
   aiConfigured: boolean;
+  /** Free plan's one Claude draft: whether the next draft would use it, and whether it was used. */
+  aiTrial: { available: boolean; used: boolean };
   privacy: Array<{ id: string; topic: string; status: string; createdAt: string; hasExport: boolean }>;
   /** How long a customer data export stays downloadable. */
   privacyExportDays: number;
@@ -38,6 +40,18 @@ function privacyStatus(r: SettingsData["privacy"][number], days: number): { tone
   if (r.status === "expired") return { tone: "neutral", label: `Export removed after ${days} days` };
   if (r.status === "skipped") return { tone: "neutral", label: "Nothing to erase" };
   return { tone: "success", label: "Done" };
+}
+
+/** Who writes this store's drafts, in the merchant's terms (never the server's configuration). */
+export function draftingLine(d: Pick<SettingsData, "plan" | "aiConfigured" | "aiTrial">): string {
+  if (d.plan !== "free") {
+    return d.aiConfigured
+      ? "Claude drafts your responses. If Claude is unavailable, StorePilot uses its template instead."
+      : "Claude drafting is temporarily unavailable, so new drafts use StorePilot's template for now.";
+  }
+  if (d.aiTrial.available) return "Free plan: drafts use StorePilot's template, and your next draft is your one free draft written by Claude.";
+  if (d.aiTrial.used) return "Free plan: drafts use StorePilot's template. You've used your one free draft written by Claude.";
+  return "Free plan: drafts use StorePilot's template.";
 }
 
 const TOPIC_LABEL: Record<string, string> = {
@@ -201,21 +215,26 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
               value={form.minFightAmount}
               onInput={set("minFightAmount")}
             />
-            <s-checkbox
-              label="Draft a response as soon as a dispute arrives (Pro)"
-              details="StorePilot builds the evidence pack and writes a draft when Shopify reports a new dispute. Nothing is sent to the bank until you press Submit."
-              checked={(form.autoDraft) || undefined}
-              disabled={(data.plan !== "pro") || undefined}
-              onChange={(e) => {
-                const checked = e.currentTarget.checked;
-                setForm((f) => ({ ...f, autoDraft: checked }));
-              }}
-            />
-            <s-text color="subdued">
-              {data.aiConfigured
-                ? "Claude drafting is configured on this server."
-                : "No Anthropic API key is configured on this server, so drafts use StorePilot's templates."}
-            </s-text>
+            {data.plan === "pro" ? (
+              <s-checkbox
+                label="Draft a response as soon as a dispute arrives"
+                details="StorePilot builds the evidence pack and writes a draft when Shopify reports a new dispute. Nothing is sent to the bank until you press Submit."
+                checked={(form.autoDraft) || undefined}
+                onChange={(e) => {
+                  const checked = e.currentTarget.checked;
+                  setForm((f) => ({ ...f, autoDraft: checked }));
+                }}
+              />
+            ) : (
+              // The stored switch defaults to on but does nothing below Pro; a checked,
+              // greyed-out box read as "this is on". Say what the plan does instead.
+              <s-paragraph color="subdued">
+                On your plan, StorePilot builds the evidence pack and drafts a response when you press Prepare
+                response on a dispute. Drafting as soon as a dispute arrives is on Pro.{" "}
+                <s-link href={`${base}/billing`}>Compare plans</s-link>
+              </s-paragraph>
+            )}
+            <s-text color="subdued">{draftingLine(data)}</s-text>
           </s-stack>
         </s-section>
 
@@ -232,14 +251,14 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
             </s-paragraph>
             {!data.emailConfigured ? (
               <s-banner tone="warning">
-                Emails aren&apos;t switched on for this StorePilot server yet, so none will be sent. The deadline
-                banner on the Disputes page still works.
+                Emails are temporarily unavailable, so none are being sent right now. The deadline banner on the
+                Disputes page still works.
               </s-banner>
             ) : null}
             {!data.planAllReminders ? (
               <s-banner tone="info">
                 Your Free plan emails you when a dispute arrives and on its last day. Growth adds reminders 7 and 3
-                days before, and AI-written drafts. <s-link href={`${base}/billing`}>Compare plans</s-link>
+                days before, and drafts written by Claude. <s-link href={`${base}/billing`}>Compare plans</s-link>
               </s-banner>
             ) : null}
             <s-checkbox

@@ -192,7 +192,7 @@ describe("test email from settings", () => {
     setEmailTransport(null);
     const saved = process.env.RESEND_API_KEY;
     delete process.env.RESEND_API_KEY;
-    expect(await settingsAction(ctx, testEmail())).toMatchObject({ ok: false, error: expect.stringContaining("switched on") });
+    expect(await settingsAction(ctx, testEmail())).toMatchObject({ ok: false, error: expect.stringContaining("temporarily unavailable") });
     if (saved) process.env.RESEND_API_KEY = saved;
   });
 });

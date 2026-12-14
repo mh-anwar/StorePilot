@@ -404,6 +404,7 @@ export async function settingsLoader(ctx: StoreContext) {
     planAllReminders: hasAllReminders(planFor(ctx.shop.plan)),
     emailConfigured: emailConfigured(),
     aiConfigured: aiAvailable(),
+    aiTrial: (({ aiTrialAvailable, aiTrialUsed }) => ({ available: aiTrialAvailable, used: aiTrialUsed }))(aiTrialFlags(ctx)),
     privacy: await privacyRequests(ctx.shop.domain),
     privacyExportDays: PRIVACY_EXPORT_DAYS,
     isDemo: ctx.isDemo,
@@ -423,7 +424,7 @@ export async function settingsAction(ctx: StoreContext, request: Request): Promi
       // The public demo lets anyone type an address, so it must never send real
       // mail. SettingsView also hides the button there; this covers a hand-made request.
       if (ctx.isDemo) return { ok: false, error: "The demo doesn't send email. In your store this sends a test to your alert address." };
-      if (!emailConfigured()) return { ok: false, error: "Emails aren't switched on for this StorePilot server yet." };
+      if (!emailConfigured()) return { ok: false, error: "Emails are temporarily unavailable, so the test can't be sent right now." };
       // The form sends what's in "Send emails to" right now, saved or not: that's the
       // address the merchant wants to check. Empty means the store's email, as on save.
       const typed = form.has("alertEmail") ? String(form.get("alertEmail") ?? "").trim() : null;
