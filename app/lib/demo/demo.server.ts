@@ -34,6 +34,7 @@ import type { TourFacts } from "./tour";
 import {
   CRAWLER_DEMO_ID,
   demoCookieHeader,
+  demoEnabled,
   demoIdFromCookie,
   demoIdFromDomain,
   demoShopDomain,
@@ -41,9 +42,7 @@ import {
   newDemoId,
 } from "./visitor";
 
-export function demoEnabled(): boolean {
-  return process.env.DEMO_MODE !== "off";
-}
+export { demoEnabled };
 
 const PRACTICE_PREFIX = "practice-";
 const PRACTICE_DOMAIN_PATTERN = /^(practice-[0-9a-f]{32})\.storepilot\.local$/;
@@ -120,6 +119,8 @@ interface Registry {
   lastSweep: number;
   /** When each counted install click happened, for the per-minute cap. */
   installClicks: number[];
+  /** When each counted install form submission happened, for the same cap. */
+  installSubmits?: number[];
 }
 
 interface Visitor {
@@ -192,6 +193,29 @@ export function countsAsInstallClick(request: Request, now = Date.now()): boolea
   return true;
 }
 
+/** The demo shop row behind the visitor's sp_demo cookie, if they have a live one (for the funnel counts). */
+export async function demoShopIdFor(request: Request): Promise<string | null> {
+  const id = demoIdFromCookie(request.headers.get("Cookie"));
+  if (!id) return null;
+  const shop = await prisma.shop.findUnique({ where: { domain: demoShopDomain(id) }, select: { id: true, isDemo: true } });
+  return shop?.isDemo ? shop.id : null;
+}
+
+/**
+ * Counts a valid install form submission from the landing page, with where
+ * the visitor pressed Install and, for someone who has been in the demo, their
+ * demo store (so demo visitors who go on to install can be told apart). Bots
+ * are skipped and counts are capped per minute, like install clicks.
+ */
+export async function trackInstallSubmitted(request: Request, from: string, now = Date.now()): Promise<void> {
+  if (isCrawler(request.headers.get("User-Agent"))) return;
+  const r = registry();
+  r.installSubmits = (r.installSubmits ?? []).filter((t) => now - t < 60_000);
+  if (r.installSubmits.length >= demoLimits.installClicksPerMinute) return;
+  r.installSubmits.push(now);
+  await track("install_submitted", { from }, await demoShopIdFor(request).catch(() => null));
+}
+
 /**
  * The shared crawler store is what search engines and link previews show, and
  * anyone can claim it with a bot-like User-Agent. Crawlers only read, so it
@@ -245,7 +269,7 @@ export async function resetPractice(shopDomain: string) {
 
 const ACTOR = "demo@storepilot.app";
 
-/** "guide" or "tool" when the visitor followed a demoLinkFor() link, else null. */
+/** "guide", "tool" or "landing" when the visitor followed a marked demo link, else null. */
 function arrivalSource(request: Request): string | null {
   const from = new URL(request.url).searchParams.get("from");
   return (DEMO_LINK_SOURCES as readonly string[]).includes(from ?? "") ? from : null;
@@ -386,6 +410,7 @@ export async function resetAllDemoStores() {
   r.created = [];
   r.lastSweep = 0;
   r.installClicks = [];
+  r.installSubmits = [];
   await prisma.shop.deleteMany({ where: { isDemo: true } });
 }
 

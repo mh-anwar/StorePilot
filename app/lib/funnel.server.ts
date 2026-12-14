@@ -1,5 +1,6 @@
-// Anonymous funnel counts for the public demo: did people open it, submit a
-// response, and click through to install? One row per event, holding only the
+// Anonymous funnel counts for the public demo and the install form: did people
+// open the demo, submit a response, click through to install, and submit the
+// install form? One row per event, holding only the
 // kind, the time, the demo shop's row id where there is one, and a few
 // allow-listed words of context. No IPs, user agents, cookies or anything a
 // visitor typed. Counting must never break the page, so failures are logged
@@ -8,7 +9,7 @@
 import prisma from "../db.server";
 import { setupGuide } from "./onboarding";
 
-export const FUNNEL_KINDS = ["demo_opened", "demo_submitted", "demo_install_clicked"] as const;
+export const FUNNEL_KINDS = ["demo_opened", "demo_submitted", "demo_install_clicked", "install_submitted"] as const;
 export type FunnelKind = (typeof FUNNEL_KINDS)[number];
 
 /** Context worth keeping, as short fixed words (never free text from a request). */
@@ -38,26 +39,56 @@ export interface FunnelReport {
   /** First day included (UTC, YYYY-MM-DD). */
   since: string;
   days: number;
-  /** Total per kind over the window. */
+  /** Events per kind over the window (a visitor who submits five times adds five). */
   totals: Record<FunnelKind, number>;
+  /**
+   * Distinct demo visitors per kind (by demo store); events with no store
+   * each count once. Compare these, not totals, for conversion rates.
+   */
+  visitors: Record<FunnelKind, number>;
+  /** kind -> where it came from (meta.from: bar, tour, guide, tool, landing, …; "direct" when unmarked) -> events. */
+  bySource: Record<FunnelKind, Record<string, number>>;
   /** kind -> day (UTC, YYYY-MM-DD) -> count. Days with no events are left out. */
   perDay: Record<FunnelKind, Record<string, number>>;
+}
+
+function sourceOf(meta: string | null): string {
+  if (!meta) return "direct";
+  try {
+    const from = (JSON.parse(meta) as { from?: unknown }).from;
+    return typeof from === "string" && /^[a-z_]{1,20}$/.test(from) ? from : "direct";
+  } catch {
+    return "direct";
+  }
 }
 
 /** Counts per kind per UTC day for the last `days` days, today included. */
 export async function funnelReport(now = new Date(), days = 30): Promise<FunnelReport> {
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (days - 1)));
-  const rows = await prisma.funnelEvent.findMany({ where: { at: { gte: start } }, select: { kind: true, at: true } });
-  const totals = Object.fromEntries(FUNNEL_KINDS.map((k) => [k, 0])) as Record<FunnelKind, number>;
-  const perDay = Object.fromEntries(FUNNEL_KINDS.map((k) => [k, {}])) as Record<FunnelKind, Record<string, number>>;
+  const rows = await prisma.funnelEvent.findMany({
+    where: { at: { gte: start } },
+    select: { kind: true, at: true, shopId: true, meta: true },
+  });
+  const byKind = <T>(make: () => T) => Object.fromEntries(FUNNEL_KINDS.map((k) => [k, make()])) as Record<FunnelKind, T>;
+  const totals = byKind(() => 0);
+  const perDay = byKind<Record<string, number>>(() => ({}));
+  const bySource = byKind<Record<string, number>>(() => ({}));
+  const seen = byKind(() => new Set<string>());
+  const anonymous = byKind(() => 0);
   for (const row of rows) {
     const kind = row.kind as FunnelKind;
     if (!(FUNNEL_KINDS as readonly string[]).includes(kind)) continue;
     const day = row.at.toISOString().slice(0, 10);
     totals[kind] += 1;
     perDay[kind][day] = (perDay[kind][day] ?? 0) + 1;
+    const source = sourceOf(row.meta);
+    bySource[kind][source] = (bySource[kind][source] ?? 0) + 1;
+    if (row.shopId) seen[kind].add(row.shopId);
+    else anonymous[kind] += 1;
   }
-  return { since: start.toISOString().slice(0, 10), days, totals, perDay };
+  const visitors = byKind(() => 0);
+  for (const k of FUNNEL_KINDS) visitors[k] = seen[k].size + anonymous[k];
+  return { since: start.toISOString().slice(0, 10), days, totals, visitors, bySource, perDay };
 }
 
 // ---- App activation funnel (real installs) ---------------------------------

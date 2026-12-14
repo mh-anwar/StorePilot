@@ -29,7 +29,7 @@ it("redirects everyone, but a request without the demo cookie adds no row", asyn
   for (const cookie of cookies) {
     const res = await visit(get("/demo/install?from=bar", cookie ? { Cookie: cookie } : {}));
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe("/#install");
+    expect(res.headers.get("Location")).toBe("/?from=demo#install");
   }
   expect(await clicks()).toHaveLength(0);
 });
