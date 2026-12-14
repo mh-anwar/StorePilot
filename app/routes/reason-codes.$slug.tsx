@@ -8,11 +8,15 @@ import {
   NETWORK_CODES,
   NETWORK_NAMES,
   networkCodeBySlug,
+  networkCodeIndexable,
   networkCodeJsonLd,
+  REASON_CODES_PUBLISHED,
+  REASON_CODES_UPDATED,
 } from "../lib/disputes/network-codes";
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { canonicalUrl, pageMeta, publicOrigin } from "../lib/seo";
-import { FooterNav } from "./_index/site-nav";
+import { errorMeta, PublicErrorBoundary } from "./_index/not-found";
+import { PublicPage, useInstallHref, usePublicSite } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
@@ -37,7 +41,8 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     guide: { slug: guide.slug, title: guide.title },
     demoHref: demoLinkFor(guide.slug),
     alsoGuides,
-    jsonLd: networkCodeJsonLd(code, url),
+    indexable: networkCodeIndexable(code),
+    jsonLd: networkCodeJsonLd(code, url, origin),
     siblings: NETWORK_CODES.filter((c) => c.network === code.network && c.slug !== code.slug).map((c) => ({
       slug: c.slug,
       code: c.code,
@@ -47,30 +52,44 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 };
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
-  if (!data) return [{ title: "Reason code not found | StorePilot" }];
+  if (!data) return errorMeta(404);
   const title = `${data.label} chargeback (${data.code.name}): what it means and how to respond | StorePilot`;
   const description = `What ${data.label} means on a Shopify Payments dispute, what the cardholder claims, and the evidence that wins it.`;
-  return pageMeta({ title, description, path: data.path, origin: data.origin, type: "article" });
+  return [
+    ...pageMeta({ title, description, path: data.path, origin: data.origin, type: "article" }),
+    { property: "article:published_time", content: REASON_CODES_PUBLISHED },
+    { property: "article:modified_time", content: REASON_CODES_UPDATED },
+    // Not checked against the network's rule book yet: readable, but not offered to search.
+    ...(data.indexable ? [] : [{ name: "robots", content: "noindex" }]),
+  ];
 };
 
+export const ErrorBoundary = PublicErrorBoundary;
+
 export default function ReasonCodePage() {
-  const { code, label, networkName, shopifyReasons, guide, alsoGuides, siblings, jsonLd, demoHref } =
+  const { code, label, networkName, shopifyReasons, guide, alsoGuides, siblings, jsonLd, demoHref, path, indexable } =
     useLoaderData<typeof loader>();
+  const { demo } = usePublicSite();
+  const installHref = useInstallHref("reason_code");
   return (
-    <main className={styles.page}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
+    <PublicPage path={path} before={<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />}>
       <article className={styles.section}>
-        <p className={styles.eyebrow}>
+        <nav aria-label="Breadcrumb" className={styles.crumbs}>
           <a className={styles.link} href="/reason-codes">
-            Chargeback reason codes
+            Reason codes
           </a>
-        </p>
+        </nav>
         <h1 className={styles.name} style={{ textAlign: "left", marginLeft: 0 }}>
           {networkName} reason code {code.code}: {code.name}
         </h1>
         <p className={styles.small} style={{ textAlign: "left" }}>
           In Shopify it usually shows as {shopifyReasons.map((r) => `“${r}”`).join(" or ")}.
         </p>
+        {indexable ? null : (
+          <p className={styles.small} style={{ textAlign: "left", marginTop: 8 }}>
+            A plain-words summary of the card network&apos;s rules. The details on your dispute in Shopify come first.
+          </p>
+        )}
 
         <h2 className={styles.h2} style={{ textAlign: "left" }}>
           What it means
@@ -141,10 +160,12 @@ export default function ReasonCodePage() {
             press submit.
           </p>
           <div className={styles.ctas} style={{ justifyContent: "flex-start", marginTop: 16 }}>
-            <a className={styles.primary} href={demoHref}>
-              Try the live demo
-            </a>
-            <a className={styles.secondary} href="/#install">
+            {demo ? (
+              <a className={styles.primary} href={demoHref}>
+                Try the live demo
+              </a>
+            ) : null}
+            <a className={demo ? styles.secondary : styles.primary} href={installHref}>
               Install on my store
             </a>
           </div>
@@ -173,7 +194,6 @@ export default function ReasonCodePage() {
           </a>
         </p>
       </article>
-      <FooterNav />
-    </main>
+    </PublicPage>
   );
 }

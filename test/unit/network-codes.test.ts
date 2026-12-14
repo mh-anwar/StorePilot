@@ -81,21 +81,28 @@ describe("network reason codes", () => {
 });
 
 describe("reason code pages", () => {
-  it("are all in the sitemap, with the index", async () => {
+  it("are in the sitemap with the index only once reviewed", async () => {
     const { sitemapXml } = await import("../../app/routes/sitemap[.]xml");
     const xml = sitemapXml("https://storepilot.example");
     expect(xml).toContain("<loc>https://storepilot.example/reason-codes</loc>");
-    for (const c of NETWORK_CODES) expect(xml).toContain(`<loc>https://storepilot.example/reason-codes/${c.slug}</loc>`);
+    for (const c of NETWORK_CODES) {
+      const listed = xml.includes(`<loc>https://storepilot.example/reason-codes/${c.slug}</loc>`);
+      expect(listed, c.slug).toBe(c.reviewed);
+    }
   });
 
-  it("structured data is an Article plus FAQ that can't break out of its script tag", async () => {
+  it("structured data is an Article and breadcrumbs, plus the FAQ once reviewed, and can't break out of its script tag", async () => {
     const { networkCodeJsonLd } = await import("../../app/lib/disputes/network-codes");
     const c = { ...networkCodeBySlug("visa-10-4")!, claim: "A </script> claim" };
-    const json = networkCodeJsonLd(c, "https://storepilot.example/reason-codes/visa-10-4");
+    const url = "https://storepilot.example/reason-codes/visa-10-4";
+    const json = networkCodeJsonLd(c, url, "https://storepilot.example");
     expect(json).not.toContain("</script>");
     const data = JSON.parse(json);
-    expect(data["@graph"].map((x: { "@type": string }) => x["@type"])).toEqual(["Article", "FAQPage"]);
-    expect(data["@graph"][1].mainEntity[0].name).toBe("What does Visa 10.4 mean?");
+    expect(data["@graph"].map((x: { "@type": string }) => x["@type"])).toEqual(["Article", "BreadcrumbList"]);
+    expect(data["@graph"][0]).toMatchObject({ datePublished: expect.any(String), dateModified: expect.any(String) });
+    const reviewed = JSON.parse(networkCodeJsonLd({ ...c, reviewed: true }, url, "https://storepilot.example"));
+    expect(reviewed["@graph"].map((x: { "@type": string }) => x["@type"])).toEqual(["Article", "BreadcrumbList", "FAQPage"]);
+    expect(reviewed["@graph"][2].mainEntity[0].name).toBe("What does Visa 10.4 mean?");
   });
 
   it("the lookup box redirects to a known code and reports an unknown one", async () => {
