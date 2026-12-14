@@ -4,6 +4,13 @@ import { PLAN_GROWTH, PLAN_PRO } from "./plan-names";
 
 export type PlanKey = "free" | "growth" | "pro";
 
+/**
+ * Free trial on a store's first paid subscription (shopify.server.ts registers
+ * the same default). A later subscription gets only what's left of it; see
+ * trialDaysLeft in billing.server.ts.
+ */
+export const TRIAL_DAYS = 7;
+
 export interface Plan {
   key: PlanKey;
   name: string; // name registered with the Billing API ("" for free)
@@ -133,4 +140,9 @@ export function periodKey(date = new Date()): string {
 
 export function packsRemaining(plan: Plan, used: number): number {
   return Math.max(0, plan.packsPerMonth - used);
+}
+
+/** When this month's pack allowance starts again: the 1st of next month, 00:00 UTC (see periodKey). */
+export function nextPeriodStart(date = new Date()): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
 }
