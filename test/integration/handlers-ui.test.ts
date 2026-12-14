@@ -33,6 +33,17 @@ const submitCalls = (ctx: Awaited<ReturnType<typeof openDispute>>["ctx"]) =>
   ctx.admin.calls.filter((c) => c.operation === "StorePilotEvidenceUpdate" && (c.variables.input as { submitEvidence?: boolean })?.submitEvidence).length;
 
 describe("dispute actions", () => {
+  it("a dispute Shopify didn't link to an order can still be written, saved and submitted by hand", async () => {
+    const ctx = await makeStore({ plan: "pro" });
+    await syncDisputes(ctx);
+    const d = await prisma.dispute.findFirstOrThrow({ where: { shopId: ctx.shop.id, status: "NEEDS_RESPONSE", evidenceId: { not: null } } });
+    await prisma.dispute.update({ where: { id: d.id }, data: { orderId: null } });
+    expect(await detailAction(ctx, d.id, post({ intent: "draft" }))).toMatchObject({ ok: false });
+    expect(await detailAction(ctx, d.id, post({ intent: "save", uncategorizedText: "Written by hand" }))).toMatchObject({ ok: true });
+    expect(await detailAction(ctx, d.id, post({ intent: "submit", uncategorizedText: "Written by hand" }))).toMatchObject({ ok: true });
+    expect((await prisma.dispute.findUniqueOrThrow({ where: { id: d.id } })).evidenceSentOn).not.toBeNull();
+  });
+
   it("a redraft over saved edits can be undone: the edited version restores as the newest", async () => {
     const { ctx, d } = await openDispute();
     expect(await detailAction(ctx, d.id, post({ intent: "save", uncategorizedText: "My own letter" }))).toMatchObject({ ok: true });
