@@ -160,12 +160,26 @@ async function autoDraftIfDue(
     if (outcome.code === "busy") throw new PrepareBusyError(outcome.error);
     // Locked, erased or out of packs since it arrived: nothing to draft.
     console.warn(`[webhook] auto-draft skipped for ${row.id}: ${outcome.error}`);
+    // Out of packs is worth telling the merchant, who expects a ready draft (S74).
+    if (outcome.code === "plan_limit") await noteAutoDraftFailed(ctx, row, outcome.error);
     return false;
   } catch (error) {
     if (onError === "rethrow" && !(error instanceof UserFacingError)) throw error;
     console.warn(`[webhook] auto-draft skipped for ${row.id}`, error);
+    await noteAutoDraftFailed(ctx, row, error instanceof UserFacingError ? error.message : null);
     return false;
   }
+}
+
+/** A failed auto-draft goes on the dispute's timeline and the inbox's recent activity, not only the server log. */
+async function noteAutoDraftFailed(ctx: StoreContext, row: Dispute, reason: string | null) {
+  const why = reason ?? "Shopify didn't answer in time";
+  await logActivity(
+    ctx.shop.id,
+    "error",
+    `${row.orderName ?? "New dispute"}: StorePilot couldn't prepare the response automatically (${why.replace(/\.$/, "")}). Open the dispute to prepare it.`,
+    { disputeId: row.id },
+  ).catch((error) => console.error(`[webhook] could not log the failed auto-draft for ${row.id}`, error));
 }
 
 /** Stores a dispute and logs what changed. The one path for webhooks, jobs and reconciliation. */
