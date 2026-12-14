@@ -114,7 +114,19 @@ export interface QueuePrepareResult {
  * the packs left (counting packs that jobs already queued will use); disputes
  * whose pack is built cost nothing and always go in.
  */
-export async function queuePrepareAll(ctx: StoreContext, now = new Date()): Promise<QueuePrepareResult> {
+/**
+ * `inRequest`: the request runs these jobs itself (demo, practice, JOBS=inline).
+ * They're queued RESERVE_MS ahead so the background loop can't claim one first:
+ * for a demo store it would find no in-memory Admin API, skip the dispute and
+ * mark the job done. If the request dies, the loop picks them up after that.
+ */
+export const RESERVE_MS = 5 * 60_000;
+
+export async function queuePrepareAll(
+  ctx: StoreContext,
+  now = new Date(),
+  opts: { inRequest?: boolean } = {},
+): Promise<QueuePrepareResult> {
   const [candidates, active, used] = await Promise.all([
     prepareCandidates(ctx, now),
     activePrepareDisputeIds(ctx.shop.id),
@@ -151,7 +163,7 @@ export async function queuePrepareAll(ctx: StoreContext, now = new Date()): Prom
       // A double click within the minute queues nothing twice. A later click
       // (after a failed job) can queue it again.
       dedupeKey: `${DISPUTE_PREPARE}:${disputeId}:${minute}`,
-      runAfter: new Date(now.getTime() - (chosen.length - i)),
+      runAfter: new Date(now.getTime() - (chosen.length - i) + (opts.inRequest ? RESERVE_MS : 0)),
       maxAttempts: 4,
     });
     jobs.push(job);

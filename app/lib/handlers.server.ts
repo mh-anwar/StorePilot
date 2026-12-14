@@ -35,7 +35,7 @@ import { policiesFromShop } from "./shopify/normalize";
 import { acquireLease, type Lease } from "./job-lock.server";
 import { acceptSmallDisputes, prepareCandidates, prepareDispute, smallAcceptCandidates } from "./disputes/prepare.server";
 import { activePrepareDisputeIds, DISPUTE_PREPARE, queuePrepareAll } from "./jobs/dispute-jobs.server";
-import { runPrepareJobs } from "./jobs/worker.server";
+import { preparesInRequest, runPrepareJobs } from "./jobs/worker.server";
 
 import type { ActionResult } from "./action-result";
 export type { ActionResult };
@@ -217,7 +217,7 @@ export async function inboxAction(ctx: StoreContext, request: Request): Promise<
       return { ok: true, message: `Support email set to ${email}. You can change it in Settings.` };
     }
     if (intent === "prepare_all") {
-      const { jobs, leftOut } = await queuePrepareAll(ctx);
+      const { jobs, leftOut } = await queuePrepareAll(ctx, new Date(), { inRequest: preparesInRequest(ctx) });
       const ran = await runPrepareJobs(ctx, jobs.map((j) => j.id));
       const n = jobs.length;
       if (leftOut && !n) {
@@ -291,7 +291,8 @@ export async function detailLoader(ctx: StoreContext, id: string) {
     nextOpenDisputeId: next?.id ?? null,
     nextOpenDisputeOrder: next?.orderName ?? null,
     shopDomain: ctx.shop.domain,
-    aiDrafts: plan.aiDrafts && aiAvailable(),
+    // Same rule draftEvidence uses: the public demo only drafts with Claude when DEMO_AI=on.
+    aiDrafts: plan.aiDrafts && aiAvailable() && (!ctx.isDemo || process.env.DEMO_AI === "on"),
     planAllowsAi: plan.aiDrafts,
     // Free's one free Claude draft: aiTrialAvailable (the next draft would use it), aiTrialUsed.
     ...aiTrialFlags(ctx),

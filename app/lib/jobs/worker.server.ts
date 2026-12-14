@@ -52,6 +52,8 @@ export interface RunOptions {
   id?: string;
   /** See ClaimOptions.graceMs. */
   graceMs?: number;
+  /** See ClaimOptions.reserved. */
+  reserved?: boolean;
 }
 
 /** JOBS=inline: how long the background loop leaves a due job to the request that queued it. */
@@ -122,7 +124,7 @@ export async function runJobsOnce(opts: RunOptions = {}) {
   const clock = opts.now ?? (() => new Date());
   const counts: Record<JobOutcome, number> & { ran: number } = { ran: 0, done: 0, retry: 0, failed: 0, lost: 0 };
   while (opts.limit === undefined || counts.ran < opts.limit) {
-    const job = await claimJob({ workerId, now: clock(), leaseMs: opts.leaseMs, id: opts.id, graceMs: opts.graceMs });
+    const job = await claimJob({ workerId, now: clock(), leaseMs: opts.leaseMs, id: opts.id, graceMs: opts.graceMs, reserved: opts.reserved });
     if (!job) break;
     counts.ran++;
     counts[await runClaimed(job, workerId, opts)]++;
@@ -137,14 +139,18 @@ export async function runJobsOnce(opts: RunOptions = {}) {
  * is kicked and the inbox shows "Preparing…" until each one is done.
  * Returns true when the jobs ran here.
  */
+export function preparesInRequest(ctx: StoreContext): boolean {
+  return ctx.isDemo || jobsMode() === "inline";
+}
+
 export async function runPrepareJobs(ctx: StoreContext, jobIds: string[]): Promise<boolean> {
   if (!jobIds.length) return false;
-  if (!ctx.isDemo && jobsMode() !== "inline") {
+  if (!preparesInRequest(ctx)) {
     kickJobWorker();
     return false;
   }
   const handlers = { ...JOB_HANDLERS, [DISPUTE_PREPARE]: (run: Parameters<JobHandler>[0]) => runDisputePrepare(run, { ctx }) };
-  for (const id of jobIds) await runJobsOnce({ id, handlers });
+  for (const id of jobIds) await runJobsOnce({ id, handlers, reserved: true });
   return true;
 }
 

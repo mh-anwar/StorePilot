@@ -70,10 +70,10 @@ export async function enqueueJob(input: EnqueueInput): Promise<{ job: Job; dedup
  * A queued job that is due, or a running job whose lease ran out. `graceMs`:
  * only queued jobs due at least that long ago (see ClaimOptions.graceMs).
  */
-function dueWhere(now: Date, graceMs = 0) {
+function dueWhere(now: Date, graceMs = 0, reserved = false) {
   return {
     OR: [
-      { status: "queued", runAfter: { lte: new Date(now.getTime() - graceMs) } },
+      reserved ? { status: "queued" } : { status: "queued", runAfter: { lte: new Date(now.getTime() - graceMs) } },
       { status: "running", lockedUntil: { lte: now } },
     ],
   };
@@ -91,6 +91,12 @@ export interface ClaimOptions {
    * what no request did (retries, the hourly reconcile).
    */
   graceMs?: number;
+  /**
+   * With `id`: claim it even if its runAfter is still ahead. Jobs a request
+   * runs itself are queued a few minutes ahead so the background loop leaves
+   * them alone (see queuePrepareAll's `inRequest`).
+   */
+  reserved?: boolean;
 }
 
 /**
@@ -102,7 +108,7 @@ export async function claimJob(opts: ClaimOptions): Promise<Job | null> {
   const now = opts.now ?? new Date();
   const leaseMs = opts.leaseMs ?? JOB_LEASE_MS;
   for (let tries = 0; tries < 10; tries++) {
-    const where = { ...dueWhere(now, opts.graceMs), ...(opts.id ? { id: opts.id } : {}) };
+    const where = { ...dueWhere(now, opts.graceMs, Boolean(opts.id && opts.reserved)), ...(opts.id ? { id: opts.id } : {}) };
     const candidate = await prisma.job.findFirst({
       where,
       orderBy: [{ runAfter: "asc" }, { createdAt: "asc" }],
@@ -110,7 +116,7 @@ export async function claimJob(opts: ClaimOptions): Promise<Job | null> {
     });
     if (!candidate) return null;
     const won = await prisma.job.updateMany({
-      where: { ...dueWhere(now, opts.graceMs), id: candidate.id },
+      where: { ...dueWhere(now, opts.graceMs, Boolean(opts.id && opts.reserved)), id: candidate.id },
       data: {
         status: "running",
         lockedBy: opts.workerId,

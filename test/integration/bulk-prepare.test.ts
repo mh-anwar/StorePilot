@@ -9,7 +9,7 @@ import { prepareClaimName } from "../../app/lib/disputes/prepare.server";
 import { detailAction, inboxAction, inboxLoader } from "../../app/lib/handlers.server";
 import { acquireLease } from "../../app/lib/job-lock.server";
 import { setAdminProvider } from "../../app/lib/jobs/admin.server";
-import { DISPUTE_PREPARE, runDisputePrepare } from "../../app/lib/jobs/dispute-jobs.server";
+import { DISPUTE_PREPARE, queuePrepareAll, RESERVE_MS, runDisputePrepare } from "../../app/lib/jobs/dispute-jobs.server";
 import { enqueueJob } from "../../app/lib/jobs/queue.server";
 import { runJobsOnce } from "../../app/lib/jobs/worker.server";
 import type { StoreContext } from "../../app/lib/context.server";
@@ -48,6 +48,21 @@ const jobDisputeIds = async (shopId: string) => (await prepareJobs(shopId)).map(
 const inbox = (ctx: StoreContext) => inboxLoader(ctx, new Request("http://app.test/app"));
 
 describe("Prepare all", () => {
+  it("jobs the request runs itself are left alone by the background loop until it has had its turn", async () => {
+    const ctx = await store({ plan: "growth" });
+    serve(ctx);
+    const now = new Date();
+    const { jobs } = await queuePrepareAll(ctx, now, { inRequest: true });
+    expect(jobs.length).toBeGreaterThan(0);
+    // The background loop polling at the same moment claims none of them...
+    expect(await runJobsOnce({ now: () => now })).toMatchObject({ ran: 0 });
+    // ...while the request claims one by id straight away.
+    expect(await runJobsOnce({ id: jobs[0].id, reserved: true, now: () => now })).toMatchObject({ ran: 1, done: 1 });
+    // Jobs a request queued but never ran are the loop's once the reservation ends.
+    expect(await runJobsOnce({ now: () => new Date(now.getTime() + RESERVE_MS) })).toMatchObject({ ran: jobs.length - 1 });
+  });
+
+
   it("queues one job per open dispute without a draft, nearest deadline first, and each runs once", async () => {
     const ctx = await store({ plan: "growth" });
     serve(ctx);

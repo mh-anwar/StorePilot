@@ -15,7 +15,7 @@ import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disput
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { Flash } from "./Flash";
 import { AiTrialNote } from "./dispute/AiTrialNote";
-import { PLANS } from "~/lib/billing/plans";
+import { PLANS } from "../lib/billing/plans";
 import { PacketDownload } from "../lib/disputes/packet/PacketDownload";
 import { Benchmark } from "./dispute/Benchmark";
 import { capitalize } from "./Inbox";
@@ -396,6 +396,8 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                       ? "Claude will write a rebuttal from the evidence pack. You can edit every word before anything is sent."
                       : data.aiTrialAvailable
                         ? "Claude will write this rebuttal from the evidence pack: your one free AI draft on the Free plan. You can edit every word before anything is sent."
+                      : data.isDemo
+                        ? "In the demo, StorePilot writes this rebuttal from the evidence pack with its built-in templates. On your store, Growth and Pro drafts are written by Claude."
                       : data.planAllowsAi
                         ? "StorePilot will write a rebuttal from the evidence pack using its built-in templates, because Claude drafting is unavailable right now."
                         : "StorePilot will write a rebuttal from the evidence pack using its built-in templates. Growth and Pro plans get drafts written by Claude."}
