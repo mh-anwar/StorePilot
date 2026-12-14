@@ -1,12 +1,13 @@
 // Deadline alert emails end to end: who gets them, when, and that a rerun
 // never sends the same stage twice.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { runDeadlineAlerts } from "../../app/lib/alerts/deadlines.server";
+import { ALERTS_FAILING_PREFIX, alertHealth, runDeadlineAlerts } from "../../app/lib/alerts/deadlines.server";
 import { setEmailTransport, type EmailMessage } from "../../app/lib/alerts/email.server";
 import { decide } from "../../app/lib/disputes/pack.server";
 import { syncDisputes } from "../../app/lib/disputes/sync.server";
 import { settingsAction } from "../../app/lib/handlers.server";
 import { loader as cronLoader } from "../../app/routes/cron.deadlines";
+import { loader as healthLoader } from "../../app/routes/healthz";
 import { prisma, resetDb } from "../helpers/db";
 import { makeStore, NOW } from "../helpers/store";
 
@@ -144,6 +145,41 @@ describe("deadline alerts", () => {
     setEmailTransport(async () => ({ sent: false, reason: "provider down" }));
     expect(await runDeadlineAlerts(NOW)).toMatchObject({ emails: 0, failures: 1 });
     expect(await prisma.dispute.count({ where: { shopId: ctx.shop.id, alertStage: { not: null } } })).toBe(0);
+  });
+
+  it("tells the merchant once and flags /healthz when alerts keep failing for hours", async () => {
+    const ctx = await growthStore();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    setEmailTransport(async () => ({ sent: false, reason: "resend 403: invalid_api_key", problem: "config" }));
+    const failing = () =>
+      prisma.activity.findMany({ where: { shopId: ctx.shop.id, message: { startsWith: ALERTS_FAILING_PREFIX } } });
+
+    // Just arrived: the next run may still send it, nothing to say yet.
+    await prisma.dispute.updateMany({ where: { shopId: ctx.shop.id }, data: { createdAt: new Date(NOW.getTime() - 30 * 60_000) } });
+    await runDeadlineAlerts(NOW);
+    expect(await failing()).toHaveLength(0);
+    expect(await alertHealth(NOW)).toEqual({ configured: true, overdue: 0, shops: 0 });
+
+    // Owed for three hours and still failing: one activity line, not one an hour.
+    await prisma.dispute.updateMany({ where: { shopId: ctx.shop.id }, data: { createdAt: new Date(NOW.getTime() - 3 * 3_600_000) } });
+    await runDeadlineAlerts(NOW);
+    await runDeadlineAlerts(new Date(NOW.getTime() + 3_600_000));
+    const notes = await failing();
+    expect(notes).toHaveLength(1);
+    expect(notes[0].message).toMatch(/nothing to change in your settings/);
+    expect(notes[0].message).not.toContain("resend");
+    const health = await alertHealth(NOW);
+    expect(health).toMatchObject({ configured: true, shops: 1 });
+    expect(health.overdue).toBeGreaterThan(0);
+
+    const probe = await healthLoader({ request: new Request("http://app.test/healthz?strict=1"), params: {}, context: {} } as never);
+    expect(probe.status).toBe(503);
+    expect(await probe.json()).toMatchObject({ ok: false, alerts: { overdue: health.overdue } });
+
+    // Once they go out, nothing is owed.
+    setEmailTransport(async () => ({ sent: true }));
+    await runDeadlineAlerts(NOW);
+    expect(await alertHealth(NOW)).toMatchObject({ overdue: 0 });
   });
 
   it("settings turn alerts off and validate the address", async () => {

@@ -160,7 +160,10 @@ within a few seconds, retries failures with backoff (30 s, 1 min, 2 min, 4 min,
 then gives up), and picks a job up again if the server died mid-run. Once an hour
 it also re-reads every open or under-review dispute, so a won or lost decision
 still shows up if its webhook never arrived. `/healthz` shows how many jobs are
-waiting and how late the oldest one is.
+waiting and how late the oldest one is, and `alerts.overdue`: deadline emails owed
+for over two hours (the email provider refusing us, a revoked key, a stopped
+scheduler). Point an uptime monitor at `/healthz?strict=1`, which answers 503 while
+any are overdue; the platform health check stays on plain `/healthz`.
 
 ## Updating
 
