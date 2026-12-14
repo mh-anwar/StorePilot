@@ -226,9 +226,24 @@ describe("dashboard", () => {
     expect(s.open).toBe(8);
     expect(s.won).toBe(1);
     expect(s.lost).toBe(1);
-    expect(s.winRate).toBe(50);
+    // The loss expired unanswered: it's "lost without a response", not part of the win rate.
+    expect(s).toMatchObject({ answeredWon: 1, answeredLost: 0, unanswered: 1 });
+    expect(s.winRate).toBe(100);
     expect(s.recoveredCents).toBe(26400);
     expect(s.plan).toMatchObject({ key: "free", packsLimit: 3, packsLeft: 3 });
     expect((await listDisputes(ctx, "closed")).map((r) => r.status).sort()).toEqual(["LOST", "WON"]);
+  });
+
+  it("'Needs response' leaves out accepted and past-deadline disputes, and lists them last", async () => {
+    const ctx = await makeStore();
+    await syncDisputes(ctx);
+    const open = await listDisputes(ctx, "open");
+    const [first, second] = open;
+    await decide(ctx, first.id, "ACCEPT");
+    await prisma.dispute.update({ where: { id: second.id }, data: { evidenceDueBy: new Date(Date.now() - 3_600_000) } });
+    const s = await dashboardStats(ctx);
+    expect(s).toMatchObject({ open: open.length - 2, openAccepted: 1, overdue: 1 });
+    const after = await listDisputes(ctx, "open");
+    expect(after.slice(-2).map((r) => r.id).sort()).toEqual([first.id, second.id].sort());
   });
 });
