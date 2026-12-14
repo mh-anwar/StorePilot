@@ -395,12 +395,24 @@ function BulkBar({ bulk, base }: { bulk: BulkSummary; base: string }) {
   );
 }
 
-/** While prepare jobs run in the background, reload the inbox every few seconds so rows update. */
+/**
+ * While prepare jobs run in the background, reload the inbox so rows update:
+ * every 4 seconds for the first minute, then every 15, and not at all after
+ * 15 minutes (a stuck queue must not reload the page forever).
+ */
 function useRefreshWhilePreparing(active: boolean) {
   const { revalidate, state } = useRevalidator();
+  const since = useRef<number | null>(null);
   useEffect(() => {
-    if (!active || state !== "idle") return;
-    const timer = setTimeout(() => void revalidate(), 4000);
+    if (!active) {
+      since.current = null;
+      return;
+    }
+    if (state !== "idle") return;
+    since.current ??= Date.now();
+    const elapsed = Date.now() - since.current;
+    if (elapsed > 15 * 60_000) return;
+    const timer = setTimeout(() => void revalidate(), elapsed < 60_000 ? 4000 : 15_000);
     return () => clearTimeout(timer);
   }, [active, state, revalidate]);
 }
