@@ -7,8 +7,8 @@ export interface AiTrialNoteProps {
   planAllowsAi: boolean;
   /** This Free store has used its one free Claude draft. */
   aiTrialUsed?: boolean;
-  /** Newest first, as on the dispute page. */
-  drafts: DraftView[];
+  /** Every version, newest first, as on the dispute page (only the source is read). */
+  drafts: Array<Pick<DraftView, "source">>;
   base: string;
 }
 

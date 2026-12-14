@@ -21,14 +21,48 @@ async function openDispute() {
   return { ctx, d };
 }
 
+async function openDispute2() {
+  const ctx = await makeStore({ plan: "pro", domain: "second.myshopify.com" });
+  await syncDisputes(ctx);
+  const d = await prisma.dispute.findFirstOrThrow({ where: { shopId: ctx.shop.id, orderName: "#1044" } });
+  await draftEvidence(ctx, d.id);
+  return { ctx, d };
+}
+
 const submitCalls = (ctx: Awaited<ReturnType<typeof openDispute>>["ctx"]) =>
   ctx.admin.calls.filter((c) => c.operation === "StorePilotEvidenceUpdate" && (c.variables.input as { submitEvidence?: boolean })?.submitEvidence).length;
 
 describe("dispute actions", () => {
+  it("a redraft over saved edits can be undone: the edited version restores as the newest", async () => {
+    const { ctx, d } = await openDispute();
+    expect(await detailAction(ctx, d.id, post({ intent: "save", uncategorizedText: "My own letter" }))).toMatchObject({ ok: true });
+    const edited = await prisma.evidenceDraft.findFirstOrThrow({ where: { disputeId: d.id, source: "MERCHANT" } });
+    expect(await detailAction(ctx, d.id, post({ intent: "draft" }))).toMatchObject({ ok: true });
+
+    const page = await detailLoader(ctx, d.id);
+    // One letter goes to the browser; the rest are listed without their text.
+    expect(page.drafts).toHaveLength(1);
+    expect(page.versions.map((v) => v.source)).toEqual([page.drafts[0].source, "MERCHANT", "TEMPLATE"]);
+    expect(page.versions[0]).not.toHaveProperty("fields");
+
+    expect(await detailAction(ctx, d.id, post({ intent: "restore", draftId: edited.id }))).toMatchObject({ ok: true });
+    const after = await detailLoader(ctx, d.id);
+    expect(after.drafts[0]).toMatchObject({ version: 4, source: "MERCHANT" });
+    expect(after.drafts[0].fields.uncategorizedText).toBe("My own letter");
+  });
+
+  it("restores only this dispute's versions", async () => {
+    const { ctx, d } = await openDispute();
+    const { d: theirs } = await openDispute2();
+    const foreign = await prisma.evidenceDraft.findFirstOrThrow({ where: { disputeId: theirs.id } });
+    expect(await detailAction(ctx, d.id, post({ intent: "restore", draftId: foreign.id }))).toMatchObject({ ok: false });
+    expect(await prisma.evidenceDraft.count({ where: { disputeId: d.id } })).toBe(1);
+  });
+
   it("can't touch another store's dispute", async () => {
     const { d } = await openDispute();
     const other = await makeStore({ domain: "other.myshopify.com" });
-    for (const intent of ["build", "draft", "save", "save_shopify", "submit", "accept", "fight", "undecide", "save_notes"]) {
+    for (const intent of ["build", "draft", "save", "save_shopify", "submit", "accept", "fight", "undecide", "save_notes", "restore"]) {
       expect(await detailAction(other, d.id, post({ intent, uncategorizedText: "hijacked" }))).toMatchObject({ ok: false });
     }
     const row = await prisma.dispute.findUniqueOrThrow({ where: { id: d.id }, include: { drafts: true } });

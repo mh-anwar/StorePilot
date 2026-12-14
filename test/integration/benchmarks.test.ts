@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { demoContext, resetAllDemoStores } from "../../app/lib/demo/demo.server";
 import { benchmarkLines } from "../../app/lib/disputes/stats";
-import { disputeBenchmark } from "../../app/lib/disputes/views.server";
+import { clearNetworkRateCache, disputeBenchmark } from "../../app/lib/disputes/views.server";
 import { detailLoader } from "../../app/lib/handlers.server";
 import { prisma, resetDb } from "../helpers/db";
 import { makeStore } from "../helpers/store";
@@ -13,6 +13,7 @@ import { makeStore } from "../helpers/store";
 beforeEach(async () => {
   await resetDb();
   await resetAllDemoStores();
+  clearNetworkRateCache();
 });
 
 const PNR = "PRODUCT_NOT_RECEIVED";
@@ -42,6 +43,8 @@ async function decided(shopId: string, reason: string, won: number, lost: number
       },
     });
   }
+  // The cross-store rate is cached for an hour; these tests change it on purpose.
+  clearNetworkRateCache();
 }
 
 describe("cross-store win rate", () => {

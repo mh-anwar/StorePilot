@@ -10,6 +10,7 @@ import { evidenceProgress, fixHint } from "../lib/disputes/fix-hints";
 import { codeLabel, lookupNetworkCode } from "../lib/disputes/network-codes";
 import { disputeTimeline } from "../lib/disputes/timeline";
 import type { DraftView } from "../lib/disputes/records.server";
+import type { DraftMeta } from "../lib/disputes/views.server";
 import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disputes/types";
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { Flash } from "./Flash";
@@ -59,7 +60,10 @@ export interface DetailData {
   editable: boolean;
   snapshot: OrderSnapshot | null;
   assessment: Assessment | null;
+  /** The latest version, and the submitted one when that is older. */
   drafts: DraftView[];
+  /** Every version, newest first, without the letters (for the version list). */
+  versions?: DraftMeta[];
   activity: Array<{ id: string; kind: string; message: string; actor: string | null; createdAt: string }>;
   plan: string;
   shopDomain: string;
@@ -136,7 +140,11 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
     setConfirmRedraft(false);
   }
 
-  const dirty = useMemo(() => JSON.stringify(fields) !== JSON.stringify(textFields(latest)), [fields, latest]);
+  const dirty = useMemo(() => !sameText(fields, textFields(latest)), [fields, latest]);
+  const versions = data.versions ?? drafts;
+  // Redrafting replaces the letter on screen. Unsaved edits would be lost, and
+  // saved ones disappear from view, so both ask first.
+  const editedLetter = latest?.source === "MERCHANT";
   const visible = useMemo(() => {
     const keys = new Set<EvidenceTextField>(["uncategorizedText", ...(REASON_FIELDS[d.reason] ?? [])]);
     for (const k of TEXT_FIELDS) if (fields[k]?.trim() && !CUSTOMER_FIELDS.includes(k)) keys.add(k);
@@ -333,7 +341,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     <s-text color="subdued"><span suppressHydrationWarning>{`Version ${latest.version} · ${timeAgo(latest.createdAt)}`}</span></s-text>
                     {latest.submittedAt ? <s-badge tone="success">Submitted</s-badge> : latest.savedToShopifyAt ? <s-badge>Saved in Shopify</s-badge> : null}
                   </s-stack>
-                  <AiTrialNote planAllowsAi={data.planAllowsAi} aiTrialUsed={data.aiTrialUsed} drafts={data.drafts} base={base} />
+                  <AiTrialNote planAllowsAi={data.planAllowsAi} aiTrialUsed={data.aiTrialUsed} drafts={versions} base={base} />
                   {fields.uncategorizedText?.trim() ? (
                     <s-stack direction="inline" gap="small-200" alignItems="center">
                       <s-button
@@ -402,13 +410,27 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                       {!showAll ? (
                         <s-link onClick={() => setShowAll(true)}>Show every evidence field</s-link>
                       ) : null}
-                      {confirmRedraft ? (
+                      {confirmRedraft && dirty ? (
                         <s-banner tone="warning" heading="Redraft and lose your unsaved edits?">
                           <s-stack direction="inline" gap="small-200">
                             <s-button onClick={() => run("draft")}>Redraft anyway</s-button>
                             <s-button variant="primary" onClick={() => { setConfirmRedraft(false); run("save", true); }}>
                               Save my edits instead
                             </s-button>
+                          </s-stack>
+                        </s-banner>
+                      ) : confirmRedraft ? (
+                        <s-banner tone="warning" heading="Replace your edited letter with a new draft?">
+                          <s-stack gap="small-200">
+                            <s-text>
+                              {`Your edits stay saved as version ${latest.version}. You can bring them back under Versions.`}
+                            </s-text>
+                            <s-stack direction="inline" gap="small-200">
+                              <s-button loading={(busy && pending === "draft") || undefined} onClick={() => run("draft")}>
+                                Redraft
+                              </s-button>
+                              <s-button onClick={() => setConfirmRedraft(false)}>Keep my letter</s-button>
+                            </s-stack>
                           </s-stack>
                         </s-banner>
                       ) : null}
@@ -440,13 +462,22 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                           <s-button
                             variant="tertiary"
                             loading={(busy && pending === "draft") || undefined}
-                            onClick={() => (dirty ? setConfirmRedraft(true) : run("draft"))}
+                            onClick={() => (dirty || editedLetter ? setConfirmRedraft(true) : run("draft"))}
                           >
                             Redraft
                           </s-button>
                         </s-stack>
                       )}
                     </s-stack>
+                  ) : null}
+                  {versions.length > 1 ? (
+                    <Versions
+                      versions={versions}
+                      currentId={latest.id}
+                      canRestore={editable && !busy}
+                      restoring={busy && pending === "restore" ? String(fetcher.formData?.get("draftId") ?? "") : null}
+                      onRestore={(draftId) => fetcher.submit({ intent: "restore", draftId }, { method: "post" })}
+                    />
                   ) : null}
                 </s-stack>
               )}
@@ -547,6 +578,43 @@ async function copyText(text: string): Promise<boolean> {
       return false;
     }
   }
+}
+
+/** Same text in every field; a field that is missing reads as empty. */
+function sameText(a: Fields, b: Fields): boolean {
+  return TEXT_FIELDS.every((k) => (a[k] ?? "") === (b[k] ?? ""));
+}
+
+const SOURCE_LABEL: Record<string, string> = { AI: "Written by Claude", TEMPLATE: "Template draft", MERCHANT: "Edited by you" };
+
+/** Earlier versions of the letter, newest first, each one a click away from being current again. */
+function Versions(props: {
+  versions: Array<Pick<DraftMeta, "id" | "version" | "source" | "createdAt" | "submittedAt" | "savedToShopifyAt">>;
+  currentId: string;
+  canRestore: boolean;
+  restoring: string | null;
+  onRestore: (draftId: string) => void;
+}) {
+  return (
+    <s-stack gap="small-200">
+      <s-heading>Versions</s-heading>
+      {props.versions.map((v) => (
+        <s-stack key={v.id} direction="inline" gap="small-200" alignItems="center">
+          <s-text>
+            <span suppressHydrationWarning>{`v${v.version} · ${SOURCE_LABEL[v.source] ?? v.source} · ${timeAgo(v.createdAt)}`}</span>
+          </s-text>
+          {v.submittedAt ? <s-badge tone="success">Submitted</s-badge> : v.savedToShopifyAt ? <s-badge>Saved in Shopify</s-badge> : null}
+          {v.id === props.currentId ? (
+            <s-badge tone="info">Current</s-badge>
+          ) : props.canRestore || props.restoring === v.id ? (
+            <s-button variant="tertiary" loading={props.restoring === v.id || undefined} onClick={() => props.onRestore(v.id)}>
+              Restore
+            </s-button>
+          ) : null}
+        </s-stack>
+      ))}
+    </s-stack>
+  );
 }
 
 /** Empty fields must be sent too, so clearing a field actually clears it. */

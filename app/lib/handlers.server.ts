@@ -4,7 +4,7 @@
 import prisma from "../db.server";
 import { hasAllReminders, planFor, PLANS } from "./billing/plans";
 import type { StoreContext } from "./context.server";
-import { buildPack, decide, draftEvidence, saveEdits, saveEvidenceNotes, sendToShopify } from "./disputes/pack.server";
+import { buildPack, decide, draftEvidence, restoreVersion, saveEdits, saveEvidenceNotes, sendToShopify } from "./disputes/pack.server";
 import { FIELD_LABELS, fieldsFromForm, TEXT_FIELDS } from "./disputes/evidence-input";
 import { canBuildPack, draftView, latestDraft } from "./disputes/records.server";
 import { syncDisputes } from "./disputes/sync.server";
@@ -191,13 +191,19 @@ export async function inboxAction(ctx: StoreContext, request: Request): Promise<
 }
 
 export async function detailLoader(ctx: StoreContext, id: string) {
-  const detail = await disputeDetail(ctx, id).catch((error) => {
+  const detailP = disputeDetail(ctx, id).catch((error) => {
     // Unknown id, or another store's: a 404, not a 500 and a logged error.
     if (error instanceof UserFacingError) throw new Response("Dispute not found", { status: 404 });
     throw error;
   });
   const plan = planFor(ctx.shop.plan);
-  const [allowance, next] = await Promise.all([canBuildPack(ctx.shop), firstDisputeToAnswer(ctx, detail.dispute.id)]);
+  // Nothing below needs the detail except the benchmark's reason, so it all runs at once.
+  const [detail, allowance, next, benchmark] = await Promise.all([
+    detailP,
+    canBuildPack(ctx.shop),
+    firstDisputeToAnswer(ctx, id),
+    detailP.then((d) => disputeBenchmark(ctx, d.dispute.reason)),
+  ]);
   return {
     ...detail,
     // True when building this dispute's first pack would hit the monthly limit.
@@ -213,7 +219,7 @@ export async function detailLoader(ctx: StoreContext, id: string) {
     ...aiTrialFlags(ctx),
     isDemo: ctx.isDemo,
     /** This shop's record on the dispute's reason, and the cross-store rate when there's enough data (Benchmark.tsx). */
-    benchmark: await disputeBenchmark(ctx, detail.dispute.reason),
+    benchmark,
   };
 }
 
@@ -236,6 +242,8 @@ const DETAIL_INTENTS: Record<string, { refusedWhenLocked: boolean }> = {
   fight: { refusedWhenLocked: true },
   undecide: { refusedWhenLocked: true },
   save_notes: { refusedWhenLocked: true },
+  // Bring an earlier version of the letter back as the newest.
+  restore: { refusedWhenLocked: true },
 };
 
 /**
@@ -359,13 +367,24 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
             : `Response v${result.version} saved to the dispute in Shopify. It has not been sent to the bank yet.`,
         };
       }
+      case "restore": {
+        const { draft, restoredFrom } = await restoreVersion(ctx, id, String(form.get("draftId") ?? ""));
+        return {
+          ok: true,
+          message: draft.version === restoredFrom ? `v${restoredFrom} is already the current version.` : `v${restoredFrom} restored as v${draft.version}.`,
+        };
+      }
       case "save_notes": {
         const { changed } = await saveEvidenceNotes(ctx, id, String(form.get("evidenceNotes") ?? ""));
         if (!changed) return { ok: true, message: "Notes unchanged." };
-        const hasDraft = Boolean(await latestDraft(id));
+        const latest = await latestDraft(id);
         return {
           ok: true,
-          message: hasDraft ? "Notes saved. Redraft the response to add them to it." : "Notes saved. They'll be part of the response when you draft it.",
+          message: !latest
+            ? "Notes saved. They'll be part of the response when you draft it."
+            : latest.source === "MERCHANT"
+              ? "Notes saved. Add them to your letter, or redraft to have them written in (your edited letter stays under Versions, where you can restore it)."
+              : "Notes saved. Redraft the response to add them to it.",
         };
       }
       case "accept":

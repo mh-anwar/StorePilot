@@ -19,7 +19,7 @@ import {
 } from "./stats";
 import { addAmount, type CurrencyAmount, type MoneyTotal } from "./money";
 import { matchesSearch, statusWhere, type InboxTab } from "./inbox-query";
-import { assessmentOf, draftView, packsUsed, parseJson, snapshotOf } from "./records.server";
+import { assessmentOf, draftView, packsUsed, parseJson, snapshotOf, type DraftView } from "./records.server";
 import type { DisputeReason, OrderSnapshot } from "./types";
 import { pickMostUrgent } from "../onboarding";
 
@@ -292,14 +292,33 @@ export function plansRecord(stats: DashboardStats) {
 }
 export type PlansRecord = ReturnType<typeof plansRecord>;
 
+/** A draft version without its text: the page lists versions but only shows one letter. */
+export interface DraftMeta {
+  id: string;
+  version: number;
+  source: DraftView["source"];
+  savedToShopifyAt: string | null;
+  submittedAt: string | null;
+  createdAt: string;
+}
+
+const DRAFT_META = { id: true, version: true, source: true, savedToShopifyAt: true, submittedAt: true, createdAt: true } as const;
+
 export async function disputeDetail(ctx: StoreContext, disputeId: string) {
-  const row = await prisma.dispute.findFirst({
-    where: { id: disputeId, shopId: ctx.shop.id },
-    include: {
-      drafts: { orderBy: { version: "desc" }, take: 20 },
-      activities: { orderBy: { createdAt: "desc" }, take: 30 },
-    },
-  });
+  const mine = { disputeId, dispute: { shopId: ctx.shop.id } };
+  // One round trip: the dispute with its latest draft and timeline, the
+  // version list without the letters, and the submitted version's letter.
+  const [row, versions, submitted] = await Promise.all([
+    prisma.dispute.findFirst({
+      where: { id: disputeId, shopId: ctx.shop.id },
+      include: {
+        drafts: { orderBy: { version: "desc" }, take: 1 },
+        activities: { orderBy: { createdAt: "desc" }, take: 30 },
+      },
+    }),
+    prisma.evidenceDraft.findMany({ where: mine, orderBy: { version: "desc" }, take: 20, select: DRAFT_META }),
+    prisma.evidenceDraft.findFirst({ where: { ...mine, submittedAt: { not: null } }, orderBy: { version: "desc" } }),
+  ]);
   if (!row) throw new UserFacingError("Dispute not found.");
   const editable = lockedReason(row) === null;
   return {
@@ -330,7 +349,19 @@ export async function disputeDetail(ctx: StoreContext, disputeId: string) {
     editable,
     snapshot: snapshotOf(row),
     assessment: assessmentOf(row),
-    drafts: row.drafts.map(draftView),
+    /** The latest version, and the submitted one when that is older: the only letters the page shows. */
+    drafts: [...row.drafts, ...(submitted && submitted.id !== row.drafts[0]?.id ? [submitted] : [])].map(draftView),
+    /** Every version, newest first (up to 20), without the letters. */
+    versions: versions.map(
+      (v): DraftMeta => ({
+        id: v.id,
+        version: v.version,
+        source: v.source as DraftView["source"],
+        savedToShopifyAt: v.savedToShopifyAt?.toISOString() ?? null,
+        submittedAt: v.submittedAt?.toISOString() ?? null,
+        createdAt: v.createdAt.toISOString(),
+      }),
+    ),
     activity: row.activities.map((a) => ({
       id: a.id,
       kind: a.kind,
@@ -443,7 +474,7 @@ export async function submittedResponses(ctx: StoreContext): Promise<number> {
  * this function except that one rate and its dispute count.
  */
 export async function disputeBenchmark(ctx: StoreContext, reason: string): Promise<DisputeBenchmark> {
-  const [rows, counts] = await Promise.all([
+  const [rows, network] = await Promise.all([
     prisma.dispute.findMany({
       where: { shopId: ctx.shop.id, reason },
       select: {
@@ -457,11 +488,7 @@ export async function disputeBenchmark(ctx: StoreContext, reason: string): Promi
         assessment: true,
       },
     }),
-    prisma.dispute.groupBy({
-      by: ["shopId", "status"],
-      where: { reason, status: { in: ["WON", "LOST"] }, evidenceSentOn: { not: null }, shop: { isDemo: false } },
-      _count: { _all: true },
-    }),
+    networkRate(reason),
   ]);
   const own = reasonHistory(
     rows.map((r) => {
@@ -477,9 +504,38 @@ export async function disputeBenchmark(ctx: StoreContext, reason: string): Promi
     reason,
     ctx.shop.currencyCode,
   );
-  const network = crossStoreRate(
-    counts.map((c) => ({ shopId: c.shopId, status: c.status, count: c._count._all })),
-    reason,
-  );
   return { reason, reasonLabel: reasonLabel(reason as DisputeReason), currencyCode: ctx.shop.currencyCode, own, network };
+}
+
+/**
+ * The cross-store rate moves slowly and reads every store's disputes of the
+ * reason, so it is computed at most once an hour per reason, per process.
+ */
+const NETWORK_RATE_TTL_MS = 60 * 60 * 1000;
+const networkRates = new Map<string, { at: number; rate: Promise<DisputeBenchmark["network"]> }>();
+
+/** For tests that change other stores' disputes between two reads. */
+export function clearNetworkRateCache() {
+  networkRates.clear();
+}
+
+function networkRate(reason: string, now = Date.now()): Promise<DisputeBenchmark["network"]> {
+  const hit = networkRates.get(reason);
+  if (hit && now - hit.at < NETWORK_RATE_TTL_MS) return hit.rate;
+  const rate = prisma.dispute
+    .groupBy({
+      by: ["shopId", "status"],
+      where: { reason, status: { in: ["WON", "LOST"] }, evidenceSentOn: { not: null }, shop: { isDemo: false } },
+      _count: { _all: true },
+    })
+    .then((counts) =>
+      crossStoreRate(
+        counts.map((c) => ({ shopId: c.shopId, status: c.status, count: c._count._all })),
+        reason,
+      ),
+    );
+  networkRates.set(reason, { at: now, rate });
+  // A failed read isn't cached.
+  rate.catch(() => networkRates.delete(reason));
+  return rate;
 }
