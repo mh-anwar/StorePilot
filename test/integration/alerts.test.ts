@@ -1,6 +1,6 @@
 // Deadline alert emails end to end: who gets them, when, and that a rerun
 // never sends the same stage twice.
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { runDeadlineAlerts } from "../../app/lib/alerts/deadlines.server";
 import { setEmailTransport, type EmailMessage } from "../../app/lib/alerts/email.server";
 import { decide } from "../../app/lib/disputes/pack.server";
@@ -28,6 +28,7 @@ beforeEach(async () => {
   });
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   setEmailTransport(null);
   delete process.env.CRON_SECRET;
 });
@@ -173,8 +174,14 @@ describe("test email from settings", () => {
 
   it("explains why when it can't send", async () => {
     const ctx = await growthStore();
-    setEmailTransport(async () => ({ sent: false, reason: "resend 403" }));
-    expect(await settingsAction(ctx, testEmail())).toMatchObject({ ok: false, error: expect.stringContaining("resend 403") });
+    // The provider's raw text stays in the log; the banner says what to do.
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    setEmailTransport(async () => ({ sent: false, reason: 'resend 422: {"name":"validation_error"}', permanent: true, problem: "address" }));
+    const refused = await settingsAction(ctx, testEmail());
+    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("Check the alert address in Settings") });
+    expect(JSON.stringify(refused)).not.toContain("resend");
+    setEmailTransport(async () => ({ sent: false, reason: "The operation was aborted due to timeout", problem: "unavailable" }));
+    expect(await settingsAction(ctx, testEmail())).toMatchObject({ ok: false, error: expect.stringContaining("Try again in a few minutes") });
     setEmailTransport(null);
     const saved = process.env.RESEND_API_KEY;
     delete process.env.RESEND_API_KEY;

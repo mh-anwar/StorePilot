@@ -27,7 +27,7 @@ import { parseJson } from "../disputes/records.server";
 import type { Assessment, DisputeReason, EvidenceItem } from "../disputes/types";
 import type { Lease } from "../job-lock.server";
 import { disputeUrl, manageLine } from "./deadlines.server";
-import { emailConfigured, sendEmail } from "./email.server";
+import { emailConfigured, emailFailureText, sendEmail } from "./email.server";
 import { formatShopDate, shopMonthKey, startOfShopMonth } from "../shop-time";
 
 /** Outcomes older than this are never emailed (a late first sync, a long outage). */
@@ -320,9 +320,9 @@ export async function runOutcomeEmails(now = new Date(), opts: { lease?: Lease }
       if (sent.permanent) {
         // A rejected address won't start working by itself; the results are in the app.
         await markSent();
-        await logActivity(shop.id, "alerted", `Couldn't email the results of ${what} to ${to} (${sent.reason}).`, {
+        await logActivity(shop.id, "alerted", `Couldn't email the results of ${what} to ${to}: ${emailFailureText(sent)}.`, {
           actor: "system",
-          meta: { disputes: ids },
+          meta: { disputes: ids, reason: sent.reason },
         });
       }
       continue;

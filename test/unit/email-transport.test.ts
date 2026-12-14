@@ -50,9 +50,10 @@ describe("resend transport", () => {
 
   it("marks validation errors permanent and auth errors retryable", async () => {
     fetchMock.mockResolvedValueOnce(reply(422, { name: "validation_error" }));
-    expect(await resendTransport(msg)).toMatchObject({ sent: false, permanent: true });
+    expect(await resendTransport(msg)).toMatchObject({ sent: false, permanent: true, problem: "address" });
     fetchMock.mockResolvedValueOnce(reply(403, { name: "invalid_api_key" }));
-    expect(await resendTransport(msg)).toMatchObject({ sent: false, permanent: false });
+    // Retryable, but the merchant is told it's on our side, not their address.
+    expect(await resendTransport(msg)).toMatchObject({ sent: false, permanent: false, problem: "config" });
   });
 
   it("doesn't call out without configuration", async () => {

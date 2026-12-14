@@ -277,6 +277,6 @@ export async function attachPacketAction(ctx: StoreContext, disputeId: string): 
       message: `Packet attached to the dispute in Shopify.${replaced} It goes to the bank when you submit your response.`,
     };
   } catch (error) {
-    return { ok: false, error: messageOf(error) };
+    return { ok: false, error: messageOf(error, { intent: "attach_packet", shop: ctx.shop.domain, disputeId }) };
   }
 }

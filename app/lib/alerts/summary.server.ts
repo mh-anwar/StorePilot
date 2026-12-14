@@ -17,7 +17,7 @@ import { logActivity } from "../context.server";
 import { moneyWithOthers, sumByCurrency, totalParts, type CurrencyAmount } from "../disputes/money";
 import type { Lease } from "../job-lock.server";
 import { adminAppUrl, manageLine, summaryIdempotencyKey } from "./deadlines.server";
-import { emailConfigured, plural, sendEmail } from "./email.server";
+import { emailConfigured, emailFailureText, plural, sendEmail } from "./email.server";
 import { monthLabel, shopMonthKey, startOfShopMonth } from "../shop-time";
 
 /** The zone furthest ahead of UTC: its month turns first, so no shop's month is missed. */
@@ -206,8 +206,9 @@ export async function runMonthlySummaries(now = new Date(), opts: { lease?: Leas
       if (sent.permanent) {
         // A rejected address won't start working by itself; don't retry it every hour all month.
         await markDone(shop.id);
-        await logActivity(shop.id, "alerted", `Couldn't email the ${month.label} summary to ${to} (${sent.reason}).`, {
+        await logActivity(shop.id, "alerted", `Couldn't email the ${month.label} summary to ${to}: ${emailFailureText(sent)}.`, {
           actor: "system",
+          meta: { reason: sent.reason },
         });
       }
       continue;

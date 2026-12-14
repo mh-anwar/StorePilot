@@ -48,6 +48,9 @@ describe("fromShopifyAdmin", () => {
     expect(isThrottled(throttled)).toBe(true);
     expect(isThrottled(Object.assign(new Error("429"), { name: "HttpThrottlingError" }))).toBe(true);
     expect(isThrottled(new AdminApiError("x", [{ extensions: { code: "THROTTLED" } }]))).toBe(true);
+    // The app library rethrows a failed HTTP call as a Response.
+    expect(isThrottled(new Response("{}", { status: 429 }))).toBe(true);
+    expect(isThrottled(new Response("{}", { status: 403 }))).toBe(false);
     expect(isThrottled(new Error("boom"))).toBe(false);
     expect(isThrottled(null)).toBe(false);
   });

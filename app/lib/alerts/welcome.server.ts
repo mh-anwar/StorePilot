@@ -24,7 +24,7 @@ import { dashboardStats } from "../disputes/views.server";
 import type { Lease } from "../job-lock.server";
 import { setupGuide } from "../onboarding";
 import { adminAppUrl, GROWTH_ADDS, manageLine } from "./deadlines.server";
-import { emailConfigured, plural, sendEmail } from "./email.server";
+import { emailConfigured, emailFailureText, plural, sendEmail } from "./email.server";
 
 /** How long after install a shop can still get its welcome email. */
 export const WELCOME_WINDOW_DAYS = 7;
@@ -179,8 +179,9 @@ export async function runWelcomeEmails(now = new Date(), opts: { lease?: Lease }
       if (sent.permanent) {
         // A rejected address won't start working; it's one welcome, not worth retrying.
         await markSent(shop.id);
-        await logActivity(shop.id, "alerted", `Couldn't email the welcome message to ${to} (${sent.reason}).`, {
+        await logActivity(shop.id, "alerted", `Couldn't email the welcome message to ${to}: ${emailFailureText(sent)}.`, {
           actor: "system",
+          meta: { reason: sent.reason },
         });
       }
       continue;

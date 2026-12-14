@@ -27,7 +27,7 @@ import { formatMoney, reasonLabel } from "../disputes/evidence";
 import type { DisputeReason } from "../disputes/types";
 import { alertStage, deadlinePhrase, dueByText, hoursLeft } from "../disputes/deadline";
 import type { Lease } from "../job-lock.server";
-import { emailConfigured, sendEmail } from "./email.server";
+import { emailConfigured, emailFailureText, sendEmail } from "./email.server";
 
 /** A link into the embedded app. /admin/apps/<client id> redirects to it in the new admin. */
 export function adminAppUrl(shopDomain: string, path = ""): string {
@@ -269,9 +269,9 @@ export async function runDeadlineAlerts(now = new Date(), opts: { lease?: Lease 
         // summary: record the stages and say so in the activity log once,
         // instead of retrying (and warning) every hour until the next stage.
         await recordStages();
-        await logActivity(shop.id, "alerted", `Couldn't email a deadline alert to ${to} (${sent.reason}).`, {
+        await logActivity(shop.id, "alerted", `Couldn't email a deadline alert to ${to}: ${emailFailureText(sent)}.`, {
           actor: "system",
-          meta: { disputes: items.map((i) => i.id) },
+          meta: { disputes: items.map((i) => i.id), reason: sent.reason },
         });
       }
       continue;
