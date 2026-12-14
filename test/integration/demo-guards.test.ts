@@ -79,7 +79,7 @@ it("a browser's first page sets the cookie with a redirect, so one visit seeds o
     new Request(`http://app.test${url}`, {
       headers: { Accept: "text/html", "User-Agent": "Mozilla/5.0 Firefox", ...(cookie ? { Cookie: cookie } : {}) },
     });
-  const call = async (fn: typeof layout, request: Request) => {
+  const call = async (fn: (args: never) => Promise<unknown>, request: Request) => {
     try {
       return await fn({ request, params: {}, context: {} } as never);
     } catch (thrown) {

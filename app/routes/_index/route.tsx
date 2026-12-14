@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
 import { redirect, useActionData, useLoaderData } from "react-router";
 
@@ -146,8 +146,8 @@ function InstallForm({ from, submitLabel }: { from: string; submitLabel: string 
   const [value, setValue] = useState(actionData?.value ?? "");
   const [clientError, setClientError] = useState<string | null>(null);
   // The server's error is about what was submitted; once the merchant edits the box it no longer applies.
+  // (The form posts natively, so each server answer is a fresh page and this starts false again.)
   const [edited, setEdited] = useState(false);
-  useEffect(() => setEdited(false), [actionData]);
   const result = value.trim() ? normalizeShopDomain(value) : null;
   const preview = result?.ok && result.shop !== value.trim().toLowerCase() ? result.shop : null;
   const error = clientError ?? (edited ? null : actionData?.error) ?? null;
