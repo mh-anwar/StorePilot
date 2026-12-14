@@ -29,7 +29,7 @@ export function AiTrialNote(props: AiTrialNoteProps) {
     return (
       <s-banner tone="info">
         <s-stack gap="small-200">
-          <s-text>Claude wrote this draft. This is your one free AI draft; Growth writes every response like this.</s-text>
+          <s-text>Claude wrote this draft. This is your one free AI draft; on Growth and Pro, Claude drafts every response.</s-text>
           <s-stack direction="inline">
             <s-button href={plans}>See plans</s-button>
           </s-stack>

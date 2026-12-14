@@ -15,6 +15,7 @@ import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disput
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { Flash } from "./Flash";
 import { AiTrialNote } from "./dispute/AiTrialNote";
+import { PLANS } from "~/lib/billing/plans";
 import { PacketDownload } from "../lib/disputes/packet/PacketDownload";
 import { Benchmark } from "./dispute/Benchmark";
 import { capitalize } from "./Inbox";
@@ -249,7 +250,11 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
           <s-banner tone="warning" heading="Your evidence packs for this month are used up">
             <s-stack gap="small-200">
               <s-text>
-                {`This dispute is for ${formatMoney(d.amountCents, d.currencyCode)} and your plan includes ${data.packsLimit ?? 0} packs a month. Growth has 30 and Pro is unlimited, both with a 7-day free trial, so you can still answer this one before its deadline.`}
+                {`This dispute is for ${formatMoney(d.amountCents, d.currencyCode)} and your plan includes ${data.packsLimit ?? 0} packs a month. ${
+                  (data.packsLimit ?? 0) >= PLANS.growth.packsPerMonth
+                    ? "Pro has unlimited packs"
+                    : `Growth has ${PLANS.growth.packsPerMonth} and Pro is unlimited`
+                }, so you can still answer this one before its deadline.`}
               </s-text>
               <s-stack direction="inline">
                 <s-button href={`${base}/billing`} variant="primary">
@@ -392,7 +397,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                       : data.aiTrialAvailable
                         ? "Claude will write this rebuttal from the evidence pack: your one free AI draft on the Free plan. You can edit every word before anything is sent."
                       : data.planAllowsAi
-                        ? "StorePilot will write a rebuttal from the evidence pack using its built-in templates (add an Anthropic API key to get Claude-written drafts)."
+                        ? "StorePilot will write a rebuttal from the evidence pack using its built-in templates, because Claude drafting is unavailable right now."
                         : "StorePilot will write a rebuttal from the evidence pack using its built-in templates. Growth and Pro plans get drafts written by Claude."}
                   </s-paragraph>
                   <s-button variant="primary" loading={(busy && pending === "draft") || undefined} onClick={() => run("draft")}>

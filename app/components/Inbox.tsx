@@ -526,7 +526,7 @@ function AnswerFirst(props: {
         ) : blocked ? (
           <s-paragraph color="subdued">
             {free
-              ? "You've prepared every dispute the Free plan covers this month. Growth covers 30 and has a 7-day free trial, so you can still answer this one in time."
+              ? "You've prepared every dispute the Free plan covers this month. Growth covers 30 a month, so you can still answer this one in time."
               : "You've used this month's evidence packs. A bigger plan lets you answer this one in time."}
           </s-paragraph>
         ) : !d.hasDraft ? (
@@ -645,7 +645,14 @@ function useCsvDownload(href: string) {
     setError(null);
     try {
       const res = await fetch(href, { headers: { Accept: "text/csv" } });
-      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+      if (!res.ok) {
+        setError(
+          res.status === 401 || res.status === 403
+            ? "Your session with Shopify ran out. Reload the page and try again."
+            : "The export couldn't be made just now. Try again in a moment.",
+        );
+        return;
+      }
       const blob = await res.blob();
       const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "storepilot-disputes.csv";
       const url = URL.createObjectURL(blob);
@@ -657,7 +664,8 @@ function useCsvDownload(href: string) {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
-      setError(`${e instanceof Error ? e.message : "Something went wrong."} Try again in a moment.`);
+      console.error("CSV export failed", e);
+      setError("The export couldn't be downloaded. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
