@@ -1,9 +1,11 @@
 import type { HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Outlet, useLoaderData, useRouteError } from "react-router";
+import { Outlet, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
 import { authenticate } from "../shopify.server";
+import { AppErrorBoundary } from "../components/AppErrorPage";
+import { AppNav } from "../components/AppNav";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);
@@ -15,23 +17,17 @@ export default function App() {
 
   return (
     <AppProvider apiKey={apiKey}>
-      <s-app-nav>
-        <s-link href="/app">
-          Disputes
-        </s-link>
-        <s-link href="/app/insights">Insights</s-link>
-        <s-link href="/app/settings">Settings</s-link>
-        <s-link href="/app/billing">Plans</s-link>
-      </s-app-nav>
+      <AppNav />
       <Outlet />
     </AppProvider>
   );
 }
 
-// Shopify needs React Router to catch some thrown responses, so that their headers are included in the response.
-export function ErrorBoundary() {
-  return boundary.error(useRouteError());
-}
+// Shopify needs React Router to catch some thrown responses, so that their
+// headers are included in the response: those still go to boundary.error.
+// Anything else (a crash, a failed request, a missing page) gets a plain page
+// with the nav kept (AppErrorPage.tsx).
+export const ErrorBoundary = AppErrorBoundary;
 
 export const headers: HeadersFunction = (headersArgs) => {
   return boundary.headers(headersArgs);

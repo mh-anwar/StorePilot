@@ -2,6 +2,7 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
+import { RouteErrorPage } from "../components/AppErrorPage";
 import { Inbox } from "../components/Inbox";
 import { adminContext } from "../lib/app-context.server";
 import { practiceContext } from "../lib/demo/demo.server";
@@ -19,6 +20,10 @@ export const action = async ({ request }: ActionFunctionArgs) => inboxAction(awa
 
 export default function PracticeInbox() {
   return <Inbox data={useLoaderData<typeof loader>()} base="/app/practice" />;
+}
+
+export function ErrorBoundary() {
+  return <RouteErrorPage base="/app/practice" />;
 }
 
 export const headers: HeadersFunction = (headersArgs) => boundary.headers(headersArgs);

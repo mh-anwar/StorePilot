@@ -2,6 +2,7 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { redirect, useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
+import { RouteErrorPage } from "../components/AppErrorPage";
 import { DisputeView } from "../components/DisputeView";
 import { adminContext } from "../lib/app-context.server";
 import { practiceContext } from "../lib/demo/demo.server";
@@ -40,6 +41,10 @@ export const action = async ({ request, params }: ActionFunctionArgs) => detailA
 export default function PracticeDispute() {
   const data = useLoaderData<typeof loader>();
   return <DisputeView key={data.dispute.id} data={data} base="/app/practice" />;
+}
+
+export function ErrorBoundary() {
+  return <RouteErrorPage base="/app/practice" />;
 }
 
 export const headers: HeadersFunction = (headersArgs) => boundary.headers(headersArgs);
