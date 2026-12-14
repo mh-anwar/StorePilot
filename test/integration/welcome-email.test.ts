@@ -148,6 +148,12 @@ describe("welcome email text", () => {
     expect(text).not.toMatch(/Still to set up/);
   });
 
+  it("doesn't promise an arrival email when deadline alerts are off", () => {
+    const { text } = welcomeEmail("Juniper", "j.myshopify.com", { ...facts, alertsOn: false });
+    expect(text).not.toContain("We'll email you when one arrives");
+    expect(text).toContain("Deadline alerts are off");
+  });
+
   it("names money lost in other currencies separately", () => {
     const { text } = welcomeEmail("Juniper", "j.myshopify.com", {
       ...facts,

@@ -62,7 +62,8 @@ export function welcomeEmail(shopName: string, shopDomain: string, f: WelcomeFac
       "If no evidence reaches the bank by then, Shopify closes it as lost.",
     );
   } else {
-    lines.push("No open disputes right now. We'll email you when one arrives.");
+    // Only promise the arrival email when deadline alerts are on (the line below says so when they're off).
+    lines.push(f.alertsOn ? "No open disputes right now. We'll email you when one arrives." : "No open disputes right now.");
   }
   if (f.unanswered) {
     lines.push(
