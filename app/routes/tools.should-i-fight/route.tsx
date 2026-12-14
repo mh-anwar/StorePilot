@@ -16,7 +16,7 @@ import {
   type FightInput,
   type OrderKind,
 } from "../../lib/should-i-fight";
-import { FooterNav, TopNav } from "../_index/site-nav";
+import { PublicPage, usePublicSite } from "../_index/site-nav";
 import styles from "../_index/styles.module.css";
 
 const PATH = "/tools/should-i-fight";
@@ -39,10 +39,8 @@ export const loader = ({ request }: LoaderFunctionArgs) => {
         description: DESCRIPTION,
         offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       },
-      breadcrumbData(origin, [
-        { name: "Tools", path: "/#tools" },
-        { name: "Should I fight it?", path: PATH },
-      ]),
+      // No "Tools" crumb: there is no tools index page, and "/#tools" is the home page again.
+      breadcrumbData(origin, [{ name: "Should I fight it?", path: PATH }]),
     ]),
   };
 };
@@ -58,6 +56,7 @@ export default function ShouldIFight() {
   // What's typed in the amount box, so clearing it doesn't snap to 0.
   const [amountRaw, setAmountRaw] = useState(String(initial.input.amount));
   const result = useMemo(() => decide(input), [input]);
+  const { demo } = usePublicSite();
   const questions = questionsFor(input.reason, input.order);
   const guide = guideForReason(input.reason);
   const ids = { reason: useId(), type: useId(), amount: useId(), currency: useId(), order: useId() };
@@ -80,9 +79,7 @@ export default function ShouldIFight() {
     result.recommendation === "FIGHT" ? styles.fight : result.recommendation === "ACCEPT" ? styles.accept : styles.review;
 
   return (
-    <main className={styles.page}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: initial.jsonLd }} />
-      <TopNav />
+    <PublicPage path={PATH} before={<script type="application/ld+json" dangerouslySetInnerHTML={{ __html: initial.jsonLd }} />}>
       <section className={styles.hero}>
         <p className={styles.eyebrow}>Free tool</p>
         <h1 className={styles.name}>Should I fight this chargeback?</h1>
@@ -303,10 +300,12 @@ export default function ShouldIFight() {
             <h3>Write the response letter</h3>
             <p>Our free letter tool writes the explanation for this reason from a few order details.</p>
           </a>
-          <a className={`${styles.card} ${styles.cardlink}`} href={demoLinkFor(input.inquiry ? "inquiry" : input.reason, "tool")}>
-            <h3>See it done for you</h3>
-            <p>In the demo, StorePilot reads a sample store&apos;s orders, scores each dispute and drafts the answer.</p>
-          </a>
+          {demo ? (
+            <a className={`${styles.card} ${styles.cardlink}`} href={demoLinkFor(input.inquiry ? "inquiry" : input.reason, "tool")}>
+              <h3>See it done for you</h3>
+              <p>In the demo, StorePilot reads a sample store&apos;s orders, scores each dispute and drafts the answer.</p>
+            </a>
+          ) : null}
         </div>
         <p className={styles.small} style={{ marginTop: 24 }}>
           An estimate from what you ticked, not a promise: the bank decides. Inside the app the score comes from your
@@ -317,7 +316,6 @@ export default function ShouldIFight() {
         </p>
       </section>
 
-      <FooterNav skip={PATH} />
-    </main>
+    </PublicPage>
   );
 }

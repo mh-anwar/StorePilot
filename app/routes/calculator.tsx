@@ -1,15 +1,21 @@
 import type { LoaderFunctionArgs, MetaFunction } from "react-router";
 import { useState } from "react";
-import { calculate, CALCULATOR_DEFAULTS, dollars, type CalculatorInput } from "../lib/calculator";
+import { useLoaderData } from "react-router";
+import { calculate, calculatorFromParams, dollars, savingsSentence, type CalculatorInput } from "../lib/calculator";
+import { demoLinkFor } from "../lib/demo/links";
 import { pageMeta, publicOrigin } from "../lib/seo";
-import { FooterNav } from "./_index/site-nav";
+import { PublicPage, useInstallHref, usePublicSite } from "./_index/site-nav";
 import styles from "./_index/styles.module.css";
 
 const TITLE = "Chargeback service fee calculator: keep 100% vs pay 25% | StorePilot";
 const DESCRIPTION =
   "See what percentage-fee chargeback services cost your Shopify store in a year, compared with a flat monthly price where you keep everything you win.";
 
-export const loader = ({ request }: LoaderFunctionArgs) => ({ origin: publicOrigin(request) });
+// Reads the same ?disputesPerMonth=…&averageAmount=… as the comparison page, so either link can be shared.
+export const loader = ({ request }: LoaderFunctionArgs) => ({
+  origin: publicOrigin(request),
+  input: calculatorFromParams(new URL(request.url).searchParams),
+});
 
 export const meta: MetaFunction<typeof loader> = ({ data }) =>
   pageMeta({ title: TITLE, description: DESCRIPTION, path: "/calculator", origin: data?.origin });
@@ -21,12 +27,37 @@ const FIELDS: Array<{ key: keyof CalculatorInput; label: string; hint: string; s
   { key: "feePercent", label: "Service fee (% of recoveries)", hint: "Contingency services usually keep 20-25%.", step: 1, max: 100 },
 ];
 
+type RawInput = Record<keyof CalculatorInput, string>;
+
+/** What's typed in each box, parsed for the math. An empty or half-typed box counts as 0 but stays as typed. */
+function parsed(raw: RawInput): CalculatorInput {
+  const n = (v: string) => {
+    const x = Number(v);
+    return v.trim() !== "" && Number.isFinite(x) && x >= 0 ? x : 0;
+  };
+  return {
+    disputesPerMonth: n(raw.disputesPerMonth),
+    averageAmount: n(raw.averageAmount),
+    winRate: n(raw.winRate),
+    feePercent: n(raw.feePercent),
+  };
+}
+
 export default function Calculator() {
-  const [input, setInput] = useState<CalculatorInput>(CALCULATOR_DEFAULTS);
-  const r = calculate(input);
+  const initial = useLoaderData<typeof loader>().input;
+  // The boxes keep their own text, so clearing one to type a new number doesn't snap it to 0.
+  const [raw, setRaw] = useState<RawInput>(() => ({
+    disputesPerMonth: String(initial.disputesPerMonth),
+    averageAmount: String(initial.averageAmount),
+    winRate: String(initial.winRate),
+    feePercent: String(initial.feePercent),
+  }));
+  const r = calculate(parsed(raw));
+  const { demo } = usePublicSite();
+  const installHref = useInstallHref("calculator");
 
   return (
-    <main className={styles.page}>
+    <PublicPage path="/calculator">
       <section className={styles.hero}>
         <p className={styles.eyebrow}>Chargeback fee calculator</p>
         <h1 className={styles.name}>Keep 100% of what you win, or pay a quarter of it?</h1>
@@ -51,10 +82,10 @@ export default function Calculator() {
                 min={0}
                 max={f.max}
                 step={f.step}
-                value={String(input[f.key])}
+                value={raw[f.key]}
                 onChange={(e) => {
-                  const value = Number(e.currentTarget.value);
-                  setInput((prev) => ({ ...prev, [f.key]: Number.isFinite(value) ? value : 0 }));
+                  const value = e.currentTarget.value;
+                  setRaw((prev) => ({ ...prev, [f.key]: value }));
                 }}
               />
               <p>{f.hint}</p>
@@ -85,15 +116,15 @@ export default function Calculator() {
           </div>
         </div>
         <p className={styles.pitch} style={{ marginTop: 32, textAlign: "center" }}>
-          {r.savingsPerYear > 0
-            ? `You'd keep ${dollars(r.savingsPerYear)} more a year with StorePilot.`
-            : "At this volume a percentage fee and StorePilot cost about the same; the difference is that StorePilot shows you every response before it's sent."}
+          {savingsSentence(r)}
         </p>
         <div className={styles.ctas}>
-          <a className={styles.primary} href="/demo">
-            Try the live demo
-          </a>
-          <a className={styles.secondary} href="/#install">
+          {demo ? (
+            <a className={styles.primary} href={demoLinkFor(null, "tool")}>
+              Try the live demo
+            </a>
+          ) : null}
+          <a className={demo ? styles.secondary : styles.primary} href={installHref}>
             Install on my store
           </a>
         </div>
@@ -112,7 +143,6 @@ export default function Calculator() {
         </p>
       </section>
 
-      <FooterNav skip="/calculator" />
-    </main>
+    </PublicPage>
   );
 }
