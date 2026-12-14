@@ -41,10 +41,15 @@ export interface InboxData {
 
 export interface BulkSummary {
   prepareCount: number;
+  /** Open disputes without a response that this month's packs don't cover, and the plan that would. */
+  needUpgrade?: number;
+  nextPlan?: string;
   acceptSmallCount: number;
   minFightAmountCents: number;
   currencyCode: string;
   preparingIds: string[];
+  /** Background prepares that gave up, with the reason to show on the row. */
+  failed?: Array<{ disputeId: string; reason: string }>;
 }
 
 function Stat({ label, value, detail, tone }: { label: string; value: string; detail?: string; tone?: "critical" | "success" }) {
@@ -86,6 +91,7 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
   const banner = inboxBanner(stats);
   const free = stats.plan.key === "free" && stats.plan.packsLimit !== null;
   const preparing = new Set(data.bulk.preparingIds);
+  const failed = new Map((data.bulk.failed ?? []).map((f) => [f.disputeId, f.reason]));
   useRefreshWhilePreparing(preparing.size > 0);
 
   return (
@@ -120,7 +126,14 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
           </s-banner>
         ) : null}
         {data.firstDispute && tab === "open" && !q ? (
-          <AnswerFirst d={data.firstDispute} base={base} outOfPacks={stats.plan.packsLeft === 0} free={free} />
+          <AnswerFirst
+            d={data.firstDispute}
+            base={base}
+            outOfPacks={stats.plan.packsLeft === 0}
+            free={free}
+            preparing={preparing.has(data.firstDispute.id)}
+            failedReason={failed.get(data.firstDispute.id) ?? null}
+          />
         ) : null}
         {banner === "dueToday" ? (
           <s-banner
@@ -145,6 +158,11 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
           <s-banner tone="info" heading={`${moneyWithOthers(stats.unansweredCents, cur, stats.other.unanswered)} was lost to disputes nobody answered`}>
             {`${stats.unanswered} past dispute${stats.unanswered === 1 ? "" : "s"} closed as lost without a response. `}
             The open ones below each show their deadline and how strong your evidence is, so they don&apos;t have to go the same way.
+          </s-banner>
+        ) : null}
+        {failed.size ? (
+          <s-banner tone="warning" heading={`StorePilot couldn't prepare ${failed.size} dispute${failed.size === 1 ? "" : "s"}`}>
+            Each one is marked below with the reason. Open it to prepare it yourself, or to answer it without an evidence pack.
           </s-banner>
         ) : null}
         {guide.visible ? <SetupGuide guide={guide} practice={base === "/app"} /> : null}
@@ -277,6 +295,12 @@ export function Inbox({ data, base }: { data: InboxData; base: string }) {
                         {r.type === "INQUIRY" ? <s-badge tone="info">Inquiry</s-badge> : null}
                         {!showStatus && r.decision === "ACCEPT" ? <s-badge tone="neutral">Accepting</s-badge> : null}
                         {preparing.has(r.id) ? <s-badge tone="info">Preparing…</s-badge> : null}
+                        {!preparing.has(r.id) && failed.has(r.id) ? (
+                          <>
+                            <s-badge tone="warning">Couldn&apos;t prepare</s-badge>
+                            <s-text color="subdued">{failed.get(r.id)}</s-text>
+                          </>
+                        ) : null}
                       </s-table-cell>
                       <s-table-cell>{capitalize(r.reasonLabel)}</s-table-cell>
                       <s-table-cell>{formatMoney(r.amountCents, r.currencyCode)}</s-table-cell>
@@ -357,7 +381,8 @@ function BulkBar({ bulk, base }: { bulk: BulkSummary; base: string }) {
   const preparingAll = prep.state !== "idle";
   const accepting = accept.state !== "idle";
   const n = bulk.acceptSmallCount;
-  if (!bulk.prepareCount && !n && !prep.data && !accept.data) return null;
+  const short = bulk.needUpgrade ?? 0;
+  if (!bulk.prepareCount && !short && !n && !prep.data && !accept.data) return null;
   const minimum = formatMoney(bulk.minFightAmountCents, bulk.currencyCode);
   return (
     <s-stack gap="small-200">
@@ -394,6 +419,12 @@ function BulkBar({ bulk, base }: { bulk: BulkSummary; base: string }) {
             >
               {`Prepare all (${bulk.prepareCount})`}
             </s-button>
+          ) : null}
+          {short ? (
+            <s-text color="subdued">
+              {`${short} more need${short === 1 ? "s" : ""} ${bulk.nextPlan ?? "a bigger plan"}: this month's evidence packs are used up. `}
+              <s-link href={`${base}/billing`}>See plans</s-link>
+            </s-text>
           ) : null}
           {n ? (
             <s-button loading={accepting || undefined} onClick={() => setConfirming(true)}>
@@ -433,7 +464,17 @@ function useRefreshWhilePreparing(active: boolean) {
  * one button that gathers the evidence and drafts the response, then opens
  * the dispute so the merchant only has to read and submit.
  */
-function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: string; outOfPacks: boolean; free: boolean }) {
+function AnswerFirst(props: {
+  d: FirstDispute;
+  base: string;
+  outOfPacks: boolean;
+  free: boolean;
+  /** A background "Prepare all" job is on it right now. */
+  preparing: boolean;
+  /** Its last background prepare failed, and why. */
+  failedReason: string | null;
+}) {
+  const { d, base, outOfPacks, free } = props;
   const prep = useFetcher<ActionResult>();
   const navigate = useNavigate();
   const href = `${base}/disputes/${d.id}`;
@@ -442,7 +483,7 @@ function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: str
     if (done) navigate(href);
   }, [done, href, navigate]);
   // Stays busy after success until the dispute page has loaded.
-  const preparing = prep.state !== "idle" || done;
+  const preparing = prep.state !== "idle" || done || props.preparing;
   const due = deadlineLabel(d.hoursLeft);
   const blocked = outOfPacks && !d.packBuilt;
   const inquiry = d.type === "INQUIRY";
@@ -471,7 +512,12 @@ function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: str
             <s-badge tone={RECOMMENDATION_TONE[d.recommendation]}>{RECOMMENDATION_LABEL[d.recommendation]}</s-badge>
           </s-stack>
         ) : null}
-        {!d.hasOrder ? (
+        {props.failedReason && !props.preparing ? (
+          <s-paragraph tone="caution">{`StorePilot couldn't prepare this one: ${props.failedReason}`}</s-paragraph>
+        ) : null}
+        {props.preparing ? (
+          <s-paragraph color="subdued">StorePilot is preparing this one in the background. It opens here when it&apos;s ready.</s-paragraph>
+        ) : !d.hasOrder ? (
           <s-paragraph color="subdued">Shopify didn&apos;t link this dispute to an order, so there&apos;s no evidence to gather automatically.</s-paragraph>
         ) : blocked ? (
           <s-paragraph color="subdued">
@@ -500,9 +546,10 @@ function AnswerFirst({ d, base, outOfPacks, free }: { d: FirstDispute; base: str
             <s-button
               variant="primary"
               loading={preparing || undefined}
+              disabled={props.preparing || undefined}
               onClick={() => prep.submit({ intent: "prepare" }, { method: "post", action: href })}
             >
-              Prepare response
+              {props.preparing ? "Preparing…" : "Prepare response"}
             </s-button>
           )}
         </s-stack>

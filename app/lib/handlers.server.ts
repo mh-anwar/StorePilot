@@ -2,11 +2,11 @@
 // (/demo/*). Route modules only decide where the StoreContext comes from.
 
 import prisma from "../db.server";
-import { hasAllReminders, planFor, PLANS } from "./billing/plans";
+import { hasAllReminders, packsRemaining, planFor, PLANS } from "./billing/plans";
 import type { StoreContext } from "./context.server";
 import { buildPack, decide, draftEvidence, restoreVersion, saveEdits, saveEvidenceNotes, sendToShopify } from "./disputes/pack.server";
 import { FIELD_LABELS, fieldsFromForm, TEXT_FIELDS } from "./disputes/evidence-input";
-import { canBuildPack, draftView, latestDraft } from "./disputes/records.server";
+import { canBuildPack, draftView, latestDraft, packsUsed, parseJson } from "./disputes/records.server";
 import { syncDisputes } from "./disputes/sync.server";
 import { csvFilename, disputesCsv } from "./disputes/csv";
 import { lockedReason } from "./disputes/deadline";
@@ -33,7 +33,7 @@ import { isEmail, shouldAskForReview } from "./onboarding";
 import { refreshShopDetails } from "./shop.server";
 import { acquireLease, type Lease } from "./job-lock.server";
 import { acceptSmallDisputes, prepareCandidates, prepareDispute, smallAcceptCandidates } from "./disputes/prepare.server";
-import { activePrepareDisputeIds, queuePrepareAll } from "./jobs/dispute-jobs.server";
+import { activePrepareDisputeIds, DISPUTE_PREPARE, queuePrepareAll } from "./jobs/dispute-jobs.server";
 import { runPrepareJobs } from "./jobs/worker.server";
 
 import type { ActionResult } from "./action-result";
@@ -87,22 +87,89 @@ export async function inboxLoader(ctx: StoreContext, request: Request) {
 
 /** What the inbox's bulk bar offers, and which disputes are being prepared right now. */
 async function bulkSummary(ctx: StoreContext) {
-  const [candidates, small, preparingIds] = await Promise.all([
+  const [candidates, small, preparingIds, used, failed] = await Promise.all([
     prepareCandidates(ctx),
     smallAcceptCandidates(ctx),
     activePrepareDisputeIds(ctx.shop.id),
+    packsUsed(ctx.shop.id),
+    failedPrepares(ctx),
   ]);
   const preparing = new Set(preparingIds);
+  // Counted the way queuePrepareAll chooses: a dispute whose pack is built
+  // costs nothing; one without takes a pack, and packs that queued jobs will
+  // use are already spoken for.
+  const waiting = candidates.filter((c) => !preparing.has(c.id));
+  const spoken = preparingIds.length
+    ? await prisma.dispute.count({ where: { shopId: ctx.shop.id, id: { in: preparingIds }, snapshotAt: null } })
+    : 0;
+  let packsLeft = packsRemaining(planFor(ctx.shop.plan), used) - spoken;
+  let prepareCount = 0;
+  let needUpgrade = 0;
+  for (const c of waiting) {
+    if (c.packBuilt) prepareCount++;
+    else if (packsLeft > 0) {
+      packsLeft--;
+      prepareCount++;
+    } else needUpgrade++;
+  }
   return {
-    /** Open disputes "Prepare all" would queue now (before the plan's pack limit). */
-    prepareCount: candidates.filter((c) => !preparing.has(c.id)).length,
+    /** Open disputes "Prepare all" would queue now, within the plan's packs. */
+    prepareCount,
+    /** Open disputes without a response that this month's packs don't cover. */
+    needUpgrade,
+    /** The plan that would cover them. */
+    nextPlan: nextPlanLabel(ctx.shop.plan),
     /** Open, accept-recommended disputes under the shop's minimum worth fighting. */
     acceptSmallCount: small.length,
     minFightAmountCents: ctx.shop.minFightAmountCents,
     currencyCode: ctx.shop.currencyCode,
     /** Disputes with a prepare job waiting or running: their row shows "Preparing…". */
     preparingIds,
+    /** Disputes whose last background prepare failed (and still have no draft), with Shopify's or our reason. */
+    failed: failed.filter((f) => !preparing.has(f.disputeId)),
   };
+}
+
+/**
+ * Background prepares ("Prepare all") that gave up in the last 3 days on a
+ * dispute that still has no draft and can still be answered. Without this the
+ * row's "Preparing…" badge just disappears and the merchant can't tell a
+ * failure from a job still to come.
+ */
+async function failedPrepares(ctx: StoreContext): Promise<Array<{ disputeId: string; reason: string }>> {
+  const jobs = await prisma.job.findMany({
+    where: {
+      shopId: ctx.shop.id,
+      kind: DISPUTE_PREPARE,
+      status: "failed",
+      updatedAt: { gte: new Date(Date.now() - 3 * 24 * 3_600_000) },
+    },
+    orderBy: { updatedAt: "desc" },
+    select: { payload: true, lastError: true },
+    take: 200,
+  });
+  const byDispute = new Map<string, string>();
+  for (const j of jobs) {
+    const id = parseJson<{ disputeId?: unknown }>(j.payload)?.disputeId;
+    if (typeof id === "string" && !byDispute.has(id)) byDispute.set(id, j.lastError ?? "");
+  }
+  if (!byDispute.size) return [];
+  const still = await prisma.dispute.findMany({
+    where: { shopId: ctx.shop.id, id: { in: [...byDispute.keys()] }, status: "NEEDS_RESPONSE", evidenceSentOn: null, drafts: { none: {} } },
+    select: { id: true },
+  });
+  return still.map((d) => ({ disputeId: d.id, reason: prepareFailureText(byDispute.get(d.id) ?? "") }));
+}
+
+/**
+ * A job's lastError in the merchant's words. A permanent failure carries the
+ * message written for the merchant (no order, plan limit, deadline passed:
+ * see runDisputePrepare); anything else ran out of retries on Shopify errors.
+ */
+function prepareFailureText(lastError: string): string {
+  const permanent = /^PermanentJobError: (.*)$/s.exec(lastError.trim());
+  if (permanent && !permanent[1].startsWith("dispute.prepare:")) return permanent[1];
+  return "StorePilot couldn't get the order from Shopify. Open the dispute and press Prepare response to try again.";
 }
 
 /** The plan to suggest when this one's packs run out. */
@@ -150,12 +217,20 @@ export async function inboxAction(ctx: StoreContext, request: Request): Promise<
       const { jobs, leftOut } = await queuePrepareAll(ctx);
       const ran = await runPrepareJobs(ctx, jobs.map((j) => j.id));
       const n = jobs.length;
-      if (leftOut) {
-        const more = `${leftOut} more need${leftOut === 1 ? "s" : ""} ${nextPlanLabel(ctx.shop.plan)}.`;
+      if (leftOut && !n) {
         return {
           ok: false,
           code: "plan_limit",
-          error: n ? `Preparing ${n}. ${more}` : `This month's evidence packs are used up. ${leftOut} need${leftOut === 1 ? "s" : ""} ${nextPlanLabel(ctx.shop.plan)}.`,
+          error: `This month's evidence packs are used up. ${leftOut} need${leftOut === 1 ? "s" : ""} ${nextPlanLabel(ctx.shop.plan)}.`,
+        };
+      }
+      if (leftOut) {
+        // Partly done is a success: the ones that fit are being prepared. The
+        // bulk bar still offers the upgrade for the rest.
+        const what = `${n} response${n === 1 ? "" : "s"}`;
+        return {
+          ok: true,
+          message: `${ran ? `Prepared ${what}` : `Preparing ${what}`}. ${leftOut} more need${leftOut === 1 ? "s" : ""} ${nextPlanLabel(ctx.shop.plan)}: this month's evidence packs ran out.`,
         };
       }
       if (!n) return { ok: true, message: "Every open dispute already has a response or is being prepared." };
