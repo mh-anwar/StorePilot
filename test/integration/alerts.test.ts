@@ -171,6 +171,20 @@ describe("test email from settings", () => {
     expect(outbox[1].to).toBe("disputes@example.com");
   });
 
+  it("goes to the address typed in the form, even before it's saved", async () => {
+    const ctx = await growthStore();
+    ctx.shop = await prisma.shop.update({ where: { id: ctx.shop.id }, data: { alertEmail: "old@example.com" } });
+    const typed = (alertEmail: string) =>
+      new Request("http://app.test/app/settings", { method: "POST", body: new URLSearchParams({ intent: "test_email", alertEmail }) });
+    await settingsAction(ctx, typed(" new@example.com "));
+    expect(outbox[0].to).toBe("new@example.com");
+    // Cleared field: the store's email, as a save would use.
+    await settingsAction(ctx, typed(""));
+    expect(outbox[1].to).toBe("owner@junipertrail.example.com");
+    expect(await settingsAction(ctx, typed("nope"))).toMatchObject({ ok: false });
+    expect(outbox).toHaveLength(2);
+  });
+
   it("explains why when it can't send", async () => {
     const ctx = await growthStore();
     setEmailTransport(async () => ({ sent: false, reason: "resend 403" }));

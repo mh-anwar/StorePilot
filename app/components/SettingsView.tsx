@@ -280,7 +280,7 @@ export function SettingsView({ data, base }: { data: SettingsData; base: string 
                 <s-button
                   variant="tertiary"
                   loading={(busy && fetcher.formData?.get("intent") === "test_email") || undefined}
-                  onClick={() => fetcher.submit({ intent: "test_email" }, { method: "post" })}
+                  onClick={() => fetcher.submit({ intent: "test_email", alertEmail: form.alertEmail }, { method: "post" })}
                 >
                   Send a test email
                 </s-button>

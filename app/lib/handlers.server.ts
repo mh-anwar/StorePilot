@@ -424,8 +424,12 @@ export async function settingsAction(ctx: StoreContext, request: Request): Promi
       // mail. SettingsView also hides the button there; this covers a hand-made request.
       if (ctx.isDemo) return { ok: false, error: "The demo doesn't send email. In your store this sends a test to your alert address." };
       if (!emailConfigured()) return { ok: false, error: "Emails aren't switched on for this StorePilot server yet." };
-      const to = (ctx.shop.alertEmail ?? ctx.shop.email ?? "").trim();
-      if (!to) return { ok: false, error: "Add an address under Emails and save first." };
+      // The form sends what's in "Send emails to" right now, saved or not: that's the
+      // address the merchant wants to check. Empty means the store's email, as on save.
+      const typed = form.has("alertEmail") ? String(form.get("alertEmail") ?? "").trim() : null;
+      if (typed && !isEmail(typed)) return { ok: false, error: "That address doesn't look like an email address." };
+      const to = (typed === null ? (ctx.shop.alertEmail ?? ctx.shop.email) : typed || ctx.shop.email)?.trim() ?? "";
+      if (!to) return { ok: false, error: "Add an address under \"Send emails to\" first." };
       const sent = await sendEmail({
         to,
         subject: "StorePilot test email",
