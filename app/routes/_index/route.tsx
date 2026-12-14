@@ -76,7 +76,7 @@ const FAQ = [
   },
   {
     q: "What data does it read?",
-    a: "Only what a response needs: orders, the customers on disputed orders, your legal policies and the disputes themselves. Customer data is erased when Shopify asks, and everything is deleted when you uninstall.",
+    a: "Only what a response needs: orders, the customers on disputed orders, your legal policies and the disputes themselves. Claude (Anthropic) reads the evidence pack when it writes a draft. Customer data is erased when Shopify asks, and everything is deleted about 48 hours after you uninstall.",
   },
   {
     q: "Can I see it before installing?",

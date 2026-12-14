@@ -124,7 +124,7 @@ function problems(html: string): string[] {
 }
 
 // Pages move into this list as they move onto the shared PublicPage frame.
-const pages = ["/", "/guides", ...GUIDES.map((g) => `/guides/${g.slug}`)];
+const pages = ["/", "/guides", ...GUIDES.map((g) => `/guides/${g.slug}`), "/privacy"];
 
 describe("public pages: headings, landmarks, labels and images", () => {
   it.each(pages)("%s", async (url) => {
