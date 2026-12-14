@@ -7,6 +7,11 @@ import { DEMO_SHOP_DOMAIN } from "./fixtures";
 
 export const DEMO_COOKIE = "sp_demo";
 
+/** The public demo is on unless DEMO_MODE=off. */
+export function demoEnabled(): boolean {
+  return process.env.DEMO_MODE !== "off";
+}
+
 /** 128 bits as 32 lowercase hex characters. */
 const ID_PATTERN = /^[0-9a-f]{32}$/;
 
