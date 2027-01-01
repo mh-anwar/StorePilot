@@ -84,6 +84,31 @@ describe("attaching the packet", () => {
     expect(activity.actor).toBe("owner@example.com");
   });
 
+  it("does not report an unchanged file list as a successful replacement", async () => {
+    const { ctx, d, evidenceId } = await setup();
+    await attachPacket(ctx, d.id);
+    const original = ctx.admin.graphql.bind(ctx.admin);
+    ctx.admin.graphql = async (query, variables, options) => {
+      if (query.includes("StorePilotEvidenceAttachFile")) {
+        return { disputeEvidenceUpdate: {
+          disputeEvidence: { id: evidenceId, submitted: false, disputeFileUploads: ctx.admin.files.get(evidenceId) },
+          userErrors: [],
+        } } as never;
+      }
+      return original(query, variables, options);
+    };
+    expect(await attachPacketAction(ctx, d.id)).toMatchObject({ ok: false, error: expect.stringMatching(/didn't confirm/) });
+    expect(await prisma.activity.count({ where: { disputeId: d.id, kind: "saved" } })).toBe(1);
+  });
+
+  it("blocks attachment while a previous submission is unresolved", async () => {
+    const { ctx, d } = await setup();
+    await prisma.dispute.update({ where: { id: d.id }, data: { submissionPending: true } });
+    expect((await attachPacketStatus(ctx, d.id)).canAttach).toBe(false);
+    expect(await attachPacketAction(ctx, d.id)).toMatchObject({ ok: false, error: expect.stringMatching(/pending submission/) });
+    expect(ctx.admin.calls).toEqual([]);
+  });
+
   it("replaces its earlier copy instead of piling up files", async () => {
     const { ctx, d, evidenceId } = await setup();
     await attachPacket(ctx, d.id);

@@ -82,6 +82,8 @@ function uploaderFor(admin: AdminClient): Uploader {
   return postToStagedTarget();
 }
 
+const PENDING = "Check the pending submission in Shopify before changing evidence.";
+
 export interface AttachStatus {
   /** ATTACH_PACKET is on. When false the button is hidden. */
   enabled: boolean;
@@ -95,11 +97,12 @@ export async function attachPacketStatus(ctx: StoreContext, disputeId: string, n
   if (!attachPacketEnabled()) return { enabled: false, canAttach: false, reason: null };
   const row = await prisma.dispute.findFirst({
     where: { id: disputeId, shopId: ctx.shop.id },
-    select: { evidenceId: true, snapshot: true, status: true, evidenceSentOn: true, redactedAt: true, evidenceDueBy: true },
+    select: { submissionPending: true, evidenceId: true, snapshot: true, status: true, evidenceSentOn: true, redactedAt: true, evidenceDueBy: true },
   });
   const reason = !row
     ? "That dispute doesn't exist in this store."
     : (lockedReason(row, now) ??
+      (row.submissionPending ? PENDING : null) ??
       (!row.evidenceId ? "Shopify hasn't opened an evidence form for this dispute yet." : null) ??
       (!row.snapshot ? "Build the evidence pack first." : null));
   return { enabled: true, canAttach: !reason, reason };
@@ -172,6 +175,7 @@ export async function attachPacket(
     if (!row.evidenceId) throw new UserFacingError("Shopify hasn't opened an evidence form for this dispute yet. Sync and try again.");
     const locked = lockedReason(row, now);
     if (locked) throw new UserFacingError(locked);
+    if (row.submissionPending) throw new UserFacingError(PENDING);
 
     const pages = (await PDFDocument.load(pdf)).getPageCount();
     if (pages > MAX_FILE_PAGES) {
@@ -190,6 +194,9 @@ export async function attachPacket(
       }>(DISPUTE_EVIDENCE_FILES_QUERY, { id: row.evidenceId }, v);
       const evidence = current.disputeEvidence;
       if (!evidence) throw new UserFacingError("Shopify couldn't find the evidence form for this dispute. Sync and try again.");
+      if (evidence.id !== row.evidenceId || typeof evidence.submitted !== "boolean") {
+        throw new UserFacingError("Shopify did not confirm the evidence form. Check the dispute in Shopify.");
+      }
       if (evidence.submitted) throw new UserFacingError("Evidence for this dispute was already submitted.");
       const replacing = evidence.disputeFileUploads.filter((f) => f.originalFileName === model.filename);
       const others = evidence.disputeFileUploads
@@ -234,8 +241,8 @@ export async function attachPacket(
       if (replacing.length) input.deletedFileIds = replacing.map((f) => f.id);
       replaced = replacing.length;
       const updated = await ctx.admin.graphql<{
-        disputeEvidenceUpdate: { disputeEvidence: { id: string; submitted: boolean } | null; userErrors: UserError[] };
-      }>(DISPUTE_EVIDENCE_ATTACH_FILE, { id: row.evidenceId, input }, v);
+        disputeEvidenceUpdate: { disputeEvidence: { id: string; submitted: boolean; disputeFileUploads: FileUpload[] } | null; userErrors: UserError[] };
+      }>(DISPUTE_EVIDENCE_ATTACH_FILE, { id: row.evidenceId, input }, { ...v, retryThrottled: false });
       const errors = updated.disputeEvidenceUpdate.userErrors;
       if (errors.length) {
         const why = userErrorText(errors);
@@ -244,6 +251,17 @@ export async function attachPacket(
           actor: ctx.actor,
         });
         throw new UserFacingError(`Shopify didn't take the packet: ${why}.`);
+      }
+      const saved = updated.disputeEvidenceUpdate.disputeEvidence;
+      const files = saved?.disputeFileUploads;
+      if (
+        saved?.id !== row.evidenceId || saved.submitted !== false ||
+        !Array.isArray(files) ||
+        !files.some((file) => file.id && file.originalFileName === model.filename &&
+          !evidence.disputeFileUploads.some((old) => old.id === file.id)) ||
+        replacing.some((old) => files.some((file) => file.id === old.id))
+      ) {
+        throw new UserFacingError("Shopify didn't confirm the packet attachment. Check the files on the dispute in Shopify.");
       }
     } catch (error) {
       if (isAccessDenied(error)) throw new UserFacingError(NO_SCOPE_MESSAGE);
