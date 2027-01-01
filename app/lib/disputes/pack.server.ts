@@ -5,7 +5,7 @@ import type { Dispute } from "@prisma/client";
 import prisma from "../../db.server";
 import { planFor } from "../billing/plans";
 import { logActivity, type StoreContext } from "../context.server";
-import { UserFacingError } from "../errors";
+import { errorKind, UserFacingError } from "../errors";
 import {
   fetchDispute,
   fetchOrder,
@@ -21,6 +21,7 @@ import { draftFromTemplate, NOTES_LIMIT, templateNotes, type DraftContext } from
 import { lockedReason } from "./deadline";
 import { assess, formatMoney } from "./evidence";
 import { evidenceUpdateInput } from "./evidence-input";
+import { FINAL_STATUSES } from "./merge-update";
 import {
   assessmentOf,
   claimFirstPack,
@@ -295,47 +296,93 @@ export async function restoreVersion(ctx: StoreContext, disputeId: string, draft
   return { draft, restoredFrom: from.version };
 }
 
+/** The next safe action is a read from Shopify, not another mutation. */
+export class SubmissionCheckRequired extends UserFacingError {}
+
+type Submission =
+  | { draft: { id: string; version: number }; sentOn: Date }
+  | { draft: null; sentOn: Date; status: string; finalizedOn: Date | null };
+
 /**
- * Whether Shopify already has evidence submitted for this dispute. Used when a
- * submit's outcome is unknown; a failed re-read counts as "no" so the merchant
- * sees the original error and can check in Shopify admin.
+ * A re-read can confirm that evidence was submitted, but it cannot identify
+ * the letter. Another staff member may have sent it in Shopify, or the
+ * merchant may have changed the letter before retrying a lost response.
  */
-async function alreadySubmittedInShopify(ctx: StoreContext, row: Dispute): Promise<boolean> {
+async function checkSubmission(ctx: StoreContext, row: Dispute): Promise<Submission | null> {
   try {
     const remote = await fetchDispute(ctx.admin, row.shopifyId);
-    return Boolean(remote?.evidenceSentOn);
+    if (!remote?.evidenceSentOn || remote.id !== row.shopifyId) return null;
+    if (remote.evidenceId && remote.evidenceId !== row.evidenceId) return null;
+    const sentOn = new Date(remote.evidenceSentOn);
+    if (!Number.isFinite(sentOn.getTime())) return null;
+    const final = FINAL_STATUSES.includes(remote.status);
+    const finalizedOn = final && remote.finalizedOn ? new Date(remote.finalizedOn) : null;
+    return {
+      draft: null,
+      sentOn,
+      status: final ? remote.status : "UNDER_REVIEW",
+      finalizedOn: finalizedOn && Number.isFinite(finalizedOn.getTime()) ? finalizedOn : null,
+    };
   } catch (error) {
-    console.warn(`[submit] could not re-read ${row.shopifyId} after an unclear submit`, error);
-    return false;
+    console.warn("[submit] could not verify evidence with Shopify", errorKind(error));
+    return null;
   }
 }
 
-/** Marks the draft and the dispute as submitted, once Shopify has confirmed it. */
-async function recordSubmitted(
-  ctx: StoreContext,
-  row: Dispute,
-  draft: { id: string; version: number },
-  note?: string,
-): Promise<SendResult> {
-  const now = new Date();
-  await prisma.evidenceDraft.update({ where: { id: draft.id }, data: { savedToShopifyAt: now, submittedAt: now } });
-  await prisma.dispute.update({
-    where: { id: row.id },
-    data: { evidenceSentOn: now, status: "UNDER_REVIEW", decision: "FIGHT" },
-  });
-  await logActivity(
-    ctx.shop.id,
-    "submitted",
-    `${label(row)}: response v${draft.version} submitted to the bank for ${formatMoney(row.amountCents, row.currencyCode)}` +
-      (note ? ` (${note}).` : "."),
-    { disputeId: row.id, actor: ctx.actor },
-  );
-  return { submitted: true, version: draft.version };
+/** A null version means Shopify confirmed a submission, but not which draft. */
+export type SendResult = { submitted: boolean; version: number } | { submitted: true; version: null };
+
+async function recordSubmitted(ctx: StoreContext, row: Dispute, confirmation: Submission): Promise<SendResult> {
+  const { draft, sentOn } = confirmation;
+  const where = { id: row.id, shopId: ctx.shop.id };
+  try {
+    await prisma.$transaction(async (tx) => {
+      // A webhook can win the race while the mutation is in flight. Keep
+      // Shopify's timestamp and never reopen a dispute the bank has decided.
+      await tx.dispute.updateMany({ where: { ...where, evidenceSentOn: null }, data: { evidenceSentOn: sentOn, submissionPending: false } });
+      await tx.dispute.updateMany({
+        where: { ...where, status: { in: ["NEEDS_RESPONSE", "UNDER_REVIEW"] }, finalizedOn: null },
+        data: draft
+          ? { status: "UNDER_REVIEW", decision: "FIGHT" }
+          : { status: confirmation.status, finalizedOn: confirmation.finalizedOn },
+      });
+      if (draft) {
+        await tx.evidenceDraft.update({
+          where: { id: draft.id },
+          data: { savedToShopifyAt: sentOn, submittedAt: sentOn },
+        });
+      }
+      await tx.activity.create({
+        data: {
+          shopId: ctx.shop.id,
+          disputeId: row.id,
+          actor: draft ? ctx.actor : "system",
+          kind: draft ? "submitted" : "dispute_updated",
+          message: draft
+            ? `${label(row)}: response v${draft.version} submitted to the bank for ${formatMoney(row.amountCents, row.currencyCode)}.`
+            : `${label(row)}: Shopify confirmed that evidence was submitted. StorePilot couldn't verify which version was sent.`,
+        },
+      });
+    });
+  } catch (error) {
+    console.error("[submit] could not record confirmed submission", errorKind(error));
+    throw new SubmissionCheckRequired(
+      "Shopify confirmed that evidence was submitted, but StorePilot couldn't update its records. Check the dispute in Shopify admin and sync your inbox. Don't submit again.",
+    );
+  }
+  return { submitted: true, version: draft?.version ?? null };
 }
 
-export interface SendResult {
-  submitted: boolean;
-  version: number;
+/** Recheck one dispute without writing evidence or creating another draft. */
+export async function recheckSubmission(ctx: StoreContext, disputeId: string) {
+  const row = await getWritableDispute(ctx, disputeId);
+  const confirmation = await checkSubmission(ctx, row);
+  if (!confirmation) {
+    throw new SubmissionCheckRequired(
+      "Shopify hasn't confirmed a submission. Check the dispute in Shopify admin and finish there if needed.",
+    );
+  }
+  return recordSubmitted(ctx, row, confirmation);
 }
 
 /**
@@ -357,23 +404,47 @@ export async function sendToShopify(
     throw new UserFacingError("Write a rebuttal letter before submitting.");
   }
 
+  // The request lease ends even if the reply is lost. Persist the attempt
+  // before the irreversible call so a reload, crash or expired lease cannot
+  // cause a second write. Only a definite rejection permits resubmission.
+  if (row.submissionPending) return recheckSubmission(ctx, disputeId);
   const draft = await saveEdits(ctx, disputeId, fields);
+  if (opts.submit) {
+    const claim = await prisma.dispute.updateMany({
+      where: {
+        id: row.id, shopId: ctx.shop.id, evidenceId: row.evidenceId,
+        submissionPending: false, evidenceSentOn: null, status: "NEEDS_RESPONSE", redactedAt: null,
+      },
+      data: { submissionPending: true },
+    });
+    if (!claim.count) return recheckSubmission(ctx, disputeId);
+  }
   let result: EvidenceUpdateResult;
   try {
     result = await updateDisputeEvidence(ctx.admin, row.evidenceId, evidenceUpdateInput(fields, opts.submit));
   } catch (error) {
-    // The request may have reached Shopify even though the answer never came
-    // back (timeout, dropped connection). Ask Shopify before reporting a failure.
-    if (opts.submit && (await alreadySubmittedInShopify(ctx, row))) {
-      return recordSubmitted(ctx, row, draft, "Shopify's reply was lost; a re-check showed it was submitted");
-    }
-    throw error;
+    if (!opts.submit) throw error;
+    // The mutation may have succeeded. Only re-read, never resend.
+    const confirmation = await checkSubmission(ctx, row);
+    if (confirmation) return recordSubmitted(ctx, row, confirmation);
+    console.warn("[submit] unconfirmed evidence submission", errorKind(error));
+    throw new SubmissionCheckRequired(
+      "StorePilot couldn't confirm whether the evidence was submitted. Check the dispute in your Shopify admin before trying again.",
+    );
   }
-  if (result.errors.length && opts.submit && (await alreadySubmittedInShopify(ctx, row))) {
-    // "Already submitted": an earlier attempt went through but we never heard back.
-    return recordSubmitted(ctx, row, draft, "Shopify already had evidence submitted for this dispute");
+  if (result.errors.length && (opts.submit || result.submitted)) {
+    const confirmation = await checkSubmission(ctx, row);
+    if (confirmation) return recordSubmitted(ctx, row, confirmation);
+    if (result.submitted) {
+      throw new SubmissionCheckRequired(
+        "Shopify reports that evidence was already submitted. Check the dispute in your Shopify admin before trying again.",
+      );
+    }
   }
   if (result.errors.length) {
+    if (opts.submit) {
+      await prisma.dispute.update({ where: { id: row.id }, data: { submissionPending: false } });
+    }
     await logActivity(ctx.shop.id, "error", `Shopify rejected the evidence: ${result.errors.join("; ")}`, {
       disputeId: row.id,
       actor: ctx.actor,
@@ -383,12 +454,12 @@ export async function sendToShopify(
   if (opts.submit && !result.submitted) {
     // Saved, but Shopify didn't confirm the submission: don't mark it as sent.
     await prisma.evidenceDraft.update({ where: { id: draft.id }, data: { savedToShopifyAt: new Date() } });
-    throw new UserFacingError(
+    throw new SubmissionCheckRequired(
       "Shopify saved the evidence but didn't confirm it was submitted. Check the dispute in your Shopify admin before trying again.",
     );
   }
 
-  if (opts.submit) return recordSubmitted(ctx, row, draft);
+  if (opts.submit) return recordSubmitted(ctx, row, { draft, sentOn: new Date() });
   await prisma.evidenceDraft.update({ where: { id: draft.id }, data: { savedToShopifyAt: new Date() } });
   await logActivity(ctx.shop.id, "saved", `${label(row)}: response v${draft.version} saved to Shopify (not submitted).`, {
     disputeId: row.id,
