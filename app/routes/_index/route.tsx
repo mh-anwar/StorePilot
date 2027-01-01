@@ -1,14 +1,10 @@
-import { useState } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
-import { redirect, useActionData, useLoaderData } from "react-router";
+import type { LoaderFunctionArgs, MetaFunction } from "react-router";
+import { redirect } from "react-router";
 
 import { PLANS } from "../../lib/billing/plans";
 import { pillarGuide } from "../../lib/guides";
-import { trackInstallSubmitted } from "../../lib/demo/demo.server";
-import { installSource } from "../../lib/public-site";
 import { pageMeta } from "../../lib/seo";
-import { appUrl, shopifyConfigured } from "../../shopify.server";
-import { normalizeShopDomain } from "./shop-domain";
+import { appUrl } from "../../shopify.server";
 import { PublicPage, useInstallHref, usePublicSite } from "./site-nav";
 import styles from "./styles.module.css";
 
@@ -26,25 +22,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     throw redirect(`/app?${url.searchParams.toString()}`);
   }
 
-  // Where the visitor pressed "Install" (installHref), kept for the form's submission count.
-  return { from: installSource(url.searchParams.get("from")) ?? "landing", origin: (appUrl || url.origin).replace(/\/$/, "") };
-};
-
-/**
- * The install form posts here. Whatever the merchant pasted is turned into
- * their myshopify.com domain, then Shopify's login takes over (/auth/login
- * reads ?shop= and redirects to the install screen).
- */
-export const action = async ({ request }: ActionFunctionArgs) => {
-  const form = await request.formData();
-  const raw = form.get("shop");
-  const value = typeof raw === "string" ? raw.slice(0, 200) : "";
-  if (!shopifyConfigured) return { error: "Installs are not open on this server yet.", value };
-  const result = normalizeShopDomain(value);
-  if (!result.ok) return { error: result.error, value };
-  // Counted with where the install button was (a fixed word), never the domain.
-  await trackInstallSubmitted(request, installSource(form.get("from")) ?? "landing");
-  throw redirect(`/auth/login?shop=${encodeURIComponent(result.shop)}`);
+  return { origin: (appUrl || url.origin).replace(/\/$/, "") };
 };
 
 const STEPS = [
@@ -141,95 +119,7 @@ const TOOLS = [
   },
 ];
 
-function InstallForm({ from, submitLabel }: { from: string; submitLabel: string }) {
-  const actionData = useActionData<typeof action>();
-  const [value, setValue] = useState(actionData?.value ?? "");
-  const [clientError, setClientError] = useState<string | null>(null);
-  // The server's error is about what was submitted; once the merchant edits the box it no longer applies.
-  // (The form posts natively, so each server answer is a fresh page and this starts false again.)
-  const [edited, setEdited] = useState(false);
-  const result = value.trim() ? normalizeShopDomain(value) : null;
-  const preview = result?.ok && result.shop !== value.trim().toLowerCase() ? result.shop : null;
-  const error = clientError ?? (edited ? null : actionData?.error) ?? null;
-
-  return (
-    <form
-      method="post"
-      // #install: when the server answers (no JavaScript yet), the page opens at the form and its message.
-      action="/?index#install"
-      className={styles.form}
-      noValidate
-      onSubmit={(e) => {
-        const r = normalizeShopDomain(value);
-        if (!r.ok) {
-          e.preventDefault();
-          setClientError(r.error);
-          return;
-        }
-        // Send the cleaned-up domain; the server checks it again either way.
-        const input = e.currentTarget.elements.namedItem("shop");
-        if (input instanceof HTMLInputElement) input.value = r.shop;
-      }}
-    >
-      <label htmlFor="shop" className={styles.label}>
-        Your store&apos;s Shopify address
-      </label>
-      <input
-        type="text"
-        name="shop"
-        id="shop"
-        placeholder="my-store.myshopify.com"
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        className={styles.input}
-        value={value}
-        aria-invalid={error ? true : undefined}
-        aria-describedby="shop-help"
-        onChange={(e) => {
-          setValue(e.currentTarget.value);
-          setClientError(null);
-          setEdited(true);
-        }}
-      />
-      <input type="hidden" name="from" value={from} />
-      <div id="shop-help" aria-live="polite">
-        {error ? (
-          <p className={styles.error}>{error}</p>
-        ) : preview ? (
-          <p className={styles.hint}>
-            We&apos;ll use <span className={styles.code}>{preview}</span>
-          </p>
-        ) : (
-          <p className={styles.hint}>
-            <span className={styles.code}>my-store</span>, <span className={styles.code}>my-store.myshopify.com</span>{" "}
-            or a link from your Shopify admin all work.
-          </p>
-        )}
-      </div>
-      <details className={styles.hint}>
-        <summary>Where do I find this?</summary>
-        <ul>
-          <li>
-            Open your Shopify admin and copy the address bar. It looks like{" "}
-            <span className={styles.code}>admin.shopify.com/store/my-store</span>; paste the whole thing.
-          </li>
-          <li>
-            Or, in your Shopify admin, go to Settings &gt; Domains and use the address that ends in{" "}
-            <span className={styles.code}>.myshopify.com</span>.
-          </li>
-          <li>Your own domain (like mystore.com) won&apos;t work here.</li>
-        </ul>
-      </details>
-      <button type="submit" className={styles.button}>
-        {submitLabel}
-      </button>
-    </form>
-  );
-}
-
 export default function Index() {
-  const { from } = useLoaderData<typeof loader>();
   const site = usePublicSite();
   const installHref = useInstallHref("landing");
   const plans = [PLANS.free, PLANS.growth, PLANS.pro];
@@ -380,26 +270,19 @@ export default function Index() {
           ))}
         </ol>
         {site.appStoreUrl ? (
-          <>
-            <div className={styles.ctas}>
-              <a className={styles.primary} href={site.appStoreUrl}>
-                Install from the Shopify App Store
-              </a>
-            </div>
-            {site.installsOpen ? (
-              <details className={styles.hint} style={{ maxWidth: 480, margin: "16px auto 0" }}>
-                <summary>Already installed? Log in</summary>
-                <InstallForm from={from} submitLabel="Log in" />
-              </details>
-            ) : null}
-          </>
-        ) : site.installsOpen ? (
-          <InstallForm from={from} submitLabel="Install or log in" />
+          <div className={styles.ctas}>
+            <a className={styles.primary} href={site.appStoreUrl}>
+              Install from the Shopify App Store
+            </a>
+          </div>
         ) : (
           <p className={styles.small}>
-            Installs are not open on this server yet.{site.demo ? " The demo works without a store." : ""}
+            Public installs are not open yet. For a development store, use Install app in the Shopify Dev Dashboard.
           </p>
         )}
+        <p className={styles.small}>
+          Already installed? Open <a href="https://admin.shopify.com/">Shopify admin</a> and choose Apps → StorePilot.
+        </p>
       </section>
 
     </PublicPage>

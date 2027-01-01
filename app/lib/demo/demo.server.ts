@@ -127,8 +127,6 @@ interface Registry {
   lastSweep: number;
   /** When each counted install click happened, for the per-minute cap. */
   installClicks: number[];
-  /** When each counted install form submission happened, for the same cap. */
-  installSubmits?: number[];
 }
 
 interface Visitor {
@@ -236,21 +234,6 @@ export async function demoShopIdFor(request: Request): Promise<string | null> {
   if (!id) return null;
   const shop = await prisma.shop.findUnique({ where: { domain: demoShopDomain(id) }, select: { id: true, isDemo: true } });
   return shop?.isDemo ? shop.id : null;
-}
-
-/**
- * Counts a valid install form submission from the landing page, with where
- * the visitor pressed Install and, for someone who has been in the demo, their
- * demo store (so demo visitors who go on to install can be told apart). Bots
- * are skipped and counts are capped per minute, like install clicks.
- */
-export async function trackInstallSubmitted(request: Request, from: string, now = Date.now()): Promise<void> {
-  if (isCrawler(request.headers.get("User-Agent"))) return;
-  const r = registry();
-  r.installSubmits = (r.installSubmits ?? []).filter((t) => now - t < 60_000);
-  if (r.installSubmits.length >= demoLimits.installClicksPerMinute) return;
-  r.installSubmits.push(now);
-  await track("install_submitted", { from }, await demoShopIdFor(request).catch(() => null));
 }
 
 /**
@@ -454,7 +437,6 @@ export async function resetAllDemoStores() {
   r.created = [];
   r.lastSweep = 0;
   r.installClicks = [];
-  r.installSubmits = [];
   await prisma.shop.deleteMany({ where: { isDemo: true } });
 }
 

@@ -6,7 +6,6 @@ import {
   demoTourFacts,
   resetAllDemoStores,
   simulateBankDecisions,
-  trackInstallSubmitted,
 } from "../../app/lib/demo/demo.server";
 import { draftEvidence, sendToShopify } from "../../app/lib/disputes/pack.server";
 import { draftView, latestDraft } from "../../app/lib/disputes/records.server";
@@ -133,7 +132,7 @@ it("counts install clicks and redirects to the landing page or the listing", asy
   process.env.SHOPIFY_APP_STORE_URL = "https://apps.shopify.com/storepilot";
   res = (await installLoader(args(asVisitor("/demo/install?from=somewhere")))) as Response;
   expect(res.headers.get("Location")).toBe("https://apps.shopify.com/storepilot");
-  process.env.SHOPIFY_APP_STORE_URL = "javascript:alert(1)";
+  process.env.SHOPIFY_APP_STORE_URL = "https://example.org/storepilot";
   res = (await installLoader(args(asVisitor("/demo/install")))) as Response;
   expect(res.headers.get("Location")).toBe("/?from=demo#install");
 
@@ -175,18 +174,6 @@ it("counts distinct demo visitors next to raw events, and splits each kind by so
   expect(report.bySource.demo_opened).toEqual({ guide: 1, direct: 1 });
   expect(report.bySource.demo_install_clicked).toEqual({ bar: 1, tour: 1 });
 });
-
-it("counts an install form submission with its source, joined to the visitor's demo store", async () => {
-  const ctx = await demoContext(asVisitor("/demo"));
-  await trackInstallSubmitted(asVisitor("/?index"), "demo");
-  await trackInstallSubmitted(get("/?index"), "landing");
-  await trackInstallSubmitted(get("/?index", { "User-Agent": BOT_UA }), "landing");
-  const rows = await events("install_submitted");
-  expect(rows.map((r) => [r.shopId, JSON.parse(r.meta!).from])).toEqual([
-    [ctx.shop.id, "demo"],
-    [null, "landing"],
-  ]);
-}, 60_000);
 
 it("windows the report by UTC day", async () => {
   const now = new Date("2026-12-10T12:00:00Z");

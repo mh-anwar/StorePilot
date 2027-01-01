@@ -129,7 +129,7 @@ distributed; Shopify doesn't allow Billing API charges from custom-distribution 
 | `REGISTER_WEBHOOKS` | no | `off` skips API webhook registration (if you deploy `shopify.app.toml` instead) |
 | `DEMO_MODE` | no | `off` disables `/demo`; the public pages then hide their demo links and the sitemap leaves it out |
 | `DEMO_AI` | no | `on` lets the public demo use your Anthropic key (off by default) |
-| `SHOPIFY_APP_STORE_URL` | no | The app's App Store listing (https). Once set, every public Install button goes there (the domain form stays as "Already installed? Log in") and won-dispute emails ask for a review |
+| `SHOPIFY_APP_STORE_URL` | no | Use the https://apps.shopify.com/ listing URL for public Install links. Existing merchants open Apps → StorePilot in Shopify admin |
 | `PRIVACY_CONTACT_EMAIL` | before listing | The data-request address shown on `/privacy`. Without it (or with the `example.com` placeholder) the page points to the App Store listing's support contact instead |
 | `RESEND_API_KEY` | no | Sends deadline alerts, outcome emails (won/lost), welcome emails and monthly summaries through [Resend](https://resend.com). Without it no email is sent |
 | `ALERTS_FROM_EMAIL` | with Resend | Sender address on a domain verified in Resend, e.g. `StorePilot <alerts@yourdomain.com>` |

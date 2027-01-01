@@ -146,6 +146,10 @@ describe("public pages: headings, landmarks, labels and images", () => {
     const html = await render(url);
     expect(html.length).toBeGreaterThan(500);
     expect(problems(html)).toEqual([]);
+    if (url === "/") {
+      expect(html).not.toContain('name="shop"');
+      expect(html).toContain("https://admin.shopify.com/");
+    }
   });
 });
 
