@@ -19,7 +19,7 @@ afterAll(() => {
   delete process.env.SHOPIFY_API_KEY;
 });
 
-const facts: OutcomeFacts = { currencyCode: "USD", yearCents: 52_000, yearOther: [], year: 2026, reviewUrl: null };
+const facts: OutcomeFacts = { currencyCode: "USD", yearCents: 52_000, yearOther: [], year: 2026 };
 
 const won: OutcomeItem = {
   id: "d-won",
@@ -30,7 +30,6 @@ const won: OutcomeItem = {
   currencyCode: "USD",
   finalizedOn: new Date("2026-12-08T12:00:00Z"),
   answered: true,
-  viaStorePilot: true,
   gaps: [],
 };
 const lost: OutcomeItem = {
@@ -57,19 +56,10 @@ it("a single win names the order and amount, and the year's total", () => {
   expect(text).toMatch(/turn these emails off in StorePilot settings: https:\/\//);
 });
 
-it("asks for a review only on a win and only when the App Store link is set", () => {
-  const url = "https://apps.shopify.com/storepilot";
-  expect(outcomeEmail("J", "j.myshopify.com", [won], { ...facts, reviewUrl: url }).text).toContain(`review on the Shopify App Store helps other merchants find it: ${url}`);
-  expect(outcomeEmail("J", "j.myshopify.com", [lost], { ...facts, reviewUrl: url }).text).not.toContain(url);
-});
-
-it("a win StorePilot didn't submit isn't 'with StorePilot' and gets no review ask", () => {
-  const url = "https://apps.shopify.com/storepilot";
-  const elsewhere = { ...won, viaStorePilot: false };
-  const { text } = outcomeEmail("J", "j.myshopify.com", [elsewhere], { ...facts, yearCents: 0, reviewUrl: url });
+it("does not attribute a win to StorePilot when it has no recoveries", () => {
+  const { text } = outcomeEmail("J", "j.myshopify.com", [won], { ...facts, yearCents: 0 });
   expect(text).toContain("You won $129.00 back on order #1041");
   expect(text).not.toContain("with StorePilot");
-  expect(text).not.toContain(url);
 });
 
 it("a loss says what the bank decided, what was missing and what to do next time", () => {

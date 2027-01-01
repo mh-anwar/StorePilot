@@ -197,13 +197,8 @@ describe("the one inbox banner", () => {
 describe("review request timing", () => {
   const now = new Date("2026-11-26T12:00:00Z");
   const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString();
-  const ask = (o: { won?: number; submitted?: number; reviewRequestedAt?: string | null; isDemo?: boolean }) =>
-    shouldAskForReview({ won: 0, submitted: 0, reviewRequestedAt: null, isDemo: false, ...o }, now);
-
-  it("asks after the first won dispute", () => {
-    expect(ask({})).toBe(false);
-    expect(ask({ won: 1 })).toBe(true);
-  });
+  const ask = (o: { submitted?: number; reviewRequestedAt?: string | null; isDemo?: boolean }) =>
+    shouldAskForReview({ submitted: 0, reviewRequestedAt: null, isDemo: false, ...o }, now);
 
   it("asks after the second submitted response, not the first", () => {
     expect(ask({ submitted: 1 })).toBe(false);
@@ -211,12 +206,12 @@ describe("review request timing", () => {
   });
 
   it("never asks in the demo", () => {
-    expect(ask({ won: 3, submitted: 5, isDemo: true })).toBe(false);
+    expect(ask({ submitted: 5, isDemo: true })).toBe(false);
   });
 
   it(`asks at most every ${REVIEW_INTERVAL_DAYS} days`, () => {
     expect(ask({ submitted: 2, reviewRequestedAt: daysAgo(30) })).toBe(false);
-    expect(ask({ won: 1, reviewRequestedAt: daysAgo(REVIEW_INTERVAL_DAYS - 1) })).toBe(false);
+    expect(ask({ submitted: 2, reviewRequestedAt: daysAgo(REVIEW_INTERVAL_DAYS - 1) })).toBe(false);
     expect(ask({ submitted: 2, reviewRequestedAt: daysAgo(REVIEW_INTERVAL_DAYS) })).toBe(true);
   });
 });

@@ -199,19 +199,18 @@ export function inboxBanner(s: InboxBannerInput): InboxBannerKind | null {
   return null;
 }
 
-// App Store reviews. We ask once StorePilot has visibly done its job: the
-// first dispute won, or a second response submitted, whichever comes first.
+// Ask after two submissions regardless of how the bank decides.
 // Never before, never in the demo, and at most once every 90 days.
 // Shopify's own modal does the asking and applies its own rate limits; we never
 // gate features on a review or offer anything for one.
 export const REVIEW_INTERVAL_DAYS = 90;
 
 export function shouldAskForReview(
-  input: { won: number; submitted?: number; reviewRequestedAt: string | null; isDemo: boolean },
+  input: { submitted: number; reviewRequestedAt: string | null; isDemo: boolean },
   now = new Date(),
 ): boolean {
   if (input.isDemo) return false;
-  if (input.won < 1 && (input.submitted ?? 0) < 2) return false;
+  if (input.submitted < 2) return false;
   if (!input.reviewRequestedAt) return true;
   const since = (now.getTime() - new Date(input.reviewRequestedAt).getTime()) / 86_400_000;
   return since >= REVIEW_INTERVAL_DAYS;

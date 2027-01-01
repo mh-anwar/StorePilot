@@ -1,5 +1,5 @@
 // Hourly reconciliation. Outcomes (won, lost) only reach us by webhook, and a
-// missed webhook would leave stats, "money recovered" and the review prompt
+// missed webhook would leave stats and recovered amounts
 // wrong for good. Once an hour, re-read every dispute we still think is open
 // or under review, for every installed (non-demo) shop, and apply any change
 // through recordDispute, the same path a webhook takes.
