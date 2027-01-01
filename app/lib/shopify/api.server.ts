@@ -120,9 +120,16 @@ export async function updateDisputeEvidence(
   const evidence = result?.disputeEvidence;
   // Shopify can omit the evidence on a rejection. Keep the field errors, but
   // never treat an empty reply or a different evidence form as a successful save.
+  // A malformed or unrelated form cannot establish rejection, even alongside
+  // field errors. Let the caller reconcile without releasing the submit lock.
+  if (evidence != null && (evidence.id !== evidenceId || typeof evidence.submitted !== "boolean")) {
+    throw new UserFacingError(
+      "Shopify didn't confirm the evidence update. Check the dispute in your Shopify admin before trying again.",
+    );
+  }
   if (Array.isArray(result?.userErrors) && result.userErrors.length) {
     return {
-      submitted: evidence?.id === evidenceId && evidence.submitted === true,
+      submitted: evidence?.submitted === true,
       errors: result.userErrors.map((e) =>
         e.field?.length ? `${e.field.join(".")}: ${e.message}` : e.message,
       ),
@@ -130,8 +137,7 @@ export async function updateDisputeEvidence(
   }
   if (
     !Array.isArray(result?.userErrors) ||
-    evidence?.id !== evidenceId ||
-    typeof evidence.submitted !== "boolean" ||
+    !evidence ||
     (evidence.submitted && input.submitEvidence !== true)
   ) {
     throw new UserFacingError(
