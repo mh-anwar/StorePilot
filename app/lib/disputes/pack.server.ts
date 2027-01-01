@@ -339,7 +339,7 @@ async function recordSubmitted(ctx: StoreContext, row: Dispute, confirmation: Su
     await prisma.$transaction(async (tx) => {
       // A webhook can win the race while the mutation is in flight. Keep
       // Shopify's timestamp and never reopen a dispute the bank has decided.
-      await tx.dispute.updateMany({ where: { ...where, evidenceSentOn: null }, data: { evidenceSentOn: sentOn } });
+      await tx.dispute.updateMany({ where: { ...where, evidenceSentOn: null }, data: { evidenceSentOn: sentOn, submissionPending: false } });
       await tx.dispute.updateMany({
         where: { ...where, status: { in: ["NEEDS_RESPONSE", "UNDER_REVIEW"] }, finalizedOn: null },
         data: draft
@@ -379,7 +379,7 @@ export async function recheckSubmission(ctx: StoreContext, disputeId: string) {
   const confirmation = await checkSubmission(ctx, row);
   if (!confirmation) {
     throw new SubmissionCheckRequired(
-      "Shopify hasn't confirmed a submission. Check the dispute in your Shopify admin before trying again.",
+      "Shopify hasn't confirmed a submission. Check the dispute in Shopify admin and finish there if needed.",
     );
   }
   return recordSubmitted(ctx, row, confirmation);
@@ -404,7 +404,21 @@ export async function sendToShopify(
     throw new UserFacingError("Write a rebuttal letter before submitting.");
   }
 
+  // The request lease ends even if the reply is lost. Persist the attempt
+  // before the irreversible call so a reload, crash or expired lease cannot
+  // cause a second write. Only a definite rejection permits resubmission.
+  if (row.submissionPending) return recheckSubmission(ctx, disputeId);
   const draft = await saveEdits(ctx, disputeId, fields);
+  if (opts.submit) {
+    const claim = await prisma.dispute.updateMany({
+      where: {
+        id: row.id, shopId: ctx.shop.id, evidenceId: row.evidenceId,
+        submissionPending: false, evidenceSentOn: null, status: "NEEDS_RESPONSE", redactedAt: null,
+      },
+      data: { submissionPending: true },
+    });
+    if (!claim.count) return recheckSubmission(ctx, disputeId);
+  }
   let result: EvidenceUpdateResult;
   try {
     result = await updateDisputeEvidence(ctx.admin, row.evidenceId, evidenceUpdateInput(fields, opts.submit));
@@ -428,6 +442,9 @@ export async function sendToShopify(
     }
   }
   if (result.errors.length) {
+    if (opts.submit) {
+      await prisma.dispute.update({ where: { id: row.id }, data: { submissionPending: false } });
+    }
     await logActivity(ctx.shop.id, "error", `Shopify rejected the evidence: ${result.errors.join("; ")}`, {
       disputeId: row.id,
       actor: ctx.actor,

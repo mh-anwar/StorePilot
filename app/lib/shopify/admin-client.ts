@@ -18,6 +18,7 @@ export class AdminApiError extends Error {
 /** Per-call options. `apiVersion` overrides the app's version for this one request ("2027-01"). */
 export interface AdminCallOptions {
   apiVersion?: string;
+  retryThrottled?: boolean;
 }
 
 export interface AdminClient {
@@ -77,7 +78,7 @@ export function fromShopifyAdmin(
         try {
           return await once<T>(query, variables, options);
         } catch (error) {
-          if (attempt >= THROTTLE_DELAYS_MS.length || !isThrottled(error)) throw error;
+          if (options?.retryThrottled === false || attempt >= THROTTLE_DELAYS_MS.length || !isThrottled(error)) throw error;
           await sleep(THROTTLE_DELAYS_MS[attempt]);
         }
       }

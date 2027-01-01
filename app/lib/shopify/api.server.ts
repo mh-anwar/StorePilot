@@ -115,7 +115,7 @@ export async function updateDisputeEvidence(
       disputeEvidence: { id: string; submitted: boolean } | null;
       userErrors: Array<{ field: string[] | null; message: string }>;
     } | null;
-  }>(DISPUTE_EVIDENCE_UPDATE, { id: evidenceId, input });
+  }>(DISPUTE_EVIDENCE_UPDATE, { id: evidenceId, input }, { retryThrottled: input.submitEvidence !== true });
   const result = data?.disputeEvidenceUpdate;
   const evidence = result?.disputeEvidence;
   // Shopify can omit the evidence on a rejection. Keep the field errors, but

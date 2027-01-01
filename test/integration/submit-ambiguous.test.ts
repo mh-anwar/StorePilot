@@ -74,19 +74,19 @@ it("never credits a revised letter when the first version already reached Shopif
   await expect(
     sendToShopify({ ...ctx, admin: lostReplyAdmin(ctx, { failReRead: true }) }, d.id, { uncategorizedText: "Letter" }, { submit: true }),
   ).rejects.toThrow();
-  // Retry: Shopify answers with a userError, StorePilot asks and finds it submitted.
+  // A retry from a fresh tab may only read the status, never rewrite the evidence.
   const r = await detailAction(ctx, d.id, post({ intent: "submit", uncategorizedText: "Revised letter" }));
   expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/couldn't verify which version/) });
   expect(ctx.admin.evidence.get(d.evidenceId!)?.input.uncategorizedText).toBe("Letter");
   const page = await detailLoader(ctx, d.id);
   expect(page.dispute.status).toBe("UNDER_REVIEW");
   expect(page.editable).toBe(false);
-  expect(page.drafts[0].fields.uncategorizedText).toBe("Revised letter");
+  expect(page.drafts[0].fields.uncategorizedText).toBe("Letter");
   expect(page.versions.every((v) => !v.submittedAt && !v.savedToShopifyAt)).toBe(true);
   expect(page.activity.some((a) => a.kind === "submitted")).toBe(false);
   const again = await detailAction(ctx, d.id, post({ intent: "submit", uncategorizedText: "Try again" }));
   expect(again).toMatchObject({ ok: false, error: expect.stringMatching(/already submitted/) });
-  expect(ctx.admin.calls.filter((c) => c.operation === "StorePilotEvidenceUpdate")).toHaveLength(2);
+  expect(ctx.admin.calls.filter((c) => c.operation === "StorePilotEvidenceUpdate")).toHaveLength(1);
 });
 
 it("a plain rejection (dispute not submitted in Shopify) still fails", async () => {
