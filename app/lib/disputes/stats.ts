@@ -6,6 +6,8 @@
 import { addOther, isShopCurrency, moneyWithOthers, type CurrencyAmount } from "./money";
 
 export interface OutcomeRow {
+  /** The merchant's call (FIGHT | ACCEPT); an accepted loss isn't "didn't answer". */
+  decision?: string | null;
   status: string;
   reason: string;
   amountCents: number;
@@ -72,7 +74,7 @@ function add(b: OutcomeBucket, r: OutcomeRow, currency: string) {
     else addOther(b.recoveredOther, r.currencyCode ?? "", r.amountCents);
   } else if (r.status === "LOST") {
     if (answered) b.lost++;
-    else b.unanswered++;
+    else if (r.decision !== "ACCEPT") b.unanswered++;
     if (isShopCurrency(r.currencyCode, currency)) b.lostCents += r.amountCents;
     else addOther(b.lostOther, r.currencyCode ?? "", r.amountCents);
   }
@@ -146,8 +148,6 @@ export const BENCHMARK_MIN_SHOPS = 5;
 export const BENCHMARK_MIN_DECIDED = 20;
 
 export interface HistoryRow extends OutcomeRow {
-  /** The merchant's call (FIGHT | ACCEPT); an accepted loss isn't "didn't answer". */
-  decision?: string | null;
   /** The stored assessment's checklist (only key, label, status are read). */
   checklist?: Array<{ key: string; label: string; status: string }> | null;
 }

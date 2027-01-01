@@ -80,10 +80,12 @@ it("leaves disputes nobody answered out of won, lost and the win rate, like the 
   const rows = [
     row({ reason: "FRAUDULENT", status: "WON", finalizedOn: "2026-12-02T00:00:00Z" }),
     row({ reason: "FRAUDULENT", status: "WON", finalizedOn: "2026-12-02T00:00:00Z" }),
+    // Shopify closes a deliberately accepted dispute as LOST too.
+    row({ status: "LOST", decision: "ACCEPT", evidenceSentOn: null, finalizedOn: "2026-12-02T00:00:00Z" }),
     ...Array.from({ length: 6 }, () => row({ reason: "FRAUDULENT", status: "LOST", evidenceSentOn: null, finalizedOn: "2026-12-02T00:00:00Z" })),
   ];
   const [fraud] = outcomesByReason(rows);
-  expect(fraud).toMatchObject({ total: 8, won: 2, lost: 0, unanswered: 6, winRate: 100 });
+  expect(fraud).toMatchObject({ total: 9, won: 2, lost: 0, unanswered: 6, lostCents: 7000, winRate: 100 });
   expect(reasonHistory(rows, "FRAUDULENT").winRate).toBe(fraud.winRate);
   expect(outcomesByMonth(rows, 1, now)[0]).toMatchObject({ won: 2, lost: 0, unanswered: 6, winRate: 100 });
 });
