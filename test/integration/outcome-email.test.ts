@@ -100,7 +100,7 @@ describe("outcome emails", () => {
     expect(mail.subject).toBe("Dispute results: $129.00 won back, 1 dispute lost");
     expect(mail.text).toContain("You won $129.00 back on order #1041");
     expect(mail.text).toMatch(/Recovered with StorePilot in \d{4} so far: \$129\.00\./);
-    expect(mail.text).toContain("https://apps.shopify.com/storepilot");
+    expect(mail.text).not.toContain("https://apps.shopify.com/storepilot");
     expect(mail.text).toContain("Weak or missing in the evidence: Delivery confirmation (missing), Refund policy (weak).");
     expect(mail.text).toMatch(/Next time: Ship with tracking/);
     expect(mail.text).toMatch(/turn these emails off in StorePilot settings: https:\/\/.*\/settings/);

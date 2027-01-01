@@ -26,8 +26,7 @@ Done in this pass:
 - Listing copy in [`APP_STORE_LISTING.md`](APP_STORE_LISTING.md), checked against
   Shopify's field limits by a unit test so it can't silently go over.
 - Name carries the main keyword: "StorePilot Chargeback Defense".
-- Review request through App Bridge after the first won dispute (the moment the
-  app has visibly paid for itself).
+- Review request through App Bridge after two submitted responses, regardless of outcome.
 
 Next:
 1. **Submit for review** with the checklist at the bottom of the listing doc. Use
@@ -41,7 +40,7 @@ Next:
    performance bar (LCP/CLS/INP in the admin) and the install count threshold.
    Track it from day one; the badge lifts ranking and click-through.
 4. **First 10 reviews**: personally onboard the first stores (see section 4) and
-   ask once they've won a dispute. Never offer anything for a review (against
+   invite honest feedback regardless of outcome. Never offer anything for a review (against
    Shopify's rules).
 5. **Screenshots**: re-export at 1600x900 from the embedded app, with captions
    that state outcomes ("Every dispute, sorted by deadline").
@@ -141,10 +140,10 @@ on a paid plan, 10+ reviews averaging 4.5 or higher.
   left, one digest per store, never twice per stage, retried on failure. Resend
   as the provider; settings switch and address; `/cron/deadlines` for outside
   schedulers. Fixes the Growth plan advertising "deadline alerts" that Free also had.
-- **App Store review request** via App Bridge after the first won dispute, at most
+- **App Store review request** via App Bridge after two submissions, at most
   every 90 days.
 - **Landing page** rewritten: problem, four-step flow with a screenshot, pricing
-  from the plan definitions, FAQ, install form, meta and Open Graph tags.
+  from the plan definitions, FAQ, install links, meta and Open Graph tags.
 - **App Store listing copy** in the repo, with a test that keeps it inside the
   field limits and in step with plan prices.
 - **Upgrade prompt** on the dispute page when the month's packs are used up, with
