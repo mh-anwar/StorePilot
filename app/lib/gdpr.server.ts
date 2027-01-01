@@ -286,9 +286,11 @@ export async function handleShopRedact(shopDomain: string, delivery: ComplianceD
   }
   await prisma.session.deleteMany({ where: { shop: shopDomain } });
   await prisma.gdprRequest.deleteMany({ where: { shopDomain } });
-  await prisma.gdprRequest.create({
+  // Keep the completion count without recreating a link to the erased shop.
+  // A repeated delivery for an absent shop needs no new receipt.
+  if (shop) await prisma.gdprRequest.create({
     data: {
-      shopDomain,
+      shopDomain: "",
       topic: "shop/redact",
       payload: "{}",
       status: "completed",
