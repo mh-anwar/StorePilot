@@ -144,6 +144,8 @@ describe("privacy webhooks", () => {
     expect(await prisma.evidenceDraft.count()).toBe(0);
     expect(await prisma.session.count()).toBe(0);
     expect(await prisma.job.findMany({ select: { kind: true } })).toEqual([{ kind: "reconcile" }]);
+    await handleCompliance("shop/redact", ctx.shop.domain, { shop_domain: ctx.shop.domain });
+    expect(await prisma.gdprRequest.count({ where: { shopDomain: ctx.shop.domain } })).toBe(0);
     expect(await prisma.gdprRequest.count({ where: { topic: "shop/redact" } })).toBe(1);
   });
 
