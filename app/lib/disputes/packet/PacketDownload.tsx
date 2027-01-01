@@ -114,14 +114,14 @@ export function PacketDownload({ href, editable = true }: { href: string; editab
           ? "A copy of the evidence for your records."
           : showAttach
             ? "Attaching saves the PDF with your evidence in Shopify. Nothing goes to the bank until you submit."
-            : "Upload it in Shopify's dispute page as a supporting document, before you submit."}
+            : (status?.reason ?? "Upload it in Shopify's dispute page as a supporting document, before you submit.")}
       </s-text>
       {error ? <s-text tone="critical">{`The packet didn't download. ${error}`}</s-text> : null}
       {attachResult ? (
         attachResult.ok ? (
           <s-text tone="success">{attachResult.message}</s-text>
         ) : (
-          <s-text tone="critical">{`The packet wasn't attached. ${attachResult.error}`}</s-text>
+          <s-text tone="critical">{attachResult.error}</s-text>
         )
       ) : null}
     </s-stack>
