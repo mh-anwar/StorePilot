@@ -12,11 +12,10 @@ import {
 import { demoEnabled } from "./lib/demo/visitor";
 import { errorMessage } from "./lib/error-page";
 import { appStoreUrl, type PublicSite } from "./lib/public-site";
-import { shopifyConfigured } from "./shopify.server";
 
 /** Server facts the public pages' buttons depend on (lib/public-site.ts). Environment only, no database. */
 export const loader = () => {
-  const site: PublicSite = { demo: demoEnabled(), installsOpen: shopifyConfigured, appStoreUrl: appStoreUrl() };
+  const site: PublicSite = { demo: demoEnabled(), appStoreUrl: appStoreUrl() };
   return { site };
 };
 
