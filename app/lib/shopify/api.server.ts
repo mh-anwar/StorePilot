@@ -3,6 +3,7 @@
 // swap in MockShopifyAdmin without touching this file.
 
 import type { AdminClient } from "./admin-client";
+import { UserFacingError } from "../errors";
 import {
   DISPUTE_EVIDENCE_UPDATE,
   DISPUTE_QUERY,
@@ -113,13 +114,29 @@ export async function updateDisputeEvidence(
     disputeEvidenceUpdate: {
       disputeEvidence: { id: string; submitted: boolean } | null;
       userErrors: Array<{ field: string[] | null; message: string }>;
-    };
+    } | null;
   }>(DISPUTE_EVIDENCE_UPDATE, { id: evidenceId, input });
-  const result = data.disputeEvidenceUpdate;
-  return {
-    submitted: Boolean(result.disputeEvidence?.submitted),
-    errors: result.userErrors.map((e) =>
-      e.field?.length ? `${e.field.join(".")}: ${e.message}` : e.message,
-    ),
-  };
+  const result = data?.disputeEvidenceUpdate;
+  const evidence = result?.disputeEvidence;
+  // Shopify can omit the evidence on a rejection. Keep the field errors, but
+  // never treat an empty reply or a different evidence form as a successful save.
+  if (Array.isArray(result?.userErrors) && result.userErrors.length) {
+    return {
+      submitted: evidence?.id === evidenceId && evidence.submitted === true,
+      errors: result.userErrors.map((e) =>
+        e.field?.length ? `${e.field.join(".")}: ${e.message}` : e.message,
+      ),
+    };
+  }
+  if (
+    !Array.isArray(result?.userErrors) ||
+    evidence?.id !== evidenceId ||
+    typeof evidence.submitted !== "boolean" ||
+    (evidence.submitted && input.submitEvidence !== true)
+  ) {
+    throw new UserFacingError(
+      "Shopify didn't confirm the evidence update. Check the dispute in your Shopify admin before trying again.",
+    );
+  }
+  return { submitted: evidence.submitted, errors: [] };
 }
