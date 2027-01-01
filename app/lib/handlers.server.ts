@@ -75,7 +75,6 @@ export async function inboxLoader(ctx: StoreContext, request: Request) {
     /** The "Answer this one first" card; null when nothing open can still be answered. */
     firstDispute,
     askForReview: shouldAskForReview({
-      won: stats.won,
       submitted,
       reviewRequestedAt: ctx.shop.reviewRequestedAt?.toISOString() ?? null,
       isDemo: ctx.isDemo,

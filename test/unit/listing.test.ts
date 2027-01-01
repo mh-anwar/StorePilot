@@ -44,9 +44,9 @@ describe("App Store listing copy", () => {
     for (const t of terms) expect(t.length, t).toBeLessThanOrEqual(20);
   });
 
-  it("keeps prices out of the name, subtitle and introduction", () => {
-    for (const name of ["name", "subtitle", "introduction"]) {
-      expect(block(name)).not.toMatch(/\$|free|price/i);
+  it("keeps prices out of the name, subtitle, introduction, details and features", () => {
+    for (const name of ["name", "subtitle", "introduction", "details", "features"]) {
+      expect(block(name)).not.toMatch(/\$|\bfree\b|pric(?:e|ing)|cut of recoveries/i);
     }
   });
 

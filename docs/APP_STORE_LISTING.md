@@ -26,13 +26,13 @@ Answer Shopify Payments chargebacks with evidence, fast
 ## App introduction
 
 <!-- listing:introduction max=100 -->
-Evidence packs and drafted responses for every dispute. You review and submit. No cut of recoveries.
+Review evidence and edit drafted responses to Shopify Payments disputes before you submit.
 <!-- /listing -->
 
 ## App details
 
 <!-- listing:details max=500 -->
-Most small stores lose chargebacks because nobody answers in time. The evidence sits on five admin pages and the deadline is short. StorePilot gathers it for you in one click: payment checks, tracking and delivery scans, refunds, the customer's past orders and your policies. It tells you whether the dispute is worth fighting and drafts a response written for that reason code. You add your own notes, edit anything and press submit. Flat monthly price, so you keep what you win.
+StorePilot brings available payment checks, tracking events, refunds, past orders and policies together for each dispute. It tells you whether the dispute is worth fighting and drafts a response written for that reason code. You add your own notes, edit anything and press submit.
 <!-- /listing -->
 
 ## Feature list
@@ -40,7 +40,7 @@ Most small stores lose chargebacks because nobody answers in time. The evidence 
 <!-- listing:features max=80 each -->
 - Evidence pack built from your Shopify data in one click
 - Fight-or-accept recommendation with the reasons spelled out
-- Response drafted for the dispute's reason code, plus every bank field
+- Review and edit a response drafted for the dispute reason
 - Nothing goes to the bank until you review it and press submit
 - Deadline alerts by email, and a dashboard of money recovered
 <!-- /listing -->
@@ -65,7 +65,7 @@ Most small stores lose chargebacks because nobody answers in time. The evidence 
 | Plan | Price | Bullets |
 |---|---|---|
 | Free | Free | 3 evidence packs a month · Fight-or-accept recommendation · Template drafts, plus one free draft written by Claude · Email when a dispute arrives and 1 day before its deadline |
-| Growth | $29/month, 7-day trial | 30 evidence packs a month · Claude drafts your responses (template if Claude is unavailable) · One win over $29 a month covers it · Email when a dispute arrives and 7, 3 and 1 day before its deadline |
+| Growth | $29/month, 7-day trial | 30 evidence packs a month · Claude drafts your responses (template if Claude is unavailable) · Email when a dispute arrives and 7, 3 and 1 day before its deadline |
 | Pro | $79/month, 7-day trial | Unlimited evidence packs · Claude drafts with a stronger model (template if Claude is unavailable) · Drafted the moment a dispute arrives · Email when a dispute arrives and 7, 3 and 1 day before its deadline |
 
 Keep these in step with `app/lib/billing/plans.ts` (`test/unit/listing.test.ts` checks the prices,
@@ -129,6 +129,19 @@ bar) come from `pnpm walkthrough` and aren't meant for the listing.
 - FAQ for the listing: reuse the questions on the landing page (`app/routes/_index/route.tsx`).
 
 ## Review checklist before submitting
+
+Follow the [App Store requirements](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements).
+Use a regular app listing. Specify English and Shopify Payments availability,
+confirm the unique name and matching dashboard name, and leave the Online Store
+sales channel optional. Keep pricing in the pricing section alone.
+
+- [ ] Record an English walkthrough of installation, review, submission on invented data,
+      settings and billing. Include reviewer steps, working test access if required,
+      a monitored support address and an emergency developer contact.
+- [ ] Verify email delivery and AI availability before listing these features.
+      Check all screenshots for pricing, testimonials and unsupported claims.
+- [ ] Check protected data approval, HTTPS, enforced outbound IP allowlist and all
+      webhook subscriptions. Verify token renewal and reopening inside Shopify admin.
 
 - [ ] Install from the listing on a fresh development store: the setup guide shows,
       disputes import, Settings opens. No full-page redirects outside the admin.

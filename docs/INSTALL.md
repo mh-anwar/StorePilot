@@ -1,7 +1,7 @@
 # Installing StorePilot on your store
 
-About 15 minutes, no command line needed. You'll do three things: create the app
-in Shopify's Dev Dashboard, deploy this repo to Render, and click Install.
+Start on a development store. The dashboard path below tests installation without a CLI.
+Public distribution also needs the access approvals, webhook configuration and review checks below.
 
 **You need**
 
@@ -24,17 +24,23 @@ in Shopify's Dev Dashboard, deploy this repo to Render, and click Install.
 ## 2. Deploy the server
 
 Click **[Deploy to Render](https://render.com/deploy?repo=https://github.com/mh-anwar/StorePilot)**.
-Render reads `render.yaml` and asks for three values:
+Render reads `render.yaml` and has five manual settings:
 
 | Render asks for | Paste |
 |---|---|
 | `SHOPIFY_API_KEY` | the **Client ID** |
 | `SHOPIFY_API_SECRET` | the **Client secret** |
-| `ANTHROPIC_API_KEY` | your Anthropic key, or leave it empty |
+| `ANTHROPIC_API_KEY` | Optional for testing. Leave empty for template drafts |
+| `RESEND_API_KEY` | Optional for testing. Leave empty to prevent email |
+| `ALERTS_FROM_EMAIL` | With Resend, a sender on a verified domain. Otherwise leave empty |
+
+If Render requires all five fields, remove unused optional keys from your own
+blueprint before applying. Configure and verify email and AI before advertising
+these features to merchants.
 
 Click **Apply**. The first build takes 3-5 minutes. When it's live, Render shows the
 service URL, something like `https://storepilot-ab12.onrender.com`. Open
-`<that URL>/healthz`: it should say `{"ok":true}`. You don't have to tell the app its
+`<that URL>/healthz`: expect HTTP 200 and `"ok":true` alongside queue and alert counts. You don't have to tell the app its
 own URL; it reads it from Render (`RENDER_EXTERNAL_URL`).
 
 You can also open `<that URL>/demo` now to try the whole product on a fake store.
@@ -52,6 +58,10 @@ Back in the Dev Dashboard, open the app → **Versions** → **Create version** 
 | Redirect URLs (if shown) | `https://<your-render-url>/auth/callback` |
 | Compliance webhooks (if shown) | `https://<your-render-url>/webhooks/compliance` for all three |
 
+For a public app, configure and enforce the [Admin API IP allowlist](https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements#configure-and-enforce-an-ip-allowlist)
+with the service's outbound addresses in the Dev Dashboard. Check that your host
+provides stable outbound addresses for every instance before enabling enforcement.
+
 Select **Release**.
 
 ## 4. Install
@@ -67,15 +77,17 @@ On that first load StorePilot:
 3. reads your store name and published refund/shipping policies,
 4. imports every Shopify Payments dispute on the store.
 
-That's it. New disputes appear in the inbox as Shopify opens them.
+Check Settings and compare the inbox with Shopify. The initial import can fail
+without blocking installation. Check the install logs and use **Sync from Shopify**
+if needed. Confirm webhook registrations separately. A working health check only
+proves the server and database respond.
 
 ---
 
 ## Things Shopify asks of apps that read customer data
 
 **Protected customer data.** Evidence packs include the customer's name, email and
-shipping address, which Shopify treats as protected customer data. On development
-stores this works straight away. Before installing on a live store, go to the app's
+shipping address, which Shopify treats as protected customer data. Configure the required fields for development stores too. Before installing on a live store, go to the app's
 **API access** page in the Dev Dashboard, request access to protected customer data
 (name, email, address) and give the reason "Building dispute evidence for the
 merchant's own chargebacks". StorePilot only stores this inside the dispute's
@@ -194,15 +206,31 @@ a volume at `/data`, port 3000, and HTTPS in front of it.
 
 **Shopify CLI (for App Store submission or local development).**
 
+Install [Shopify CLI](https://shopify.dev/docs/api/shopify-cli) separately.
+Use Node 22.12 or newer and the pnpm version in package.json. For local
+development, use a separate development app and copy .env.example to .env,
+setting the development credentials and a local SQLite URL.
+
 ```bash
-pnpm install
-pnpm shopify app config link   # pick or create the app; fills client_id in shopify.app.toml
-pnpm shopify app deploy        # pushes scopes, app URL, webhooks and compliance webhooks
-pnpm dev                       # local dev through a Cloudflare tunnel, with hot reload
+pnpm install --frozen-lockfile
+pnpm run setup
 ```
 
-When `shopify.app.toml` is deployed this way you can set `REGISTER_WEBHOOKS=off`;
-leaving it on is harmless (the handlers are idempotent).
+In a private configuration copy, set `client_id` to the selected app's Client ID
+and replace both example.com URLs with the service URL and its /auth/callback.
+Keep the scopes and all webhook subscriptions in shopify.app.toml.
+[App config link](https://shopify.dev/docs/api/shopify-cli/app/app-config-link)
+can replace the file with dashboard settings. If you use it, compare against
+the original before continuing. Never put a client secret in TOML.
+
+Use `pnpm dev` only with the development app. For a release, verify the
+production app identity, URLs, scopes and compliance topics before running
+`pnpm shopify app deploy` with that configuration. This releases Shopify
+configuration separately from the web server. Once app-specific subscriptions
+are deployed, set `REGISTER_WEBHOOKS=off` on that server to avoid duplicate
+registrations. Check all three [privacy topics](https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance)
+before onboarding. For a customer data request, download the export in Settings
+and deliver it securely to the merchant within 30 days. Exports expire.
 
 ## Troubleshooting
 

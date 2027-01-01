@@ -257,13 +257,16 @@ describe("review request timing", () => {
 
   it("asks after the second submitted response even with nothing won", async () => {
     const ctx = await store();
-    // The fixtures include a won dispute; take the win away to test submissions alone.
+    // An imported win alone should never trigger a review request.
+    expect((await inbox(ctx)).askForReview).toBe(false);
     await prisma.dispute.updateMany({ where: { shopId: ctx.shop.id, status: "WON" }, data: { status: "LOST" } });
     expect((await inbox(ctx)).askForReview).toBe(false);
     await submittedOn(ctx, 908);
     expect((await inbox(ctx)).askForReview).toBe(false);
     await submittedOn(ctx, 902);
     expect((await inbox(ctx)).askForReview).toBe(true);
+    expect(await inboxAction(ctx, post({ intent: "review_requested" }))).toMatchObject({ ok: true });
+    expect((await inbox(ctx)).askForReview).toBe(false);
   });
 
   it("counts only this store's submissions", async () => {

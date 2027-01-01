@@ -1,6 +1,6 @@
-// Anonymous funnel counts for the public demo and the install form: did people
-// open the demo, submit a response, click through to install, and submit the
-// install form? One row per event, holding only the
+// Anonymous funnel counts for the public demo: did people open it, submit a
+// response and click through to install? install_submitted only has old rows,
+// from a form the landing page no longer has. One row per event, holding only the
 // kind, the time, the demo shop's row id where there is one, and a few
 // allow-listed words of context. No IPs, user agents, cookies or anything a
 // visitor typed. Counting must never break the page, so failures are logged

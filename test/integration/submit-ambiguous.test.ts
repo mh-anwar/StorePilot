@@ -247,3 +247,23 @@ it("keeps the status check available when Shopify reports a prior submission but
   expect(page.drafts[0].submittedAt).toBeNull();
   expect(page.dispute.evidenceSentOn).toBeNull();
 });
+
+it("keeps a contradictory rejection read-only across another submit", async () => {
+  const { ctx, d } = await openDispute();
+  let writes = 0;
+  const admin: AdminClient = {
+    graphql: async <T,>(query: string, variables?: Record<string, unknown>) => {
+      if (!query.includes("disputeEvidenceUpdate")) return ctx.admin.graphql<T>(query, variables);
+      writes++;
+      return { disputeEvidenceUpdate: {
+        disputeEvidence: { id: "another-form", submitted: true },
+        userErrors: [{ field: null, message: "Already submitted" }],
+      } } as T;
+    },
+  };
+  for (const letter of ["First", "Edited"]) {
+    const result = await detailAction({ ...ctx, admin }, d.id, post({ intent: "submit", uncategorizedText: letter }));
+    expect(result).toMatchObject({ ok: false, code: "check_submission" });
+  }
+  expect(writes).toBe(1);
+});

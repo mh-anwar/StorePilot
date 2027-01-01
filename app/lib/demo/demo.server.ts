@@ -127,7 +127,6 @@ interface Registry {
   lastSweep: number;
   /** When each counted install click happened, for the per-minute cap. */
   installClicks: number[];
-  /** When each counted install form submission happened, for the same cap. */
 }
 
 interface Visitor {

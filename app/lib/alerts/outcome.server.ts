@@ -3,10 +3,9 @@
 // Banks decide a dispute 60 to 75 days after the response goes in, long after
 // the merchant stopped looking. Sync only logs the result in the activity
 // feed, so without this email the merchant never hears that money came back
-// (or didn't). A win says how much came back and the total for the year, and
-// asks for a review when SHOPIFY_APP_STORE_URL is set. A loss says plainly what
-// the bank decided, which evidence was weak or missing (from the stored
-// assessment), and one thing that helps next time. It never blames anyone.
+// (or didn't). A win says how much came back and the total for the year.
+// A loss explains the decision and identifies weak or missing evidence.
+// It suggests one action for next time without blaming the merchant.
 //
 // Sent by the hourly email run (scheduler.server.ts) under its lease, on every
 // plan, to installed non-demo shops with at least one email switch on (like
@@ -56,12 +55,6 @@ export interface OutcomeItem {
   /** Whether a response reached the bank (Dispute.evidenceSentOn). */
   answered: boolean;
   /**
-   * A win StorePilot had a hand in: one of its drafts was submitted to the bank.
-   * Only these count toward "Recovered with StorePilot" and the review ask; a
-   * response sent in Shopify admin (or before install) is just a win.
-   */
-  viaStorePilot?: boolean;
-  /**
    * The merchant chose not to fight it (Dispute.decision ACCEPT) and sent nothing.
    * Not "nobody answered": accepting is a fair choice, so no prevention tip either.
    */
@@ -78,8 +71,6 @@ export interface OutcomeFacts {
   year: number;
   /** The shop's time zone for "decided Jul 5, 2026"; null = UTC. */
   zone?: string | null;
-  /** App Store listing, for the review line. Left out when not set. */
-  reviewUrl: string | null;
 }
 
 /** What helps next time, per evidence item key. Phrased as a habit, never as a fault. */
@@ -164,16 +155,9 @@ export function outcomeEmail(shopName: string, shopDomain: string, items: Outcom
         `  ${disputeUrl(shopDomain, d.id)}`,
       );
     }
-    // Only wins StorePilot submitted are "with StorePilot", and only those earn a review ask.
     if (f.yearCents > 0 || f.yearOther.length) {
       const yearTotal = moneyWithOthers(f.yearCents, f.currencyCode, f.yearOther);
       lines.push("", `Recovered with StorePilot in ${f.year} so far: ${yearTotal}.`);
-    }
-    if (f.reviewUrl && won.some((d) => d.viaStorePilot)) {
-      lines.push(
-        "",
-        `If StorePilot helped, a short review on the Shopify App Store helps other merchants find it: ${f.reviewUrl}`,
-      );
     }
     lines.push("");
   }
@@ -214,7 +198,6 @@ const OUTCOME_SELECT = {
   evidenceSentOn: true,
   decision: true,
   assessment: true,
-  _count: { select: { drafts: { where: { submittedAt: { not: null } } } } },
 } as const satisfies Prisma.DisputeSelect;
 type OutcomeRow = Prisma.DisputeGetPayload<{ select: typeof OUTCOME_SELECT }>;
 
@@ -231,7 +214,6 @@ function toItem(d: OutcomeRow): OutcomeItem {
     finalizedOn: d.finalizedOn!,
     answered,
     accepted,
-    viaStorePilot: d.status === "WON" && d._count.drafts > 0,
     gaps: d.status === "LOST" && !accepted ? evidenceGaps(parseJson<Assessment>(d.assessment)?.checklist) : [],
   };
 }
@@ -246,7 +228,6 @@ export async function runOutcomeEmails(now = new Date(), opts: { lease?: Lease }
   const result: OutcomeRunResult = { emails: 0, failures: 0 };
   if (!emailConfigured()) return { ...result, skipped: "email not configured" };
   const since = new Date(now.getTime() - OUTCOME_WINDOW_DAYS * 86_400_000);
-  const reviewUrl = process.env.SHOPIFY_APP_STORE_URL?.trim() || null;
 
   const shops = await prisma.shop.findMany({
     where: {
@@ -303,7 +284,6 @@ export async function runOutcomeEmails(now = new Date(), opts: { lease?: Lease }
       yearOther: year.other,
       year: shopYear,
       zone: shop.timezone,
-      reviewUrl,
     });
 
     const markSent = () =>
