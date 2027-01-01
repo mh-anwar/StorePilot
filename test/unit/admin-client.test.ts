@@ -1,3 +1,4 @@
+import { updateDisputeEvidence } from "../../app/lib/shopify/api.server";
 import { describe, expect, it } from "vitest";
 import { AdminApiError, fromShopifyAdmin, isThrottled, type GraphqlAdminLike } from "../../app/lib/shopify/admin-client";
 
@@ -28,6 +29,13 @@ describe("fromShopifyAdmin", () => {
     await expect(client.graphql("query { ok }")).resolves.toEqual({ ok: 1 });
     expect(f.calls()).toBe(3);
     expect(waits).toEqual([1000, 2000]);
+  });
+
+  it("never replays an irreversible evidence submission on throttling", async () => {
+    const f = fake([throttled]);
+    const client = fromShopifyAdmin(f.admin, { sleep: async () => {} });
+    await expect(updateDisputeEvidence(client, "form", { submitEvidence: true })).rejects.toThrow("Throttled");
+    expect(f.calls()).toBe(1);
   });
 
   it("gives up after the last retry", async () => {

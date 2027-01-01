@@ -93,6 +93,7 @@ model Dispute {
   initiatedAt       DateTime
   evidenceDueBy     DateTime?
   evidenceSentOn    DateTime?
+  submissionPending Boolean @default(false)
   finalizedOn       DateTime?
 
   // Evidence pack: JSON OrderSnapshot (contains customer PII) and its assessment

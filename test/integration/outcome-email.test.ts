@@ -6,8 +6,10 @@ import { outcomeIdempotencyKey, runOutcomeEmails } from "../../app/lib/alerts/ou
 import { runEmailJobs } from "../../app/lib/alerts/scheduler.server";
 import { syncDisputes } from "../../app/lib/disputes/sync.server";
 import { prisma, resetDb } from "../helpers/db";
-import { makeStore, NOW } from "../helpers/store";
+import { makeStore, NOW as importTime } from "../helpers/store";
 
+// Keep digest wins and the reporting date in the same calendar year.
+const NOW = new Date("2026-06-15T12:00:00Z");
 const DAY = 86_400_000;
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY);
 
@@ -156,7 +158,7 @@ describe("outcome emails", () => {
     await prisma.shop.update({ where: { id: ctx.shop.id }, data: { email: "owner@example.com" } });
     await syncDisputes(ctx);
     expect(await prisma.dispute.count({ where: { shopId: ctx.shop.id, status: { in: ["WON", "LOST"] } } })).toBeGreaterThan(0);
-    expect(await runOutcomeEmails(NOW)).toEqual({ emails: 0, failures: 0 });
+    expect(await runOutcomeEmails(importTime)).toEqual({ emails: 0, failures: 0 });
   });
 
   it("skips demo, uninstalled, opted-out and address-less shops", async () => {

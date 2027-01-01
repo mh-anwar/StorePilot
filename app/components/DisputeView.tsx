@@ -1,7 +1,7 @@
 // Dispute detail: the recommendation, the evidence pack, the response editor
 // and the history. Nothing reaches the bank until the merchant confirms.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useFetcher } from "react-router";
 import type { ActionResult } from "../lib/action-result";
 import { FIELD_LABELS, fieldLimit, TEXT_FIELDS } from "../lib/disputes/evidence-input";
@@ -14,6 +14,7 @@ import type { DraftMeta } from "../lib/disputes/views.server";
 import type { Assessment, EvidenceTextField, OrderSnapshot } from "../lib/disputes/types";
 import { guideBySlug, guideForReason } from "../lib/guides";
 import { Flash } from "./Flash";
+import { editorControls, type Fields } from "./dispute/editor-controls";
 import { AiTrialNote } from "./dispute/AiTrialNote";
 import { PLANS } from "../lib/billing/plans";
 import { PacketDownload } from "../lib/disputes/packet/PacketDownload";
@@ -92,7 +93,7 @@ const REASON_FIELDS: Record<string, EvidenceTextField[]> = {
 };
 
 /** Actions on the response editor: their result shows next to its buttons. */
-const EDITOR_INTENTS = new Set(["draft", "save", "save_shopify", "submit", "restore"]);
+const EDITOR_INTENTS = new Set(["draft", "save", "save_shopify", "submit", "check_submission", "restore"]);
 
 const CUSTOMER_FIELDS: EvidenceTextField[] = ["customerFirstName", "customerLastName", "customerEmailAddress"];
 
@@ -102,8 +103,6 @@ const guideFor = (d: { type: string; reason: string }) =>
 
 const STATUS_ICON = { strong: "check-circle", weak: "alert-circle", missing: "x-circle" } as const;
 const STATUS_TONE_ITEM = { strong: "success", weak: "caution", missing: "critical" } as const;
-
-type Fields = Partial<Record<EvidenceTextField, string>>;
 
 function textFields(draft: DraftView | undefined): Fields {
   const out: Fields = {};
@@ -121,7 +120,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   const latest = drafts[0];
   const [fields, setFields] = useState<Fields>(() => textFields(latest));
   const [showAll, setShowAll] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [reviewed, setReviewed] = useState<Fields | null>(null);
   const [confirmRedraft, setConfirmRedraft] = useState(false);
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   const savedNotes = d.evidenceNotes ?? "";
@@ -144,13 +143,27 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   if (latest?.id !== loadedId) {
     setLoadedId(latest?.id);
     setFields(textFields(latest));
-    // A failed submit can still store the letter as a new version: keep the
-    // confirmation (and its error) open then. A successful one locks the page.
-    if (lastIntent !== "submit") setConfirming(false);
+    if (lastIntent !== "submit") setReviewed(null);
     setConfirmRedraft(false);
   }
 
-  const dirty = useMemo(() => !sameText(fields, textFields(latest)), [fields, latest]);
+  const checkError = editable && fetcher.data?.ok === false && fetcher.data.code === "check_submission"
+    ? fetcher.data.error
+    : null;
+  const notesDirty = notes.trim() !== savedNotes.trim();
+  const { dirty, confirming, canDraft, canReview, canSubmit, canRestore } = editorControls({
+    fields,
+    saved: textFields(latest),
+    reviewed,
+    editable,
+    busy,
+    checkRequired: Boolean(checkError),
+    notesDirty,
+  });
+  function editField(key: EvidenceTextField, value: string) {
+    setReviewed(null);
+    setFields((f) => ({ ...f, [key]: value }));
+  }
   const versions = data.versions ?? drafts;
   // Redrafting replaces the letter on screen. Unsaved edits would be lost, and
   // saved ones disappear from view, so both ask first.
@@ -170,7 +183,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
   // "Answer the next one") through the router, closing or reloading the tab
   // through the browser. Saved edits reload into the editor, so a successful
   // save clears this.
-  const unsaved = editable && (dirty || notes.trim() !== savedNotes.trim());
+  const unsaved = editable && (dirty || notesDirty);
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) => unsaved && currentLocation.pathname !== nextLocation.pathname,
   );
@@ -190,9 +203,20 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
     else window.scrollTo({ top: 0, behavior: "smooth" });
   }, [blocker, unsaved]);
 
+  // A second action on the same fetcher would interrupt the first one's
+  // result. Also cover rapid clicks before React has rendered the busy state.
+  const sending = useRef(false);
   const send = (intent: string, extra: Record<string, string> = {}) => {
+    if (!editable || busy || sending.current) return;
+    if (intent === "draft" && !canDraft) return;
+    if (intent === "restore" && !canRestore) return;
+    if (intent === "submit" && !canSubmit) return;
+    sending.current = true;
+    if (intent !== "submit") setReviewed(null);
     setLastIntent(intent);
-    void fetcher.submit({ intent, ...extra }, { method: "post" });
+    void fetcher.submit({ intent, ...extra }, { method: "post" }).finally(() => {
+      sending.current = false;
+    });
   };
   const run = (intent: string, withFields = false) => send(intent, withFields ? normalizeForSubmit(fields) : {});
 
@@ -208,12 +232,12 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
         Disputes
       </s-link>
       {editable && !snapshot && hasOrder ? (
-        <s-button slot="primary-action" variant="primary" loading={(busy && pending === "build") || undefined} onClick={() => run("build")}>
+        <s-button disabled={busy || undefined} slot="primary-action" variant="primary" loading={(busy && pending === "build") || undefined} onClick={() => run("build")}>
           Build evidence pack
         </s-button>
       ) : null}
       {editable && snapshot ? (
-        <s-button slot="secondary-actions" loading={(busy && pending === "build") || undefined} onClick={() => run("build")}>
+        <s-button disabled={busy || undefined} slot="secondary-actions" loading={(busy && pending === "build") || undefined} onClick={() => run("build")}>
           Refresh evidence
         </s-button>
       ) : null}
@@ -337,7 +361,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                             }`}
                           </span>
                         </s-text>
-                        <s-button icon="refresh" loading={(busy && pending === "build") || undefined} onClick={() => run("build")}>
+                        <s-button disabled={busy || undefined} icon="refresh" loading={(busy && pending === "build") || undefined} onClick={() => run("build")}>
                           Refresh evidence
                         </s-button>
                       </s-stack>
@@ -362,18 +386,22 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                 <s-stack gap="small-200">
                   <s-text-area
                     label="Anything Shopify doesn't show"
-                    details="For example: the customer emailed on Aug 3 to say the package arrived. These notes go into the response letter, so write them as facts."
+                    details="For example, the customer emailed on Aug 3 to say the package arrived. Saving notes doesn't update an existing letter. Include any important facts in the response."
                     name="evidenceNotes"
                     rows={4}
                     maxLength={NOTES_LIMIT}
                     value={notes}
                     readOnly={(!editable || busy) || undefined}
-                    onInput={(e) => setNotes(e.currentTarget.value)}
+                    onInput={(e) => {
+                      setReviewed(null);
+                      setConfirmRedraft(false);
+                      setNotes(e.currentTarget.value);
+                    }}
                   />
                   {editable ? (
                     <s-stack direction="inline">
                       <s-button
-                        disabled={(notes.trim() === savedNotes.trim()) || undefined}
+                        disabled={(busy || !notesDirty) || undefined}
                         loading={(busy && pending === "save_notes") || undefined}
                         onClick={() => send("save_notes", { evidenceNotes: notes })}
                       >
@@ -387,6 +415,16 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
 
             {/* Response editor */}
             <s-section heading="Response to the bank">
+              {editable && notesDirty ? (
+                <s-banner tone="warning" heading="You have unsaved notes">
+                  Save your notes or undo your changes before you continue. Check that the letter includes the facts you want the bank to see.
+                </s-banner>
+              ) : null}
+              {latest && !d.redactedAt && d.evidenceSentOn && !latest.submittedAt ? (
+                <s-banner tone="info" heading="This is your latest local draft">
+                  It may differ from the response the bank received. Check the dispute in Shopify admin to see what was sent.
+                </s-banner>
+              ) : null}
               {!latest && !editable ? (
                 <s-paragraph color="subdued">No response was prepared in StorePilot.</s-paragraph>
               ) : !latest && !manual ? (
@@ -402,7 +440,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                         ? "StorePilot will write a rebuttal from the evidence pack using its built-in templates, because Claude drafting is unavailable right now."
                         : "StorePilot will write a rebuttal from the evidence pack using its built-in templates. Growth and Pro plans get drafts written by Claude."}
                   </s-paragraph>
-                  <s-button variant="primary" loading={(busy && pending === "draft") || undefined} onClick={() => run("draft")}>
+                  <s-button disabled={!canDraft || undefined} variant="primary" loading={(busy && pending === "draft") || undefined} onClick={() => run("draft")}>
                     Draft the response
                   </s-button>
                 </s-stack>
@@ -443,7 +481,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     </s-stack>
                   ) : null}
 
-                  {latest?.notes.length ? (
+                  {editable && latest?.notes.length ? (
                     <s-banner tone="info" heading="Before you submit">
                       <s-unordered-list>
                         {latest.notes.map((n) => (
@@ -462,10 +500,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                       value={fields[key] ?? ""}
                       readOnly={(!editable || busy) || undefined}
                       maxLength={fieldLimit(key)}
-                      onInput={(e) => {
-                        const value = e.currentTarget.value;
-                        setFields((f) => ({ ...f, [key]: value }));
-                      }}
+                      onInput={(e) => editField(key, e.currentTarget.value)}
                     />
                   ))}
 
@@ -477,10 +512,7 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                         name={key}
                         value={fields[key] ?? ""}
                         readOnly={(!editable || busy) || undefined}
-                        onInput={(e) => {
-                          const value = e.currentTarget.value;
-                          setFields((f) => ({ ...f, [key]: value }));
-                        }}
+                        onInput={(e) => editField(key, e.currentTarget.value)}
                       />
                     ))}
                   </s-grid>
@@ -493,8 +525,8 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                       {confirmRedraft && dirty ? (
                         <s-banner tone="warning" heading="Redraft and lose your unsaved edits?">
                           <s-stack direction="inline" gap="small-200">
-                            <s-button onClick={() => run("draft")}>Redraft anyway</s-button>
-                            <s-button variant="primary" onClick={() => { setConfirmRedraft(false); run("save", true); }}>
+                            <s-button disabled={!canDraft || undefined} onClick={() => run("draft")}>Redraft anyway</s-button>
+                            <s-button disabled={busy || undefined} variant="primary" onClick={() => { setConfirmRedraft(false); run("save", true); }}>
                               Save my edits instead
                             </s-button>
                           </s-stack>
@@ -506,15 +538,35 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                               {`Your edits stay saved as version ${latest?.version}. You can bring them back under Versions.`}
                             </s-text>
                             <s-stack direction="inline" gap="small-200">
-                              <s-button loading={(busy && pending === "draft") || undefined} onClick={() => run("draft")}>
+                              <s-button disabled={!canDraft || undefined} loading={(busy && pending === "draft") || undefined} onClick={() => run("draft")}>
                                 Redraft
                               </s-button>
-                              <s-button onClick={() => setConfirmRedraft(false)}>Keep my letter</s-button>
+                              <s-button disabled={busy || undefined} onClick={() => setConfirmRedraft(false)}>Keep my letter</s-button>
                             </s-stack>
                           </s-stack>
                         </s-banner>
                       ) : null}
-                      {confirming ? (
+                      {checkError ? (
+                        <s-banner tone="warning" heading="Check the submission in Shopify">
+                          <s-stack gap="small-200">
+                            <s-text>{checkError}</s-text>
+                            <s-text>Checking the status won&apos;t send your evidence again.</s-text>
+                            <s-stack direction="inline" gap="small-200">
+                              <s-button
+                                variant="primary"
+                                disabled={busy || undefined}
+                                loading={(busy && pending === "check_submission") || undefined}
+                                onClick={() => run("check_submission")}
+                              >
+                                Check submission status
+                              </s-button>
+                              <s-button disabled={busy || undefined} onClick={() => { setReviewed(null); fetcher.reset(); }}>
+                                Back to review
+                              </s-button>
+                            </s-stack>
+                          </s-stack>
+                        </s-banner>
+                      ) : confirming ? (
                         <s-banner tone="critical" heading="Submit this response to the bank?">
                           <s-stack gap="base">
                             <s-paragraph>
@@ -526,30 +578,31 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                               </s-paragraph>
                             ) : null}
                             {lastIntent === "submit" && !busy && fetcher.data && !fetcher.data.ok ? (
-                              <s-text tone="critical">{`The response wasn't submitted. ${fetcher.data.error}`}</s-text>
+                              <s-text tone="critical">{fetcher.data.error}</s-text>
                             ) : null}
                             <s-stack direction="inline" gap="small-200">
-                              <s-button variant="primary" tone="critical" loading={(busy && pending === "submit") || undefined} onClick={() => run("submit", true)}>
+                              <s-button variant="primary" tone="critical" disabled={!canSubmit || undefined} loading={(busy && pending === "submit") || undefined} onClick={() => run("submit", true)}>
                                 Submit to the bank
                               </s-button>
-                              <s-button onClick={() => setConfirming(false)}>Cancel</s-button>
+                              <s-button disabled={busy || undefined} onClick={() => setReviewed(null)}>Cancel</s-button>
                             </s-stack>
                           </s-stack>
                         </s-banner>
                       ) : (
                         <s-stack direction="inline" gap="small-200">
-                          <s-button variant="primary" disabled={(!fields.uncategorizedText?.trim() || busy) || undefined} onClick={() => setConfirming(true)}>
+                          <s-button variant="primary" disabled={!canReview || undefined} onClick={() => { setConfirmRedraft(false); setReviewed(fields); }}>
                             Submit to the bank…
                           </s-button>
-                          <s-button loading={(busy && pending === "save_shopify") || undefined} onClick={() => run("save_shopify", true)}>
+                          <s-button disabled={busy || undefined} loading={(busy && pending === "save_shopify") || undefined} onClick={() => run("save_shopify", true)}>
                             Save to Shopify
                           </s-button>
-                          <s-button disabled={(!dirty) || undefined} loading={(busy && pending === "save") || undefined} onClick={() => run("save", true)}>
+                          <s-button disabled={(busy || !dirty) || undefined} loading={(busy && pending === "save") || undefined} onClick={() => run("save", true)}>
                             Save draft
                           </s-button>
                           {hasOrder ? (
                             <s-button
                               variant="tertiary"
+                              disabled={!canDraft || undefined}
                               loading={(busy && pending === "draft") || undefined}
                               onClick={() => (dirty || editedLetter ? setConfirmRedraft(true) : run("draft"))}
                             >
@@ -564,14 +617,16 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
                     <Versions
                       versions={versions}
                       currentId={latest?.id ?? ""}
-                      canRestore={editable && !busy}
+                      editable={editable}
+                      dirty={dirty}
+                      canRestore={canRestore}
                       restoring={busy && pending === "restore" ? String(fetcher.formData?.get("draftId") ?? "") : null}
                       onRestore={(draftId) => send("restore", { draftId })}
                     />
                   ) : null}
                 </s-stack>
               )}
-              {editorResult && !(lastIntent === "submit" && confirming && editable) ? (
+              {editorResult && !checkError && !(lastIntent === "submit" && confirming && editable) ? (
                 <s-box paddingBlockStart="base">
                   <Flash result={fetcher.data} base={base} />
                 </s-box>
@@ -604,11 +659,11 @@ export function DisputeView({ data, base }: { data: DetailData; base: string }) 
               {editable ? (
                 <s-box paddingBlockStart="base">
                   {d.decision === "ACCEPT" ? (
-                    <s-button loading={(busy && pending === "undecide") || undefined} onClick={() => run("undecide")}>
+                    <s-button disabled={busy || undefined} loading={(busy && pending === "undecide") || undefined} onClick={() => run("undecide")}>
                       Undo accept
                     </s-button>
                   ) : (
-                    <s-button tone="critical" variant="tertiary" loading={(busy && pending === "accept") || undefined} onClick={() => run("accept")}>
+                    <s-button disabled={busy || undefined} tone="critical" variant="tertiary" loading={(busy && pending === "accept") || undefined} onClick={() => run("accept")}>
                       Accept the chargeback (don&apos;t fight)
                     </s-button>
                   )}
@@ -675,17 +730,14 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** Same text in every field; a field that is missing reads as empty. */
-function sameText(a: Fields, b: Fields): boolean {
-  return TEXT_FIELDS.every((k) => (a[k] ?? "") === (b[k] ?? ""));
-}
-
 const SOURCE_LABEL: Record<string, string> = { AI: "Written by Claude", TEMPLATE: "Template draft", MERCHANT: "Edited by you" };
 
 /** Earlier versions of the letter, newest first, each one a click away from being current again. */
 function Versions(props: {
   versions: Array<Pick<DraftMeta, "id" | "version" | "source" | "createdAt" | "submittedAt" | "savedToShopifyAt">>;
   currentId: string;
+  editable: boolean;
+  dirty: boolean;
   canRestore: boolean;
   restoring: string | null;
   onRestore: (draftId: string) => void;
@@ -693,6 +745,9 @@ function Versions(props: {
   return (
     <s-stack gap="small-200">
       <s-heading>Versions</s-heading>
+      {props.editable && props.dirty ? (
+        <s-text>Save your draft before restoring an earlier version.</s-text>
+      ) : null}
       {props.versions.map((v) => (
         <s-stack key={v.id} direction="inline" gap="small-200" alignItems="center">
           <s-text>
@@ -701,8 +756,8 @@ function Versions(props: {
           {v.submittedAt ? <s-badge tone="success">Submitted</s-badge> : v.savedToShopifyAt ? <s-badge>Saved in Shopify</s-badge> : null}
           {v.id === props.currentId ? (
             <s-badge tone="info">Current</s-badge>
-          ) : props.canRestore || props.restoring === v.id ? (
-            <s-button variant="tertiary" loading={props.restoring === v.id || undefined} onClick={() => props.onRestore(v.id)}>
+          ) : props.editable ? (
+            <s-button variant="tertiary" disabled={!props.canRestore || undefined} loading={props.restoring === v.id || undefined} onClick={() => props.onRestore(v.id)}>
               Restore
             </s-button>
           ) : null}
@@ -752,7 +807,9 @@ function SubmittedBanner({ data, base }: { data: DetailData; base: string }) {
         <s-text>
           {sent
             ? `StorePilot sent response v${sent.version} on ${formatDate(sent.submittedAt)}.`
-            : `Evidence was sent on ${formatDate(d.evidenceSentOn)}.`}
+            : d.evidenceSentOn
+              ? `Shopify reports that evidence was sent on ${formatDate(d.evidenceSentOn)}.`
+              : "Shopify reports this dispute is under review."}
         </s-text>
         <s-text>
           The bank decides next, usually within 60-75 days. You don&apos;t need to do anything until then. When Shopify

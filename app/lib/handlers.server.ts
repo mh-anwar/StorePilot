@@ -4,7 +4,17 @@
 import prisma from "../db.server";
 import { hasAllReminders, packsRemaining, planFor, PLANS } from "./billing/plans";
 import type { StoreContext } from "./context.server";
-import { buildPack, decide, draftEvidence, restoreVersion, saveEdits, saveEvidenceNotes, sendToShopify } from "./disputes/pack.server";
+import {
+  buildPack,
+  decide,
+  draftEvidence,
+  recheckSubmission,
+  restoreVersion,
+  saveEdits,
+  saveEvidenceNotes,
+  sendToShopify,
+  SubmissionCheckRequired,
+} from "./disputes/pack.server";
 import { FIELD_LABELS, fieldsFromForm, TEXT_FIELDS } from "./disputes/evidence-input";
 import { canBuildPack, draftView, latestDraft, packsUsed, parseJson } from "./disputes/records.server";
 import { syncDisputes } from "./disputes/sync.server";
@@ -317,6 +327,7 @@ const DETAIL_INTENTS: Record<string, { refusedWhenLocked: boolean }> = {
   save: { refusedWhenLocked: true },
   save_shopify: { refusedWhenLocked: true },
   submit: { refusedWhenLocked: true },
+  check_submission: { refusedWhenLocked: true },
   accept: { refusedWhenLocked: true },
   fight: { refusedWhenLocked: true },
   undecide: { refusedWhenLocked: true },
@@ -326,7 +337,8 @@ const DETAIL_INTENTS: Record<string, { refusedWhenLocked: boolean }> = {
 };
 
 /**
- * Intents that write to Shopify. A double-clicked Submit or two tabs would
+ * Shopify writes and their status checks share a claim, so a status check
+ * cannot race the original submission. Two tabs would
  * otherwise both pass the "not submitted yet" check and send evidence twice,
  * so these take a database claim on the dispute first: a JobLock lease named
  * `submit:<disputeId>`. It lives in the database rather than in memory because
@@ -345,7 +357,9 @@ export const SUBMIT_CLAIM_TTL_MS = 2 * 60 * 1000;
 const SUBMIT_CLAIM_RENEW_MS = 30 * 1000;
 export const submitClaimName = (disputeId: string) => `submit:${disputeId}`;
 const BUSY_MESSAGE = "StorePilot is still sending this dispute to Shopify. Wait a moment and reload the page.";
-const SERIALIZED_INTENTS = new Set(["submit", "save_shopify"]);
+const SERIALIZED_INTENTS = new Set(["submit", "save_shopify", "check_submission"]);
+const SUBMISSION_VERIFIED =
+  "Shopify confirms evidence was submitted. StorePilot couldn't verify which version was sent. Check the dispute in Shopify admin.";
 /**
  * "Prepare response" takes its own claim, `prepare:<id>` (see
  * disputes/prepare.server.ts, shared with the inbox's bulk "Prepare all" jobs).
@@ -427,6 +441,9 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
           throw error;
         }
       }
+      case "check_submission":
+        await recheckSubmission(ctx, id);
+        return { ok: true, message: SUBMISSION_VERIFIED };
       case "save":
       case "save_shopify":
       case "submit": {
@@ -444,6 +461,7 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
           return { ok: true, message: `Saved as v${draft.version}.` };
         }
         const result = await sendToShopify(ctx, id, fields, { submit: intent === "submit" });
+        if (result.version === null) return { ok: true, message: SUBMISSION_VERIFIED };
         return {
           ok: true,
           message: result.submitted
@@ -484,6 +502,7 @@ async function runDetailIntent(ctx: StoreContext, id: string, intent: string, fo
         return { ok: false, error: "Unknown action." };
     }
   } catch (error) {
+    if (error instanceof SubmissionCheckRequired) return { ok: false, error: error.message, code: "check_submission" };
     return { ok: false, error: messageOf(error, { intent, shop: ctx.shop.domain, disputeId: id }) };
   }
 }
